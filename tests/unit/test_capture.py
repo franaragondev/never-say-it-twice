@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import capture, redact, store  # noqa: E402
+from nsit import block, capture, redact, render, store  # noqa: E402
 
 FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
           "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
@@ -170,6 +170,45 @@ class ExtractTest(unittest.TestCase):
         with open(os.path.join(self.p, "CLAUDE.md")) as f:
             self.assertEqual(f.read(), "# Shop\n")
         self.assertEqual(data["rules"][0]["session"], "abcd1234")
+
+    def replace_npm(self, **extra):
+        answer = dict(FREEZE, text="Run tests with `pnpm test`, not `npm test`.", why="we moved to pnpm", paths=[],
+                      commands=["^pnpm test"], block_paths=[], prohibits=False, until_kind="never", until_value="",
+                      replaces_line=2, block_commands=["^npm test"], limited_by_message=False)
+        answer.update(extra)
+        self.model_says([answer])
+        data = store.empty()
+        rules, seen = capture.extract(self.p, {"prompt": "we use pnpm now, npm test is gone"}, data)
+        capture.keep(self.p, data, rules, seen)
+        return data, data["rules"][0]
+
+    def test_a_replacement_stays_where_claude_reads_it_and_watches_the_old_command(self):
+        data, r = self.replace_npm()
+        self.assertEqual(r["where"], {"paths": [], "commands": []})
+        self.assertEqual((r["block"], r["level"]), ({"paths": [], "commands": ["^npm test"]}, "remind"))
+        render.sync(self.p, data)
+        with open(os.path.join(self.p, "CLAUDE.md")) as f:
+            self.assertIn("- Run tests with `pnpm test`, not `npm test`.", f.read())
+        self.assertEqual([r["id"] for r, _ in block.check(self.p, data, "Bash", {"command": "npm test -- --watch"})[2]],
+                         ["r1"])
+        self.assertEqual(block.check(self.p, data, "Bash", {"command": "pnpm test"})[2], [])
+
+    def test_a_replacement_is_never_narrower_than_their_line_unless_the_message_says_so(self):
+        self.assertEqual(self.replace_npm(paths=["web/**"])[1]["where"]["paths"], [])
+        self.setUp()
+        self.assertEqual(self.replace_npm(paths=["web/**"], limited_by_message=True)[1]["where"]["paths"], ["web/**"])
+
+    def test_a_new_rule_keeps_the_reach_the_model_gave_it(self):
+        self.model_says([dict(FREEZE, prohibits=False, block_paths=[], replaces_line=0)])
+        data = store.empty()
+        rules, seen = capture.extract(self.p, {"prompt": "leave pricing alone"}, data)
+        capture.keep(self.p, data, rules, seen)
+        self.assertEqual(data["rules"][0]["where"]["paths"], ["pages/pricing.html"])
+
+    def test_an_old_command_pattern_that_catches_the_new_one_too_is_dropped(self):
+        r = capture.checked(dict(FREEZE, text="Run tests with `pnpm test`.", prohibits=False, block_commands=["test"]),
+                            store.empty())
+        self.assertEqual((r["block"], r["level"]), ({}, "advise"))
 
     def test_a_line_about_something_else_is_not_dropped(self):
         self.model_says([dict(FREEZE, replaces_line=2)])

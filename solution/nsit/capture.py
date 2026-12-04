@@ -50,9 +50,11 @@ SCHEMA = {
             "block_commands": {"type": "array", "items": {"type": "string"}},
             "replaces_rule": {"type": "string"},
             "replaces_line": {"type": "integer"},
+            "limited_by_message": {"type": "boolean"},
         },
         "required": ["text", "why", "by", "paths", "commands", "until_kind", "until_value", "until_text",
-                     "prohibits", "block_paths", "block_commands", "replaces_rule", "replaces_line"],
+                     "prohibits", "block_paths", "block_commands", "replaces_rule", "replaces_line",
+                     "limited_by_message"],
     }},
         "broken": {"type": "array", "items": {
             "type": "object",
@@ -73,15 +75,18 @@ For each rule:
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
   file-exists / file-absent (value = path), date (value = YYYY-MM-DD), else never. until_text: in words, "" if never.
 - prohibits: true if it says NOT to do something checkable (touch a file, run a command).
-  block_paths: the globs that must not be edited; block_commands: regexes for commands that must not run.
+  block_paths: the globs that must not be edited; block_commands: regexes for commands that must not run,
+  also Y in "use X instead of Y" (never X), even when prohibits is false.
   Empty when it can't be checked by a path or a command.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "".
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
+- limited_by_message: true only if the message itself names the folders the rule is for ("in api/ ...").
 Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it.
 
 Don't return a rule that one of our rules already says: if the message corrects the agent for breaking one of them
 ("I told you not to", "again?", "no, don't touch that"), put it in broken instead: {"rule": its id, "how": what the agent
-did, short}. broken is [] when the message corrects nothing."""
+did, short}. A correction may only point at the rule ("CLAUDE.md says...", "we agreed..."): still broken, not a new
+rule. broken is [] when the message corrects nothing."""
 
 
 def worth_asking(prompt, project=None):
@@ -260,6 +265,7 @@ def checked(raw, data, git_user=""):
     if kind != "never" and not value:
         kind = "never"
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds)
+    instead = [] if prohibits else _old_commands(block_cmds, text)
     old = store.find(data, str(raw.get("replaces_rule") or ""))
     return {
         "text": text,
@@ -268,20 +274,35 @@ def checked(raw, data, git_user=""):
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
         "until": {"kind": kind, "value": value if kind != "never" else "",
                   "text": " ".join(str(raw.get("until_text") or "").split())},
-        "block": {"paths": block_paths, "commands": block_cmds} if prohibits else {},
-        # A prohibition the person stated, that code can check, is enforced from the start;
-        # everything else starts as advice and climbs the ladder when broken.
-        "level": "deny" if prohibits else "advise",
+        "block": ({"paths": block_paths, "commands": block_cmds} if prohibits
+                  else {"paths": [], "commands": instead} if instead else {}),
+        # A prohibition the person stated, that code can check, is enforced from the start. Running the
+        # old command of "use X instead of Y" is the moment to say so: reminded at once, then denied.
+        # Everything else starts as advice and climbs the ladder when broken.
+        "level": "deny" if prohibits else "remind" if instead else "advise",
+        "limited": raw.get("limited_by_message") is True,
         "replaces": old["id"] if old is not None and old.get("status") == "active" else "",
         "replaces_line": raw.get("replaces_line") if isinstance(raw.get("replaces_line"), int) else 0,
     }
 
 
+def _old_commands(raw, text):
+    """Patterns for the command a rule replaces; one that also matches every command the rule names
+    in backticks would catch the new command too, and is dropped."""
+    named = re.findall(r"`([^`]+)`", text)
+    return [p for p in _regexes(raw) if not (named and all(re.search(p, n) for n in named))]
+
+
 def keep(project, data, rules, seen, session="", date=None):
-    """Add checked rules to the ledger; drop the person's lines they replace. Returns events."""
+    """Add checked rules to the ledger; drop the person's lines they replace. Returns events.
+    A rule that replaces one of their lines never reaches less than that line did: it stays
+    project-wide (rendered in CLAUDE.md) unless the message itself limited it to some paths."""
     events = []
     for rule in rules:
         line_no = rule.pop("replaces_line", 0)
+        limited = rule.pop("limited", False)
+        if line_no and line_no in seen:
+            rule["where"] = {"paths": rule["where"]["paths"] if limited else [], "commands": []}
         rule["session"] = session
         rule["source"] = "said"
         new = store.add(data, rule, date, project)

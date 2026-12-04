@@ -122,3 +122,7 @@ forgotten CLAUDE.md line of theirs stays; we stop enforcing it. **Considered:** 
 Except trivial ones: 3 words or fewer, slash commands, exact repeats. ~$0.0003 and ~2.5 s a prompt.
 **Why:** the English word list let a Spanish remark through unseen, so nothing was kept (clean-claudemd, 0/3).
 **Considered:** word lists per language (still misses new wording).
+
+## 2026-12-04 · A replacement never reaches less than the person's line; "instead of Y" watches Y
+It stays project-wide (CLAUDE.md) unless the remark itself names paths; only new rules get narrowed. Running the old
+command reminds at once, then denies. **Why:** we had retired a line and left the new rule nowhere Claude loads.
