@@ -66,6 +66,9 @@ def line(event, data):
     if kind == "added" and rule.get("replaces"):
         return 'nsit: replaced %s with "%s" -> %s (undo: %s %s)' % (
             rule["replaces"], _short(rule["text"]), place(rule, data), FORGET, rule["id"])
+    if kind == "added" and rule.get("source") == "failure":
+        return 'nsit: learned "%s" from a failed command -> %s (undo: %s %s)' % (
+            _short(rule["text"]), place(rule, data), FORGET, rule["id"])
     if kind == "added":
         return 'nsit: kept "%s" -> %s (undo: %s %s)' % (_short(rule["text"]), place(rule, data), FORGET, rule["id"])
     if kind == "edited":
