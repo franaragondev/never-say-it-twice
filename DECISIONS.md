@@ -103,3 +103,8 @@ empty branch is "contained" in main. **Considered:** asking the model; ending on
 At SessionStart, when CLAUDE.md changed (hash), the extractor picks the lines a path or command can check; each is tracked
 from where it is (who/when from git blame), never rendered again, starts at advise and climbs when broken. **Why:** a written
 rule the agent keeps breaking had no way to block. **Considered:** moving those lines into our block; asking every session.
+
+## 2026-12-04 · The person having to correct the agent counts as a break
+"I told you not to", "again?", "no, don't touch that": the extractor names the rule; it counts like a break and climbs the
+ladder. A remark that repeats a rule already blocking the same thing isn't kept twice. **Why:** that's saying it twice.
+**Considered:** counting only breaks the hooks can see.

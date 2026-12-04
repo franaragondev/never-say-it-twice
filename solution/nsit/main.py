@@ -57,7 +57,7 @@ def session_start(hook):
 
 
 def user_prompt_submit(hook):
-    from nsit import capture, expire, notify, render, store
+    from nsit import block, capture, expire, notify, render, store
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
@@ -65,21 +65,22 @@ def user_prompt_submit(hook):
     ask = capture.worth_asking(hook.get("prompt"))
     if not ask and not pending and not current.get("pending"):
         return None
-    found, failed, done = [], False, []
+    found, failed, done, corrected = [], False, [], []
     if ask:
-        rules, seen = capture.extract(project, hook, current)
+        rules, seen, corrected = capture.extract_all(project, hook, current)
         failed = rules is None
         if rules:
             found.append((rules, seen, session, None))
     for p in [] if failed else pending[:capture.PENDING_PER_CALL]:
-        rules, seen = capture.extract(project, p, current)
+        rules, seen, late = capture.extract_all(project, p, current)
         if rules is None:
             break
         done.append(p)
+        corrected += late
         if rules:
             found.append((rules, seen, p.get("session", ""), p.get("date")))
     stale = len(current.get("pending") or []) != len(pending)
-    if not (found or failed or done or stale):
+    if not (found or failed or done or stale or corrected):
         return None
     events = []
     with store.update(project) as data:
@@ -92,6 +93,10 @@ def user_prompt_submit(hook):
             events += capture.keep(project, data, rules, seen, s, d)
         if found:
             events += expire.apply(project, data)  # remembers a branch as unmerged; ends one already merged
+        for rule, how in corrected:  # the person had to say it again: that counts as a break
+            r = store.find(data, rule["id"])
+            if r is not None and r.get("status") == "active":
+                events.append(("broken", r, "you corrected it: " + how, block.count(data, r)))
         if events:
             _, more = render.sync(project, data, session)
             events += more

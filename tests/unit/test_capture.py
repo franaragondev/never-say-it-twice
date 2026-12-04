@@ -26,6 +26,11 @@ class PrefilterTest(unittest.TestCase):
                   "Always run the linter before committing", "We switched to bun last week"]:
             self.assertTrue(capture.worth_asking(p), p)
 
+    def test_corrections_go_through(self):
+        for p in ["No, don't touch that file", "I told you not to edit generated/", "Again? Leave it.",
+                  "Why did you change pricing?", "Revert that change to the config"]:
+            self.assertTrue(capture.worth_asking(p), p)
+
     def test_plain_tasks_stop_here(self):
         for p in ["Fix the typo in pages/about.html", "Change the footer year to 2026.", "hi", "/nsit:forget r1",
                   "What does this function do?"]:
@@ -74,6 +79,24 @@ class CheckedTest(unittest.TestCase):
     def test_empty_or_odd_answers_are_ignored(self):
         self.assertIsNone(capture.checked(dict(FREEZE, text="  "), self.data))
         self.assertIsNone(capture.checked("Leave it", self.data))
+
+
+class CorrectionTest(unittest.TestCase):
+    def test_only_active_rules_can_be_named_as_broken(self):
+        data = store.empty()
+        store.add(data, {"text": "Never edit generated/."})
+        store.add(data, {"text": "Old one."})
+        store.end(data, "r2", "x")
+        got = capture.broken_rules([{"rule": "r1", "how": "edited generated/prices.json"}, {"rule": "r2", "how": "x"},
+                                    {"rule": "r9", "how": "x"}, {"rule": "r1", "how": "twice"}, "junk"], data)
+        self.assertEqual([(r["id"], how) for r, how in got], [("r1", "edited generated/prices.json")])
+
+    def test_a_repeat_of_a_rule_that_already_blocks_is_not_kept_again(self):
+        data = store.empty()
+        store.add(data, {"text": "Never edit generated/.", "block": {"paths": ["generated/**"]}})
+        again = capture.checked(dict(FREEZE, block_paths=["generated/**"]), data)
+        self.assertTrue(capture._same_block(again, data))
+        self.assertFalse(capture._same_block(capture.checked(FREEZE, data), data))
 
 
 class ExtractTest(unittest.TestCase):

@@ -53,6 +53,18 @@ class PromptHookTest(unittest.TestCase):
         with open(os.path.join(self.p, ".claude", "rules", "nsit-pages-pricing-html.md")) as f:
             self.assertIn("until: the redesign branch is merged", f.read())
 
+    def test_a_correction_counts_as_a_break_and_climbs_the_ladder(self):
+        from nsit import store
+        with store.update(self.p) as data:
+            store.add(data, {"text": "Never edit generated/.", "block": {"paths": ["generated/**"]}, "level": "advise"})
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [], 'broken': "
+                    "[{'rule': 'r1', 'how': 'edited generated/prices.json'}]}}))\n" % sys.executable)
+        out = self.hook("No! I told you not to touch generated/. Again?")
+        self.assertIn('r1 "Never edit generated/." was broken (you corrected it: edited generated/prices.json, 1× now)'
+                      ' -> now remind', out["systemMessage"])
+        self.assertEqual(self.ledger()["rules"][0]["level"], "remind")
+
     def ledger(self):
         with open(os.path.join(self.p, ".claude", "nsit", "rules.json")) as f:
             return json.load(f)
