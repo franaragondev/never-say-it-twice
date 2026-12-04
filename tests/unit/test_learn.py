@@ -52,6 +52,17 @@ class PartsTest(unittest.TestCase):
         self.assertEqual([(c, ok) for c, ok, _ in seq], [("npm test", False), ("pnpm test", True)])
         self.assertEqual(learn.calls(t, end)[0], [])
 
+    def test_a_call_our_own_hook_refused_is_not_a_failure(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        deny = ("PreToolUse:Bash hook error: nsit: blocked, this changes pages/pricing.html. Rule r1: "
+                "\"Do not edit pages/pricing.html until the redesign is merged.\"")
+        transcript(t, [("sed -i '' 's/EUR/E/' a.html pages/pricing.html", False, deny),
+                       ("sed -i '' 's/EUR/E/' a.html", True, "")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([c for c, _, _ in seq], ["sed -i '' 's/EUR/E/' a.html"])
+        self.assertEqual(learn.pairs(seq), [])
+        self.assertEqual(learn.keeps_failing(self.tmp.name, seq, "s1"), [])
+
     def test_a_failure_pairs_with_related_commands_that_worked_after_it(self):
         seq = [("npm test", False, "Exit code 1\nerr"), ("ls", True, ""), ("pnpm test", True, "ok")]
         self.assertEqual(learn.pairs(seq), [("npm test", "exit 1: err", ["pnpm test"])])

@@ -26,6 +26,8 @@ KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
 SESSIONS = 2          # ... seen in at least this many sessions
 COMMON = {"cd", "ls", "cat", "echo", "head", "tail", "grep", "pwd", "true", "git", "status", "the", "and", "run",
           "then", "sudo", "env", "bash", "sh"}
+# A call refused by a PreToolUse hook (ours or another plugin's) never ran: not a failure to learn from.
+DENIED = re.compile(r"PreToolUse:\w+ hook|^nsit: blocked|hook (?:error|denied|blocked)", re.M)
 
 SYSTEM = """You look at shell commands that failed in a project and what worked after them. For each pair, decide
 whether it teaches something that will matter next time in this project: a different tool, flag, path, script,
@@ -97,7 +99,10 @@ def calls(transcript, start=0):
                 c = x.get("content")
                 text = c if isinstance(c, str) else " ".join(
                     y.get("text", "") for y in c or [] if isinstance(y, dict))
-                out.append((asked.pop(x["tool_use_id"]), not x.get("is_error"), text))
+                cmd = asked.pop(x["tool_use_id"])
+                if x.get("is_error") and DENIED.search(text):
+                    continue  # a hook said no: the command never ran, there is nothing to learn
+                out.append((cmd, not x.get("is_error"), text))
     return out, len(lines)
 
 
