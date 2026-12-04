@@ -76,8 +76,8 @@ test` is the contradiction scored against. **Considered:** not touching their li
 
 ## 2026-12-04 · Stale means proven gone: git for paths, package.json for scripts
 At SessionStart, no model: a path counts as gone only if git shows it deleted or renamed (that names the commit and day);
-a script only if package.json has scripts and not that one. All of a line gone: removed; only renamed: rewritten; partly
-gone or in a code block: flagged. **Why:** a guess would delete good lines. **Considered:** "file missing" alone (build output).
+a script only if package.json has scripts and not that one. Renamed: rewritten in place, live paths beside it or not;
+all gone, none renamed: removed; deleted beside live paths, or in a code block: flagged. **Why:** a guess would delete good lines. **Considered:** "file missing" alone (build output).
 
 ## 2026-12-04 · Secrets are scrubbed before anything is kept, and again on save
 Key shapes (the kit's ./check list and more), assigned passwords/tokens, values from the project's .env files and secret
