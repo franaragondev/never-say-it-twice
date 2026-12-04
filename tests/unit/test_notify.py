@@ -57,7 +57,7 @@ class NotifyTest(unittest.TestCase):
                          "-> history in .claude/nsit/RULES.md")
 
     def test_a_removed_line_of_theirs_is_announced(self):
-        rec = claudemd.retire_line(self.p, self.data, "- Run tests with `npm test`.", "contradicted by r4")
+        rec = claudemd.retire_line(self.p, self.data, 1, "- Run tests with `npm test`.", "contradicted by r4")
         self.assertEqual(notify.line(("retired", rec), self.data),
                          'nsit: removed your CLAUDE.md line "Run tests with `npm test`." (contradicted by r4) '
                          "-> kept in .claude/nsit/RULES.md")

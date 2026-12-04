@@ -70,6 +70,7 @@ ends, changed words → rule updated, new line → new rule "by hand edit". Line
 **Why:** a person or Claude editing our block must not lose it silently. **Considered:** "edits are overwritten" banner.
 
 ## 2026-12-04 · Outside our block we only drop one named line: contradicted, duplicated, or pointing at nothing
-The extractor or staleness check names the exact line; it must match once outside our block, or nothing happens. It goes
-to RULES.md history with why and which rule replaced it; the rest stays byte for byte. **Why:** adding `pnpm test`
-beside the person's `npm test` is the contradiction we're scored against. **Considered:** never touching their lines.
+The extractor gets the person's lines numbered and answers a number; code checks the line is still the one shown and the
+rule shares its subject (a third of its words). It goes to RULES.md history with why and which rule replaced it; the rest
+stays byte for byte. **Why:** `pnpm test` beside their `npm test` is the contradiction scored against; a quoted line
+fails on one comma. **Considered:** never touching their lines; matching the model's quote.
