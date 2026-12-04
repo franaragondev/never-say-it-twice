@@ -93,3 +93,8 @@ was said once already; a regex guess keeps junk. **Considered:** everything at a
 sed -i, redirects, mv/cp/rm, git checkout --, -c scripts, globs and bulk edits (find -exec, xargs, $(...)) count, unless
 the file is excluded (! -path, grep -v). .claude/nsit/ and our .claude/rules files are always denied to Claude: a rule is
 lifted by the person (/nsit:forget). **Why:** "any way you can". **Considered:** only Edit/Write; parsing a full shell AST.
+
+## 2026-12-04 · Rules end by checks, not by memory: branch merged, tag, file, date
+Checked at SessionStart and before a rule blocks, so a merge lifts a block mid-session. A branch counts as merged once
+seen unmerged, or if its tip came in by a merge commit; its tip is remembered if the branch is deleted. **Why:** a new
+empty branch is "contained" in main. **Considered:** asking the model; ending only at SessionStart.
