@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# nsit: the person's own way in, used by /nsit:forget and /nsit:review.
+#   nsit forget r3     end rule r3 (it stays in the history)
+#   nsit review        what is kept, where, how strong, and what looks stale
+set -u
+root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/scripts/find-python.sh"
+py="$(nsit_find_python)" || { echo "nsit: no working python3 (3.8+) found"; exit 0; }
+exec "$py" -I "$root/nsit/cli.py" "$@"
