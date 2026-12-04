@@ -46,8 +46,8 @@ def today():
     return time.strftime("%Y-%m-%d")
 
 
-NOTE = ("Machine ledger of never-say-it-twice. The readable rules are rendered from it into CLAUDE.md and "
-        ".claude/rules/; .claude/nsit/RULES.md says which file holds each one. Not instructions.")
+NOTE = ("Machine ledger of never-say-it-twice, not instructions. The readable rules are rendered from it into CLAUDE.md and "
+        ".claude/rules/; .claude/nsit/RULES.md says which file holds each one.")
 
 
 def empty():

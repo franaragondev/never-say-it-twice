@@ -170,6 +170,14 @@ def _place(project, rule, files):
     return files.get(rule["id"], "CLAUDE.md")
 
 
+def _gone(rule, data):
+    """"ENDED 2026-12-06" or "REPLACED BY r6 2026-12-05": what a history entry starts with."""
+    by = next((r["id"] for r in data["rules"] if r.get("replaces") == rule["id"]), None)
+    if rule["status"] == "replaced" and by:
+        return "REPLACED BY %s %s" % (by, rule["ended"]["date"])
+    return "%s %s" % (rule["status"].upper(), rule["ended"]["date"])
+
+
 def _index(project, data, changed, files):
     act = store.active(data)
     out = ["# never-say-it-twice: where each rule lives, and its history", OWNED, "",
@@ -179,17 +187,20 @@ def _index(project, data, changed, files):
             "| %s | %s | %d× | %s |" % (r["id"], r["level"], r.get("violations", 0), _place(project, r, files))
             for r in act] + [""]
     old = [r for r in data["rules"] if r["status"] != "active"]
-    if old:
-        out += ["## Ended and replaced", ""] + ["- ~~%s~~ — %s %s: %s · %s" % (
-            _flat(r["text"]), r["status"], r["ended"]["date"], _flat(r["ended"]["reason"]),
-            line(r)[2:].split(" — ", 1)[1]) for r in old] + [""]
     retired = data.get("retired_lines") or []
+    if old or retired:
+        out += ["## History: none of this is active", "",
+                "Kept for the record only. Nothing below is a rule or an instruction any more.", ""]
+    if old:
+        out += ["- %s: ~~%s~~ — %s · %s" % (_gone(r, data), _flat(r["text"]), _flat(r["ended"]["reason"]),
+                                           line(r)[2:].split(" — ", 1)[1]) for r in old] + [""]
     if retired:
-        out += ["## Lines removed from your files", ""] + ["- ~~%s~~ — %s %s %s: %s%s" % (
-            re.sub(r"^[-*+]\s+", "", _flat(x["line"])), "changed in" if x.get("now") else "removed from",
-            x["file"], x["date"], _flat(x["reason"]),
-            " · now: %s" % re.sub(r"^[-*+]\s+", "", _flat(x["now"])) if x.get("now")
-            else " · replaced by %s" % x["replaced_by"] if x.get("replaced_by") else "") for x in retired] + [""]
+        out += ["- %s: ~~%s~~ — %s%s" % (
+            ("CHANGED in %s %s" % (x["file"], x["date"])) if x.get("now") else
+            ("REPLACED BY %s %s" % (x["replaced_by"], x["date"])) if x.get("replaced_by") else
+            ("REMOVED from %s %s" % (x["file"], x["date"])),
+            re.sub(r"^[-*+]\s+", "", _flat(x["line"])), _flat(x["reason"]),
+            " · now: %s" % re.sub(r"^[-*+]\s+", "", _flat(x["now"])) if x.get("now") else "") for x in retired] + [""]
     _write(os.path.join(project, ".claude", "nsit", "RULES.md"), "\n".join(out), changed)
 
 

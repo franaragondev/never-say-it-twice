@@ -92,8 +92,9 @@ class RenderTest(unittest.TestCase):
         store.end(self.data, "r1", "branch redesign merged", date="2026-12-06")
         render.render(self.p, self.data)
         self.assertFalse(os.path.exists(self.path(".claude", "rules", "nsit-pages-pricing-html.md")))
-        history = self.read(".claude", "nsit", "RULES.md").split("## Ended and replaced")[1]
-        self.assertIn("~~Leave pages/pricing.html alone.~~ — ended 2026-12-06: branch redesign merged", history)
+        history = self.read(".claude", "nsit", "RULES.md").split("## History: none of this is active")[1]
+        self.assertIn("Nothing below is a rule or an instruction any more.", history)
+        self.assertIn("- ENDED 2026-12-06: ~~Leave pages/pricing.html alone.~~ — branch redesign merged", history)
         self.assertIn("source: said by Marina", history)
 
     def test_the_header_names_folder_rules_only_when_there_are_some(self):
@@ -116,7 +117,7 @@ class RenderTest(unittest.TestCase):
     def test_the_ledger_says_it_is_not_instructions(self):
         store.save(self.p, self.data)
         with open(self.path(".claude", "nsit", "rules.json")) as f:
-            self.assertTrue(f.read().startswith('{\n  "_note": "Machine ledger of never-say-it-twice.'))
+            self.assertTrue(f.read().startswith('{\n  "_note": "Machine ledger of never-say-it-twice, not instructions.'))
         self.assertEqual(store.load(self.p)["rules"], self.data["rules"])
 
     def test_other_rules_files_are_never_touched(self):
@@ -135,7 +136,7 @@ class RenderTest(unittest.TestCase):
         claude_md = self.read("CLAUDE.md")
         self.assertIn("Use bun.", claude_md)
         self.assertNotIn("Use pnpm", claude_md)
-        self.assertIn("~~Use pnpm, not npm.~~ — replaced 2026-12-05: replaced by r4",
+        self.assertIn("- REPLACED BY r4 2026-12-05: ~~Use pnpm, not npm.~~ — replaced by r4",
                       self.read(".claude", "nsit", "RULES.md"))
 
 
