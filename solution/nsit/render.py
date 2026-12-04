@@ -13,7 +13,7 @@ import json
 import os
 import re
 
-from nsit import fsutil, handedits, store
+from nsit import fsutil, handedits, redact, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
@@ -163,6 +163,7 @@ def render(project, data):
     """Bring every rendered file in line with the ledger. Returns the paths it changed.
     Records in data["rendered"] what each file held, so hand edits can be found next time:
     the caller saves the ledger afterwards."""
+    redact.scrub_tree(data, project)  # hand edits and records may have brought a secret in
     changed, seen = [], {}
     act = store.active(data)
     _claude_md(project, [r for r in act if not any(r["where"].values())], changed, seen,

@@ -18,7 +18,7 @@ which rule replaced it.
 import os
 import re
 
-from nsit import fsutil, store
+from nsit import fsutil, redact, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
@@ -121,7 +121,7 @@ def _change(project, data, number, seen, reason, rule, rel, date, now=None):
               "replaced_by": rule["id"] if rule else ""}
     if now is not None:
         record["now"] = now.strip()
-    data.setdefault("retired_lines", []).append(record)
+    data.setdefault("retired_lines", []).append(redact.scrub_tree(record, project))
     return record
 
 

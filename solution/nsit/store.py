@@ -32,7 +32,7 @@ try:
 except ImportError:  # not on Windows; we don't support it, but don't crash
     fcntl = None
 
-from nsit import fsutil
+from nsit import fsutil, redact
 
 LEDGER = os.path.join(".claude", "nsit", "rules.json")
 LEVELS = ("advise", "remind", "deny")
@@ -72,7 +72,9 @@ def load(project):
 
 
 def save(project, data):
-    """Write the ledger atomically: a reader sees the old file or the new one, never half."""
+    """Write the ledger atomically: a reader sees the old file or the new one, never half.
+    Every string is scrubbed of secrets first: the net for anything that took another way in."""
+    redact.scrub_tree(data, project)
     path = ledger_path(project)
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -149,12 +151,14 @@ def end(data, rule_id, reason, date=None, status="ended"):
     return r
 
 
-def add(data, rule, date=None):
+def add(data, rule, date=None, project=None):
     """Add a rule and return it, keeping the ledger free of duplicates and contradictions.
 
     - rule["replaces"] names an active rule: that one is retired as replaced by this one.
     - an active rule with the same words exists: it is updated in place, not duplicated.
+    Secrets are taken out before anything is kept (project: where to find its .env values).
     """
+    rule = redact.scrub_tree(json.loads(json.dumps(rule)), project)
     new = _normalize(rule, date or today())
     if not new["text"]:
         raise ValueError("a rule needs text")

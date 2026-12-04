@@ -77,7 +77,7 @@ def absorb(project, data, start, end, session="", date=None):
                 new = store.add(data, {
                     "text": l["text"], "why": l.get("why") or "added by hand in %s" % rel,
                     "by": l.get("by") or "hand edit", "session": session, "source": "hand",
-                    "where": {"paths": rec.get("paths", [])}}, date)
+                    "where": {"paths": rec.get("paths", [])}}, date, project)
                 events.append(("added", new, rel))
     return events
 

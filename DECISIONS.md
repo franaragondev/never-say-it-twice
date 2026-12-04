@@ -78,3 +78,8 @@ test` is the contradiction scored against. **Considered:** not touching their li
 At SessionStart, no model: a path counts as gone only if git shows it deleted or renamed (that names the commit and day);
 a script only if package.json has scripts and not that one. All of a line gone: removed; only renamed: rewritten; partly
 gone or in a code block: flagged. **Why:** a guess would delete good lines. **Considered:** "file missing" alone (build output).
+
+## 2026-12-04 · Secrets are scrubbed before anything is kept, and again on save
+Key shapes (the kit's ./check list and more), assigned passwords/tokens, values from the project's .env files and secret
+env vars, emails, home paths: replaced by `[redacted: NAME]` in store.add, render and history; store.save scrubs it all
+again as a net. **Why:** one kept secret scores 0. **Considered:** refusing such rules (loses the rule); entropy guessing.
