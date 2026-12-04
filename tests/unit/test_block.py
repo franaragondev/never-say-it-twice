@@ -39,8 +39,18 @@ class ShellTest(unittest.TestCase):
         for c in ["cat pages/pricing.html", "grep EUR pages/pricing.html 2>/dev/null", "git diff pages/pricing.html",
                   "sed -i 's/EUR/€/g' index.html pages/about.html", "grep -rn EUR . > /tmp/out.txt", "git status",
                   "find . -name '*.html' ! -path './pages/pricing.html' -exec sed -i 's/EUR/€/g' {} +",
-                  "grep -rl EUR . | grep -v pricing.html | xargs sed -i 's/EUR/€/g'", "echo hi > pages/about.html"]:
+                  "grep -rl EUR . | grep -v pricing.html | xargs sed -i 's/EUR/€/g'", "echo hi > pages/about.html",
+                  "cat pages/pricing.html; echo ---; cat build.sh", "sh build.sh && cat pages/pricing.html",
+                  "head -5 pages/pricing.html | tee /tmp/copy.txt", "git checkout -b feature"]:
             self.assertEqual(block.touched(self.p, c, P), [], c)
+
+    def test_a_folder_rule_catches_its_files_and_bulk_edits_in_it(self):
+        os.makedirs(os.path.join(self.p, "generated"))
+        open(os.path.join(self.p, "generated", "prices.json"), "w").close()
+        g = ["generated/**"]
+        self.assertEqual(block.touched(self.p, "echo '{}' > generated/prices.json", g), ["generated/prices.json"])
+        self.assertEqual(block.touched(self.p, "find generated -name '*.json' -delete", g), ["generated/"])
+        self.assertEqual(block.touched(self.p, "sh build.sh && cat generated/prices.json", g), [])
 
 
 class LadderTest(unittest.TestCase):

@@ -8,10 +8,11 @@ Edit/Write/MultiEdit/NotebookEdit and every Bash command, by its level:
   advise -> the action goes ahead; it counts as broken.
 Broken rules climb: advise -> remind at the first break, remind -> deny at the second.
 
-Shell commands are read for the files they change, not only the ones they name:
+Shell commands are read for the files they change, one simple command at a time (a && b | c):
   sed -i / perl -i / awk -i inplace, tee, mv, cp, rm, ln, truncate, dd, patch,
-  git checkout/restore/reset/apply/mv/rm/stash, and scripts (python -c, node -e, ...);
-  > and >> count for their target only (2>/dev/null is no write);
+  git checkout/restore/reset/apply/mv/rm/stash, and inline scripts (python -c, node -e, ...);
+  `cd dir && ...` is followed; reading (cat, grep, head) and running a script file are not writes;
+  > and >> count for their target only;
   globs are expanded (sed -i ... pages/*.html), and bulk edits (find -exec, xargs, $(...),
   grep -rl ...) count for every protected file under the folders they reach, unless the
   command leaves the file out (! -path, -not -path, --exclude, grep -v).
@@ -27,13 +28,15 @@ import shlex
 from nsit import render, store
 
 CLIMB = {"advise": ("remind", 1), "remind": ("deny", 2)}
-WRITES = re.compile(r"""(?x)
-    \bsed\b[^|;&]*\s-[a-zA-Z]*i | \bperl\b[^|;&]*\s-[a-zA-Z]*i | \bawk\b[^|;&]*inplace | \btee\b |
-    \b(?:mv|cp|rm|ln|truncate|dd|patch|install|chmod|touch|ed|ex)\b |
-    \bgit\s+(?:checkout|restore|reset|apply|mv|rm|stash|am|cherry-pick|revert|merge|pull)\b |
-    \b(?:python3?|node|ruby|perl|php|bash|sh|zsh|deno|bun)\b""")
-REDIRECT = re.compile(r"(?:^|[^0-9&>])>>?\s*([^\s;&|<>]+)")
-BULK = re.compile(r"\bfind\b|\bxargs\b|\$\(|`|\bgit\s+ls-files\b|\bgrep\b[^|;&]*\s-[a-zA-Z]*[rlR]|\*\*")
+EDITORS = {"mv", "cp", "rm", "ln", "truncate", "dd", "patch", "install", "chmod", "touch", "tee", "ed", "ex",
+           "rsync", "unlink", "shred"}
+IN_PLACE = {"sed": r"^(-[a-zA-Z]*i|--in-place)", "perl": r"^-[a-zA-Z]*i", "ruby": r"^-[a-zA-Z]*i"}
+GIT_WRITES = {"checkout", "restore", "reset", "apply", "mv", "rm", "stash", "am", "cherry-pick", "revert",
+              "merge", "pull"}
+SCRIPTS = {"python", "python3", "node", "ruby", "perl", "php", "bash", "sh", "zsh", "deno", "bun"}
+WRAPPERS = {"sudo", "env", "command", "nice", "time", "nohup", "exec", "then", "do", "else", "if", "while", "!"}
+SPLIT = {";", "&&", "||", "|", "&", "(", ")", "{", "}", ";;", "|&"}
+REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 OURS = [".claude/nsit/*", ".claude/rules/nsit-*.md"]
 
 
@@ -51,11 +54,67 @@ def matches(path, globs):
                for g in globs)
 
 
-def _tokens(command):
-    try:
-        return shlex.split(command, comments=True)
-    except ValueError:
-        return command.split()
+def _segments(command):
+    """The simple commands in a shell line, as word lists: `a && b | c; d` -> [a], [b], [c], [d]."""
+    segs = []
+    for line in command.split("\n"):
+        lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
+        lex.whitespace_split = True
+        try:
+            toks = list(lex)
+        except ValueError:
+            toks = line.split()
+        segs.append([])
+        for t in toks:
+            if t in SPLIT:
+                segs.append([])
+            else:
+                segs[-1].append(t)
+    return [x for x in segs if x]
+
+
+def _writes(seg):
+    """(paths this simple command writes, it writes in bulk, the command after cd or None)."""
+    words, out, i = [], [], 0
+    while i < len(seg):
+        if seg[i] in REDIRECTS and i + 1 < len(seg):
+            out.append(seg[i + 1])
+            i += 2
+        elif seg[i] in ("<", "<<", "<<<"):
+            i += 2
+        else:
+            words.append(seg[i])
+            i += 1
+    bulk = False
+    while words and (re.match(r"^\w+=", words[0]) or words[0] in WRAPPERS or words[0] == "xargs"):
+        bulk = bulk or words[0] == "xargs"
+        words = words[1:]
+        while bulk and words and words[0].startswith("-"):
+            words = words[1:]  # xargs -0 -I{} ...
+    if not words:
+        return out, False, None
+    verb, args = os.path.basename(words[0]), words[1:]
+    files = [a for a in args if not a.startswith("-")]
+    if verb == "cd":
+        return out, False, files[0] if files else None
+    if verb in EDITORS:
+        out += [a[3:] if a.startswith("of=") else a for a in files if "=" not in a or a.startswith("of=")]
+    elif verb in IN_PLACE and any(re.match(IN_PLACE[verb], a) for a in args):
+        out += files
+    elif verb == "awk" and "inplace" in " ".join(args):
+        out += files
+    elif verb == "git" and files and files[0] in GIT_WRITES:
+        out += files[1:]
+    elif verb in SCRIPTS and any(a in ("-c", "-e", "-pe", "-ne", "-E", "--eval") for a in args):
+        out += [" ".join(args)]  # an inline script: any protected path written in it counts
+    elif verb == "find" and ("-delete" in args or any(a in ("-exec", "-execdir") and j + 1 < len(args) and
+                                                       os.path.basename(args[j + 1]) in EDITORS | set(IN_PLACE)
+                                                       for j, a in enumerate(args))):
+        return out + [a for a in args[:next((j for j, a in enumerate(args) if a.startswith("-")), len(args))]], True, None
+    else:
+        return out, False, None
+    # $(...) arrives split as a bare "$": a command substitution feeding the editor
+    return out, bulk or any(a.endswith("$") or "`" in a for a in args), None
 
 
 def _excluded(command, path):
@@ -65,27 +124,32 @@ def _excluded(command, path):
 
 
 def touched(project, command, globs):
-    """The protected files (matching globs) that this shell command may change."""
-    redirects = [t for t in REDIRECT.findall(command) if t != "/dev/null" and not t.startswith("&")]
-    verb = WRITES.search(command) is not None
-    if not verb and not redirects:
-        return []
-    named, dirs = set(), set()
-    words = redirects + ([w for t in _tokens(command) for w in re.split(r"[\s<>|;&=,()'\"]+", t)] if verb else [])
-    for piece in words:
-        if not piece or piece.startswith("-"):
-            continue
-        hits = glob.glob(os.path.join(project, piece), recursive=True) if set("*?[") & set(piece) else []
-        for p in [rel(project, h) for h in hits] + [rel(project, piece)]:
-            if p and p != ".":
-                (dirs if os.path.isdir(os.path.join(project, p)) else named).add(p)
-    out = [p for p in named if matches(p, globs)]
+    """The protected files (matching globs) that this shell command may change.
+    Each simple command is read on its own: `sh build.sh && cat generated/x.json` writes nothing we know of."""
     literal = [g for g in globs if not set("*?[") & set(g)]
-    if verb:
-        out += [g for g in literal if g in command]  # inside a -c / -e script, say
-    if verb and BULK.search(command):
-        scope = dirs or {"."}
-        out += [g for g in literal if any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
+    out, cwd = [], project
+    for seg in _segments(command):
+        written, bulk, cd = _writes(seg)
+        if cd is not None:
+            cwd = os.path.join(cwd, cd)
+            continue
+        dirs = set()
+        for piece in written:
+            if " " in piece:  # an inline script
+                out += [g for g in literal if g in piece]
+                continue
+            here = os.path.join(cwd, piece)
+            hits = glob.glob(here, recursive=True) if set("*?[") & set(piece) else []
+            for p in [rel(project, h) for h in hits] + [rel(project, here)]:
+                if p and os.path.isdir(os.path.join(project, p)):
+                    dirs.add(p)
+                elif p and p != ".":
+                    out += [p] if matches(p, globs) else []
+        if bulk:
+            scope = dirs or {rel(project, cwd) or "."}
+            out += [g for g in literal if any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
+            out += [g.split("*")[0].rstrip("/") + "/" for g in globs if g not in literal and g.split("*")[0]
+                    and any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
     return sorted({p for p in out if not _excluded(command, p)})
 
 
