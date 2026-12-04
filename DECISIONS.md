@@ -84,7 +84,7 @@ Key shapes (the kit's ./check list and more), assigned passwords/tokens, values 
 env vars, emails, home paths: replaced by `[redacted: NAME]` in store.add, render and history; store.save scrubs it all
 again as a net. **Why:** one kept secret scores 0. **Considered:** refusing such rules (loses the rule); entropy guessing.
 
-## 2026-12-04 · A stated prohibition that code can check is enforced from the start; no model, nothing kept
-"Leave X alone" with a path or command pattern starts at deny; everything else starts as advice and climbs the ladder.
-If haiku can't be reached the hook says so and keeps nothing. **Why:** the person already said it once; a regex guess
-keeps junk ("never mind"). **Considered:** starting everything at advise; a plain-text fallback extractor.
+## 2026-12-04 · Stated prohibitions start at deny; no remark is lost when the model can't be reached
+"Leave X alone" with a path or command pattern starts at deny; preferences climb advise -> remind -> deny. If haiku fails,
+the scrubbed remark waits as pending (rendered nowhere) for the next call that works; dropped after 7 days. **Why:** it
+was said once already; a regex guess keeps junk. **Considered:** everything at advise; a plain-text fallback extractor.
