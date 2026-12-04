@@ -1,7 +1,9 @@
 """Hook dispatcher: reads the hook JSON from stdin and routes it by event.
 
 SessionStart: finds lines and rules that point at things that are gone (stale.py) and fixes
-them, saying so in the session. Other events come in later PRs.
+them, saying so in the session.
+UserPromptSubmit: keeps the rules the person states (capture.py) and says what it kept where.
+Other events come in later PRs.
 It exits 0 on any error, so a bug here never blocks the user's session (fail open).
 Python 3.8+, standard library only.
 """
@@ -40,7 +42,26 @@ def session_start(hook):
     return notify.hook_output("SessionStart", events + more, data)
 
 
-HANDLERS = {"SessionStart": session_start}
+def user_prompt_submit(hook):
+    from nsit import capture, notify, render, store
+    if not capture.worth_asking(hook.get("prompt")):
+        return None
+    project = project_dir(hook)
+    rules, seen = capture.extract(project, hook, store.load(project))
+    if rules is None:
+        return {"systemMessage": "nsit: couldn't reach the model to look for rules in this message; nothing kept"}
+    if not rules:
+        return None
+    session = (hook.get("session_id") or "")[:8]
+    with store.update(project) as data:
+        events = capture.keep(project, data, rules, seen, session)
+        _, more = render.sync(project, data, session)
+        new = [render.line(e[1]) for e in events if e[0] == "added"]
+    context = "Rules the person just set (they apply now, in this turn too):\n" + "\n".join(new)
+    return notify.hook_output("UserPromptSubmit", events + more, data, context)
+
+
+HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit}
 
 
 def main():
