@@ -13,9 +13,10 @@ set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=find-python.sh
 . "$root/scripts/find-python.sh"
-py="$(nsit_find_python)" || exit 0
+input="$(cat)"
+py="$(nsit_python_for_session "$input")" || exit 0
 
 # -I: isolated mode. Ignores PYTHON* variables and user site-packages, and does not put
 # the current folder (the user's project) on the import path, so a file in their repo
 # can't shadow our modules. main.py adds the plugin folder itself.
-exec "$py" -I "$root/nsit/main.py"
+exec "$py" -I "$root/nsit/main.py" <<<"$input"

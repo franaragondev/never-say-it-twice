@@ -44,4 +44,30 @@ printf 'raise SystemExit(7)\n' >"$tmp/proj/json.py"
 [ $? -eq 0 ] && grep -q SessionStart "$tmp/d.log" 2>/dev/null &&
   ok "a json.py in the project is not imported" || bad "a json.py in the project is not imported"
 
+# 7. python is probed once per session, not on every hook call.
+real="$(command -v python3)"
+mkdir -p "$tmp/count" "$tmp/t7"
+printf '#!/bin/sh\necho "$*" >>"%s"\nexec "%s" "$@"\n' "$tmp/count/calls" "$real" >"$tmp/count/python3"
+chmod +x "$tmp/count/python3"
+for i in 1 2 3; do
+  echo '{"session_id":"sess-7","hook_event_name":"PreToolUse"}' | TMPDIR="$tmp/t7" PATH="$tmp/count:$PATH" "$hook"
+done
+probes="$(grep -c '^-c ' "$tmp/count/calls" 2>/dev/null || true)"
+[ "$probes" = 1 ] && ok "3 hook calls, 1 python probe" || bad "3 hook calls, ${probes:-0} python probes"
+
+# 8. A hanging python3 costs its timeout once per session, then nothing.
+mkdir -p "$tmp/t8"
+echo '{"session_id":"sess-8"}' | TMPDIR="$tmp/t8" PATH="$tmp/hang:$PATH" "$hook"
+start=$(date +%s)
+for i in 1 2 3; do echo '{"session_id":"sess-8"}' | TMPDIR="$tmp/t8" PATH="$tmp/hang:$PATH" "$hook"; done
+took=$(($(date +%s) - start))
+[ $took -le 1 ] && ok "hanging python3: later calls in the session take ${took}s" ||
+  bad "hanging python3: later calls in the session take ${took}s"
+
+# 9. A session id that isn't a plain name is never used as a file name.
+mkdir -p "$tmp/t9"
+echo '{"session_id":"../../evil","hook_event_name":"SessionStart"}' | TMPDIR="$tmp/t9" NSIT_DEBUG_LOG="$tmp/e.log" "$hook"
+[ ! -e "$tmp/evil" ] && [ -z "$(find "$tmp/t9" -name 'python-*' 2>/dev/null)" ] && grep -q SessionStart "$tmp/e.log" &&
+  ok "unsafe session id: no cache file, hook still runs" || bad "unsafe session id: no cache file, hook still runs"
+
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
