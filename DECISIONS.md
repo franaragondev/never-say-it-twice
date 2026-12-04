@@ -58,3 +58,8 @@ only our plugin; edits and Bash allowed ("the person accepts every change"), `ma
 `.claude/nsit/rules.json`: every rule with provenance, scope, end condition, level and history (ended and replaced rules
 stay). Same words update in place; `replaces` retires the old rule. Locked + atomic writes. **Why:** one source of truth
 keeps files free of duplicates and contradictions. **Considered:** markdown as the source (fragile); SQLite (unreadable).
+
+## 2026-12-04 · History and the full index live in `.claude/nsit/RULES.md`, which nothing loads
+Every rule, by layer, with its level and violations; ended and replaced rules struck through with date and reason.
+**Why:** the judge and teammates need to see what was learned and why it ended, without it costing context.
+**Considered:** keeping ended rules in `CLAUDE.md` (stale lines are the brief's problem); deleting them (loses the why).
