@@ -5,9 +5,11 @@ SessionStart, when CLAUDE.md changed since we last looked (by hash), its lines g
 extractor once. The ones that forbid something code can check (a path, a command) are tracked
 as rules with that pattern:
   - the line stays where the person wrote it; we never render it again;
-  - who and when come from git blame (else the git user and today); why: "written in CLAUDE.md";
-  - it starts at advise (it is CLAUDE.md advice) and climbs the ladder like our own rules,
-    broken by the agent (PreToolUse) or named in a correction from the person (capture);
+  - who, when and the commit come from git blame (else the git user and today); why: only the
+    reason their line or its section states, else "not stated";
+  - an explicit prohibition ("never edit data/reference/") denies from the first try, like a remark
+    that forbids something; anything softer starts at advise and climbs the ladder, broken by the
+    agent (PreToolUse) or named in a correction from the person (capture);
   - a deny quotes their line and says where it lives;
   - when the line is changed or removed, the tracked rule follows or ends.
 If the model can't be reached, nothing is saved and the next session tries again.
@@ -26,7 +28,8 @@ code can check: editing certain files or folders, or running certain commands. F
 block_paths (project globs, like "generated/**" or "pages/pricing.html") and block_commands (regexes, like
 "^npm publish"), and when it ends (until_kind: never, branch-merged, tag, file-exists, file-absent, date; until_value;
 until_text in words, "" if never), and why: the reason the line or its section states, in their words, or "" when
-none is stated (never make one up). Skip advice, style and anything a path or a command can't check.
+none is stated (never make one up), and prohibits: true when the line plainly forbids it ("never", "don't", "do not",
+"no"), false for a preference ("prefer", "use X"). Skip advice, style and anything a path or a command can't check.
 Return {"lines": []} when there are none."""
 SCHEMA = {
     "type": "object",
@@ -37,10 +40,15 @@ SCHEMA = {
                        "block_commands": {"type": "array", "items": {"type": "string"}},
                        "until_kind": {"enum": list(capture.UNTIL)},
                        "until_value": {"type": "string"}, "until_text": {"type": "string"},
-                       "why": {"type": "string"}},
-        "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text", "why"]}}},
+                       "why": {"type": "string"}, "prohibits": {"type": "boolean"}},
+        "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text", "why",
+                     "prohibits"]}}},
     "required": ["lines"],
 }
+
+
+# The line itself must say no: haiku's "prohibits" alone never turns a preference into a block.
+NEGATION = re.compile(r"(?i)\b(never|don'?t|do not|must not|no|not|nunca|jamás|prohibido)\b")
 
 
 def digest(project):
@@ -143,7 +151,8 @@ def reconcile(project, data, answer, seen, session="", date=None):
                                                             seen[n]):
             continue  # a pattern the line itself doesn't name
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
-            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why")))
+            forbids = item.get("prohibits") is True and bool(NEGATION.search(seen[n]))
+            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), level="deny" if forbids else "advise"))
     events = []
     for r in tracked(data):
         if r["origin"]["line"] not in want:
@@ -161,7 +170,7 @@ def reconcile(project, data, answer, seen, session="", date=None):
             continue
         by, when, commit = _blame(project, n)
         r = store.add(data, dict(spec, why=why, by=by or user or "user", date=when or date,
-                                 level="advise", source="claude-md", session=session,
+                                 source="claude-md", session=session,
                                  where={"paths": spec["block"]["paths"]}), date, project)
         r["origin"] = dict({"file": "CLAUDE.md", "line": line}, **({"commit": commit} if commit else {}))
         events.append(("tracked", r))

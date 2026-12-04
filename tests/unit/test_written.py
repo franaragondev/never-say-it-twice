@@ -84,6 +84,21 @@ class WrittenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
         self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
 
+    def test_an_explicit_prohibition_denies_from_the_first_try(self):
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})
+        out = self.hook()
+        self.assertEqual(store.load(self.p)["rules"][0]["level"], "deny")
+        self.assertIn("blocked if broken", out["systemMessage"])
+        out = self.hook("PreToolUse", tool_name="Edit", tool_input={"file_path": os.path.join(self.p, "generated",
+                                                                                               "prices.json")})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_a_line_that_doesnt_say_no_is_never_a_block_from_the_start(self):
+        self.write("CLAUDE.md", MINE.replace(LINE, "- Generated files live in generated/; prefer changing src/."))
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})
+        self.hook()
+        self.assertEqual(store.load(self.p)["rules"][0]["level"], "advise")
+
     def test_a_why_is_kept_only_when_their_line_states_it(self):
         for stated, kept in (("they are built from src/", "they are built from src/"),
                              ("the CDN caches them for a week", "not stated"), ("", "not stated")):

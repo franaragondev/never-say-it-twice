@@ -51,8 +51,9 @@ def line(event, data):
             rec["file"], rec["number"], _short(rec["reason"], 90))
     rule, detail = event[1], event[2] if len(event) > 2 else ""
     if kind == "tracked":
-        return 'nsit: watching your CLAUDE.md line "%s": broken again and again, it gets blocked (undo: %s %s)' % (
-            _short(rule["text"], 60), FORGET, rule["id"])
+        return 'nsit: watching your CLAUDE.md line "%s": %s (undo: %s %s)' % (
+            _short(rule["text"], 60), "blocked if broken" if rule["level"] == "deny"
+            else "broken again and again, it gets blocked", FORGET, rule["id"])
     if kind == "blocked":
         return 'nsit: blocked an action that %s (%s "%s")' % (_short(detail, 60), rule["id"], _short(rule["text"], 60))
     if kind == "broken":

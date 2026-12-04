@@ -50,6 +50,29 @@ class StopHookTest(unittest.TestCase):
         self.assertNotIn("secret stderr detail", text)
         self.assertIsNone(self.hook("Stop"))  # nothing new in the transcript
 
+    def stub_answer(self, lesson):
+        with open(self.env["NSIT_CLAUDE"], "w") as f:
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'lessons': [%r]}}))\n"
+                    % (sys.executable, lesson))
+
+    def test_a_lesson_replaces_their_line_when_the_line_is_what_is_wrong(self):
+        mine = "# App\n\n- Run tests with `npm test`.\n- Lint with `pnpm lint`.\n"
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write(mine)
+        for n, kept in ((4, True), (3, False)):  # L4 is the lint line: not what failed, never dropped
+            self.stub_answer(dict(LESSON, replaces_line=n))
+            transcript(self.t, [("npm test", False, "Exit code 1\nnpm error Missing script: test"),
+                                ("pnpm test", True, "3 passed")])
+            out = self.hook("Stop", session_id="s%d" % n)
+            with open(os.path.join(self.p, "CLAUDE.md")) as f:
+                text = f.read()
+            self.assertEqual("- Run tests with `npm test`." in text, kept)
+            self.assertIn("- Lint with `pnpm lint`.", text)
+        with open(os.path.join(self.p, ".claude", "nsit", "RULES.md")) as f:
+            history = f.read()
+        self.assertIn("~~Run tests with `npm test`.~~ — removed from CLAUDE.md", history)
+        self.assertIn("a failure showed it is wrong: the project uses pnpm", history)
+
     def test_running_the_failing_form_again_climbs_the_ladder(self):
         transcript(self.t, [("npm test", False, "Exit code 1\nerr"), ("pnpm test", True, "ok")])
         self.hook("Stop")

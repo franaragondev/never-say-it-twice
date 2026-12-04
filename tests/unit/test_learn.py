@@ -65,6 +65,31 @@ class PartsTest(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
 
+    def test_error_lines_are_found_wide_and_without_case(self):
+        for line in ("401 Unauthorized: token expired, aborting", "FATAL: no config", "Traceback (most recent call last):",
+                     "make: *** [test] Error 2", "2 failed, 3 passed", "exit=3", "Permission denied", "lib: not found"):
+            self.assertTrue(learn.CLEAR_ERROR.search(line), line)
+        for line in ("12 passed, 0 failed", "no errors found", "errors: 0", "all good"):
+            self.assertFalse(learn.CLEAR_ERROR.search(line), line)
+
+    def test_a_compound_command_that_hid_a_failure_is_a_case(self):
+        seq = [("cd app; ./bin/runtests; echo done", True, "401 Unauthorized\naborting\ndone"),
+               ("python3 -m pytest -q", True, "4 passed")]
+        calls = [(c, None if learn.CLEAR_ERROR.search(o) else True, o) for c, _, o in seq]
+        self.assertEqual(learn.pairs(calls)[0][:3], ("./bin/runtests", "401 Unauthorized / aborting", ["python3 -m pytest -q"]))
+
+    def test_a_case_says_when_their_claude_md_gives_the_failed_command(self):
+        seen = {3: "## Testing", 4: "- Run the tests with `sh tools/runtests.sh`."}
+        self.assertIn("their CLAUDE.md L4 says to run it", learn._given("sh tools/runtests.sh", seen))
+        self.assertEqual(learn._given("npm test", seen), "")
+
+    def test_a_lesson_only_replaces_the_line_that_gives_the_failed_command(self):
+        seen = {4: "- Run the tests with `npm test`.", 5: "- Lint with `pnpm lint`."}
+        r = learn.lesson_rule(dict(LESSON, replaces_line=4), "npm test", "e", ["pnpm test"], seen=seen)
+        self.assertEqual(r["replaces_line"], 4)
+        r = learn.lesson_rule(dict(LESSON, replaces_line=5), "npm test", "e", ["pnpm test"], seen=seen)
+        self.assertNotIn("replaces_line", r)
+
     def test_commands_are_kept_as_a_person_would_type_them(self):
         self.assertEqual(learn.clean_command("cd /tmp/x && ./tools/check 2>&1 | tail -40; echo done"), "./tools/check")
         self.assertEqual(learn.clean_command("python3 -m unittest discover -s tests | head -5"),

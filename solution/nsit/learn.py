@@ -21,7 +21,7 @@ import os
 import re
 import tempfile
 
-from nsit import capture, redact, store, untrusted
+from nsit import capture, claudemd, redact, store, untrusted
 
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
@@ -33,23 +33,34 @@ SYSTEM = untrusted.NOTE + """You look at shell commands that failed in a project
 error, the commands that worked in the next few calls, and what the error itself names. Decide whether a case teaches
 something that will matter next time in this project: a different tool, flag, path, script, order or setup (e.g.
 "npm test" fails because the project uses pnpm, "python" is missing and "python3" works, a script was removed and
-the error says what replaces it). Skip typos, one-off mistakes and failures fixed by editing code. For each lesson:
+the error says what replaces it, a command their CLAUDE.md gives that fails for a reason the agent can't fix here
+(gone, legacy, access revoked) while another command did the same job). Skip typos, one-off mistakes and failures
+fixed by editing code. For each lesson:
 - case: its number
 - fix: the command that works instead, copied from that case's "worked" or "named" list
 - text: one short imperative line that stands alone ("Run tests with `pnpm test`, not `npm test`.")
 - why: why the failing form fails here, short, from the error
 - failed_pattern: a regex that matches the failing command form and not the fix
+- replaces_line: the L number of the person's CLAUDE.md line that tells to use the failing form (that line is what
+  is wrong now), else 0
 Return {"lessons": []} when there is nothing lasting. Never copy secrets."""
 SCHEMA = {"type": "object", "properties": {"lessons": {"type": "array", "items": {
     "type": "object", "properties": {"case": {"type": "integer"}, "fix": {"type": "string"},
                                      "text": {"type": "string"}, "why": {"type": "string"},
-                                     "failed_pattern": {"type": "string"}},
-    "required": ["case", "fix", "text", "why", "failed_pattern"]}}}, "required": ["lessons"]}
+                                     "failed_pattern": {"type": "string"}, "replaces_line": {"type": "integer"}},
+    "required": ["case", "fix", "text", "why", "failed_pattern", "replaces_line"]}}}, "required": ["lessons"]}
 MAX_CASES = 8
 # A clear error line in the output of a call that exited 0 (`./run-tests.sh | tail` hides the exit code):
 # a failure candidate for the model, never counted towards keeps-failing on its own.
-CLEAR_ERROR = re.compile(r"(?im)^\s*(?:error|fatal|E)(?:\[\w+\])?:\s|^\s*\w*Error:\s|No module named |command not found|"
-                         r"No such file or directory|^Traceback \(most recent call last\)|is not recognized as")
+# A line that says something went wrong, even when the call exited 0 (a `cmd; echo done`, a `| tail`, a script
+# that swallows its exit code). Wide on purpose: haiku still decides whether there is a lesson, so recall over
+# precision. Case-insensitive, whole words, so "errors: 0" or "0 failed" don't count on their own.
+CLEAR_ERROR = re.compile(r"(?im)^.*(?<!\b0 )(?<!\bno )\b(?:error|errors|failed|failure|fail|fatal|abort|aborted|aborting|unauthori[sz]ed|"
+                         r"denied|not found|traceback|command not found|no such file or directory|no module named|"
+                         r"is not recognized as)\b(?!\s*[:=]?\s*0\b)|\bnon[- ]zero exit|\bexit(?:ed)?(?: code| status)?"
+                         r"\s*[=:]?\s*[1-9]\d*\b")
+# What these print is a file's content, not a result: an "error" in it is no failure.
+READER = re.compile(r"^\s*(?:cat|less|more|head|tail|grep|rg|sed -n|awk|ls|find|wc|diff|git (?:show|log|diff|blame|grep))\b")
 HINT = re.compile(r"(?i)\b(use|try|run|instead|see|did you mean|replaced by|moved to|renamed)\b")
 NAMED = re.compile(r"`([^`]{2,80})`|'([^'\s]{2,80})'|\"([^\"\s]{2,80})\"|((?:\./|\.\./|~/)?[\w.-]+/[\w./-]+)")
 
@@ -80,10 +91,11 @@ def _save(path, value):
 def summary(output, project=None):
     """One scrubbed line saying what went wrong: never the raw output."""
     lines = [l.strip() for l in str(output or "").splitlines() if l.strip() and not l.startswith("Exit code")]
-    pick = next((l for l in lines if re.search(r"(?i)error|not found|no such|cannot|can't|denied|missing|fail|"
-                                               r"unknown|invalid|refus", l)), lines[0] if lines else "")
+    picked = [l for l in lines if CLEAR_ERROR.search(l) or re.search(
+        r"(?i)error|not found|no such|cannot|can't|denied|missing|fail|unknown|invalid|refus|abort|unauthori", l)]
+    pick = " / ".join(picked[:3]) or (lines[0] if lines else "")  # a few lines: "401" alone reads as a one-off
     code = re.match(r"Exit code (\d+)", str(output or ""))
-    text = redact.scrub(" ".join(pick.split()), project)[:160]
+    text = redact.scrub(" ".join(pick.split()), project)[:240]
     return ("exit %s: %s" % (code.group(1), text) if code else text).strip(": ")
 
 
@@ -115,7 +127,8 @@ def calls(transcript, start=0):
                 if x.get("is_error") and DENIED.search(text):
                     continue  # a hook said no: the command never ran, there is nothing to learn
                 ok = not x.get("is_error")
-                out.append((cmd, None if ok and CLEAR_ERROR.search(text) else ok, text))
+                hidden = ok and not READER.match(cmd) and CLEAR_ERROR.search(text)
+                out.append((cmd, None if hidden else ok, text))
     return out, len(lines)
 
 
@@ -138,7 +151,8 @@ def named(output, project=None):
     return out[:5]
 
 
-NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&]*", r"\s*(?:;|&&)\s*echo\b.*$", r"^\s*cd\s+\S+\s*&&\s*"]
+NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&]*", r"\s*(?:;|&&|\|\|)\s*echo\b.*$",
+         r"^\s*cd\s+\S+\s*(?:&&|;)\s*"]
 
 
 def clean_command(command):
@@ -183,9 +197,11 @@ def pairs(seq, project=None):
     return out[-MAX_CASES:]
 
 
-def lesson_rule(raw, failed, error, worked, names=(), session=""):
+def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     """A model lesson as a rule for store.add, or None when it doesn't hold up: the fix must be one of the
-    candidates, and the pattern must match the failed command and not the fix."""
+    candidates, and the pattern must match the failed command and not the fix.
+    seen: the person's numbered CLAUDE.md lines. A lesson replaces one only when the line names the failing
+    command and the lesson talks about what the line does (as for a remark); the line goes to history."""
     if not isinstance(raw, dict):
         return None
     text = " ".join(str(raw.get("text") or "").split())
@@ -206,7 +222,18 @@ def lesson_rule(raw, failed, error, worked, names=(), session=""):
     return {"text": text, "session": session, "source": "failure", "by": "learned from a failure",
             "why": "%s (learned: `%s` failed, %s; `%s` %s)" % (why, failed, error, fix,
                                                              "worked" if ran else "named in the error"),
-            "block": {"commands": [pattern]} if ok else {}, "level": "advise"}
+            "block": {"commands": [pattern]} if ok else {}, "level": "advise",
+            **_replaced(raw, failed, text, (seen or {}))}
+
+
+def _replaced(raw, failed, text, seen):
+    """{"replaces_line": n, "replaces_text": line} when the lesson may replace that line of theirs, else {}."""
+    n = raw.get("replaces_line")
+    line = seen.get(n) if isinstance(n, int) else None
+    if not line or signature(failed) not in line or not claudemd.covers(
+            {"text": text, "where": {"paths": [], "commands": []}}, line):
+        return {}
+    return {"replaces_line": n, "replaces_text": line}
 
 
 def keeps_failing(project, seq, session, date=None):
@@ -242,7 +269,14 @@ def instruction(sig, error, n, sessions, session=""):
             "block": {"commands": ["^" + re.escape(sig)]}, "level": "advise"}
 
 
-def _lessons(answer, found, session):
+def _given(failed, seen):
+    """" (their CLAUDE.md L4 says to run it)" when a line of theirs names the failed command: then the
+    failure is no one-off, the next session will follow that line into it again."""
+    hits = [n for n, line in sorted(seen.items()) if signature(failed) in line]
+    return " (their CLAUDE.md L%d says to run it: the next session will run it again)" % hits[0] if hits else ""
+
+
+def _lessons(answer, found, session, seen=None):
     """(rules that hold up, case numbers whose why only restated the rule)."""
     rules, vague = [], []
     for raw in answer:
@@ -250,10 +284,11 @@ def _lessons(answer, found, session):
         if not (isinstance(case, int) and 1 <= case <= len(found)):
             continue
         f, e, w, n = found[case - 1]
-        r = lesson_rule(raw, f, e, w, n, session=session)
+        r = lesson_rule(raw, f, e, w, n, session=session, seen=seen)
         if r is None and restates(raw.get("why"), raw.get("text")):
             vague.append(case)
-        elif r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n)):
+        elif r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n),
+                                                            extra=r.get("replaces_text", "")):
             rules.append(r)
     return rules, vague
 
@@ -270,16 +305,19 @@ def look(project, hook):
     rules = []
     found = pairs(seq, project)
     if found:
-        text = "\n\n".join("Case %d\n%s" % (i + 1, untrusted.fence(
+        shown, seen = claudemd.numbered(project)
+        text = "\n\n".join("Case %d%s\n%s" % (i + 1, _given(f, seen), untrusted.fence(
             "case", "Failed: %s\nError: %s\nWorked after it: %s\nNamed in the error: %s"
             % (f, e, " | ".join(w) or "-", " | ".join(n) or "-"))) for i, (f, e, w, n) in enumerate(found))
+        text += "\n\nThe person's CLAUDE.md lines:\n" + untrusted.fence("claudemd", shown)
         answer = capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []
-        kept, vague = _lessons(answer, found, session)
+        kept, vague = _lessons(answer, found, session, seen)
         if vague:  # once more, for the lessons whose why only restated the rule
             again = capture.ask_model(text + "\n\nFor case(s) %s your why only restated the rule. Say why the failing "
                                       "form fails here, from its error." % ", ".join(map(str, vague)),
                                       project, SYSTEM, SCHEMA, "lessons") or []
-            kept += _lessons([a for a in again if isinstance(a, dict) and a.get("case") in vague], found, session)[0]
+            kept += _lessons([a for a in again if isinstance(a, dict) and a.get("case") in vague], found, session,
+                             seen)[0]
         rules += kept
     fixed = {signature(f) for f, _, _, _ in found}
     for sig, error, n, sessions in keeps_failing(project, seq, session):
