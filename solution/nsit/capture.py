@@ -178,21 +178,22 @@ def context(project, hook, data):
     return redact.scrub("\n\n".join(parts), project), seen
 
 
-def ask_model(text, project):
-    """The model's rules, or None when it can't be reached (no claude, timeout, bad answer)."""
+def ask_model(text, project, system=None, schema=None, key="rules"):
+    """The list under `key` in the model's answer, or None when it can't be reached
+    (no claude, timeout, bad answer). The default question is SYSTEM / SCHEMA."""
     exe = os.environ.get("NSIT_CLAUDE", "claude")
     env = dict(os.environ, NSIT_INNER="1")
     try:
         out = subprocess.run(
             [exe, "-p", text, "--model", MODEL, "--tools", "", "--no-session-persistence", "--strict-mcp-config",
-             "--disable-slash-commands", "--setting-sources", "", "--system-prompt", SYSTEM,
-             "--json-schema", json.dumps(SCHEMA), "--output-format", "json"],
+             "--disable-slash-commands", "--setting-sources", "", "--system-prompt", system or SYSTEM,
+             "--json-schema", json.dumps(schema or SCHEMA), "--output-format", "json"],
             cwd=project, env=env, capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
         answer = json.loads(out.stdout).get("structured_output")
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
         return None
-    rules = answer.get("rules") if isinstance(answer, dict) else None
-    return rules if isinstance(rules, list) else None
+    found = answer.get(key) if isinstance(answer, dict) else None
+    return found if isinstance(found, list) else None
 
 
 def _inside(path):

@@ -24,6 +24,8 @@ def _short(text, width=70):
 
 def place(rule, data):
     """Where the rule now lives, as the person would look for it."""
+    if rule.get("origin"):
+        return "your %s line" % rule["origin"]["file"]
     for rel, rec in sorted((data.get("rendered") or {}).items()):
         if rule["id"] in rec.get("ids", []):
             return rel
@@ -49,6 +51,9 @@ def line(event, data):
         return "nsit: your %s line %d points at something gone: %s (left as is)" % (
             rec["file"], rec["number"], _short(rec["reason"], 90))
     rule, detail = event[1], event[2] if len(event) > 2 else ""
+    if kind == "tracked":
+        return 'nsit: watching your CLAUDE.md line "%s": broken again and again, it gets blocked (undo: %s %s)' % (
+            _short(rule["text"], 60), FORGET, rule["id"])
     if kind == "blocked":
         return 'nsit: blocked an action that %s (%s "%s")' % (_short(detail, 60), rule["id"], _short(rule["text"], 60))
     if kind == "broken":

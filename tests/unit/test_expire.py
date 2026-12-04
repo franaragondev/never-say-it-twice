@@ -136,7 +136,8 @@ class MidSessionTest(Repo):
     def hook(self, event, **extra):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps(dict({"hook_event_name": event, "session_id": "s1"}, **extra)),
-                             capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p))
+                             capture_output=True, text=True,
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE="/nonexistent/claude"))
         return json.loads(out.stdout) if out.stdout else None
 
     def test_the_block_lifts_as_soon_as_the_branch_is_merged(self):

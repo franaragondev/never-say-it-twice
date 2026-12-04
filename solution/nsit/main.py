@@ -31,16 +31,28 @@ def project_dir(hook):
 
 
 def session_start(hook):
-    from nsit import expire, notify, render, stale, store
+    from nsit import expire, notify, render, stale, store, written
     project = project_dir(hook)
+    session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
     lines, rules, _ = stale.findings(project, current)
-    if not rules and not expire.due(project, current) and all(a == "flag" for a, *_ in lines):
+    watch = []
+    if written.due(project, current):
+        # the model call happens outside the lock; its answer is applied inside
+        shown, seen = written.claudemd.numbered(project)
+        answer = written.look_answer(project, shown, seen)
+        if answer is not None and not answer and not written.tracked(current):
+            written.nothing_to_watch(project)  # nothing checkable: noted outside the project
+        elif answer is not None:
+            watch = [(answer, seen)]
+    if not watch and not rules and not expire.due(project, current) and all(a == "flag" for a, *_ in lines):
         # nothing to change: say so, but write nothing, not even our folder
         return notify.hook_output("SessionStart", stale.apply(project, current), current)
     with store.update(project) as data:
         events = stale.apply(project, data) + expire.apply(project, data)
-        _, more = render.sync(project, data, (hook.get("session_id") or "")[:8])
+        for answer, seen in watch:
+            events += written.reconcile(project, data, answer, seen, session)
+        _, more = render.sync(project, data, session)
     return notify.hook_output("SessionStart", events + more, data)
 
 

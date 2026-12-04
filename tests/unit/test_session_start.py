@@ -11,10 +11,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 class SessionStartHookTest(unittest.TestCase):
+    no_model = "/nonexistent/claude"  # the CLAUDE.md look-over never reaches a real model here
+
     def run_hook(self, project):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps({"hook_event_name": "SessionStart", "session_id": "abc12345xyz"}),
-                             capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=project))
+                             capture_output=True, text=True,
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=project, NSIT_CLAUDE=self.no_model))
         return json.loads(out.stdout) if out.stdout else None
 
     def test_nothing_stale_writes_nothing(self):

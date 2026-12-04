@@ -30,7 +30,8 @@ class PreToolUseHookTest(unittest.TestCase):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool,
                                                "tool_input": tool_input, "session_id": "s1"}),
-                             capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p))
+                             capture_output=True, text=True,
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE="/nonexistent/claude"))
         return json.loads(out.stdout) if out.stdout else None
 
     def test_a_frozen_file_is_refused_through_the_shell(self):

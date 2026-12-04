@@ -1,0 +1,150 @@
+"""Rules the person wrote themselves: their own CLAUDE.md lines that the agent keeps breaking.
+
+A line like "- Never edit files in generated/" is only advice: nothing stops the agent. At
+SessionStart, when CLAUDE.md changed since we last looked (by hash), its lines go through the
+extractor once. The ones that forbid something code can check (a path, a command) are tracked
+as rules with that pattern:
+  - the line stays where the person wrote it; we never render it again;
+  - who and when come from git blame (else the git user and today); why: "written in CLAUDE.md";
+  - it starts at advise (it is CLAUDE.md advice) and climbs the ladder like our own rules,
+    broken by the agent (PreToolUse) or named in a correction from the person (capture);
+  - a deny quotes their line and says where it lives;
+  - when the line is changed or removed, the tracked rule follows or ends.
+If the model can't be reached, nothing is saved and the next session tries again.
+"""
+import hashlib
+import os
+import re
+import subprocess
+import tempfile
+import time
+
+from nsit import capture, claudemd, redact, store
+
+SYSTEM = """You read the person's CLAUDE.md lines (numbered L1, L2, ...) and pick the ones that forbid something
+code can check: editing certain files or folders, or running certain commands. For each, return its L number,
+block_paths (project globs, like "generated/**" or "pages/pricing.html") and block_commands (regexes, like
+"^npm publish"), and when it ends (until_kind: never, branch-merged, tag, file-exists, file-absent, date; until_value;
+until_text in words, "" if never). Skip advice, style and anything a path or a command can't check.
+Return {"lines": []} when there are none."""
+SCHEMA = {
+    "type": "object",
+    "properties": {"lines": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"line": {"type": "integer"},
+                       "block_paths": {"type": "array", "items": {"type": "string"}},
+                       "block_commands": {"type": "array", "items": {"type": "string"}},
+                       "until_kind": {"enum": list(capture.UNTIL)},
+                       "until_value": {"type": "string"}, "until_text": {"type": "string"}},
+        "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text"]}}},
+    "required": ["lines"],
+}
+
+
+def digest(project):
+    """A hash of the person's lines (outside our block): what decides whether to look again."""
+    text = "\n".join(t.strip() for _, t in claudemd.user_lines(project))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def tracked(data):
+    return [r for r in store.active(data) if r.get("origin")]
+
+
+def _seen_file(project):
+    """Where we note "looked, nothing to watch" without writing into the project: a per-user temp folder."""
+    folder = os.path.join(tempfile.gettempdir(), "nsit-%d" % os.getuid())
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if os.stat(folder).st_uid != os.getuid():
+        return None
+    key = hashlib.sha256(os.path.realpath(project).encode("utf-8")).hexdigest()[:24]
+    return os.path.join(folder, "claude-md-" + key)
+
+
+def _seen(project):
+    try:
+        with open(_seen_file(project) or "", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def nothing_to_watch(project):
+    """Remember that these lines hold nothing checkable, so we don't ask again."""
+    path = _seen_file(project)
+    if path:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(digest(project))
+
+
+def due(project, data):
+    """Should SessionStart look at the lines? Only when they changed, and there is something to look at."""
+    h = digest(project)
+    if h in ((data.get("claude_md") or {}).get("hash"), _seen(project)):
+        return False
+    return bool(claudemd.user_lines(project)) or bool(tracked(data))
+
+
+def _blame(project, number):
+    """(author, YYYY-MM-DD) of a CLAUDE.md line from git blame, or ("", "")."""
+    try:
+        out = subprocess.run(["git", "-C", project, "blame", "-L", "%d,%d" % (number, number), "--porcelain",
+                              "--", "CLAUDE.md"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "", ""
+    author = re.search(r"^author (.+)$", out, re.M)
+    when = re.search(r"^author-time (\d+)$", out, re.M)
+    if not author or author.group(1) == "Not Committed Yet":
+        return "", ""
+    return author.group(1), time.strftime("%Y-%m-%d", time.gmtime(int(when.group(1)))) if when else ""
+
+
+def number_of(project, rule):
+    """Where the rule's line is now in CLAUDE.md, or None."""
+    for n, text in claudemd.user_lines(project):
+        if text.strip() == rule["origin"]["line"]:
+            return n
+    return None
+
+
+def reconcile(project, data, answer, seen, session="", date=None):
+    """Bring tracked rules in line with the model's answer about the current lines. Returns events."""
+    want = {}
+    for item in answer:
+        n = item.get("line") if isinstance(item, dict) else None
+        if n not in seen:
+            continue
+        spec = capture.checked(dict(item, text=seen[n].strip().lstrip("-*+ ").strip(), why="", by="",
+                                    paths=item.get("block_paths"), commands=[], prohibits=True,
+                                    replaces_rule="", replaces_line=0), data)
+        if spec and any(spec["block"].values()):
+            want[seen[n].strip()] = (n, spec)
+    events = []
+    for r in tracked(data):
+        if r["origin"]["line"] not in want:
+            why = "your CLAUDE.md line changed or was removed"
+            if store.end(data, r["id"], why, date):
+                events.append(("ended", r, why))
+    have = {r["origin"]["line"]: r for r in tracked(data)}
+    user = capture._run(["git", "config", "user.name"], project).strip()
+    for line, (n, spec) in want.items():
+        r = have.get(line)
+        if r is not None:
+            r["block"], r["until"], r["where"]["paths"] = spec["block"], spec["until"], spec["block"]["paths"]
+            continue
+        by, when = _blame(project, n)
+        r = store.add(data, dict(spec, why="written in CLAUDE.md", by=by or user or "user", date=when or date,
+                                 level="advise", source="claude-md", session=session,
+                                 where={"paths": spec["block"]["paths"]}), date, project)
+        r["origin"] = {"file": "CLAUDE.md", "line": line}
+        events.append(("tracked", r))
+    data["claude_md"] = {"hash": digest(project)}
+    return events
+
+
+def look_answer(project, shown, seen):
+    """The model's answer about the numbered lines ([] when there are none), or None when it can't be reached."""
+    if not seen:
+        return []
+    return capture.ask_model(redact.scrub("The person's CLAUDE.md lines:\n" + shown, project),
+                             project, SYSTEM, SCHEMA, "lines")
