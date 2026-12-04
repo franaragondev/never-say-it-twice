@@ -53,3 +53,8 @@ We hand in `.worklog/` as the kit asks. **Why:** transcripts aren't required, ca
 `tests/e2e/run.sh`: a git project under `mktemp`, `claude -p` sessions in a row, `env -i`, auto memory and connectors off,
 only our plugin; edits and Bash allowed ("the person accepts every change"), `manual` for nobody-answers. Checks files.
 **Why:** our own setup or memory would flatter us. **Considered:** manual clicking; `claude plugin eval` (one session).
+
+## 2026-12-04 · One ledger per project; the markdown is rendered from it, never parsed back
+`.claude/nsit/rules.json`: every rule with provenance, scope, end condition, level and history (ended and replaced rules
+stay). Same words update in place; `replaces` retires the old rule. Locked + atomic writes. **Why:** one source of truth
+keeps files free of duplicates and contradictions. **Considered:** markdown as the source (fragile); SQLite (unreadable).
