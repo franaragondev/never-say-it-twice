@@ -56,3 +56,9 @@ def ungrounded(text, sources, project_text="", extra="", why=""):
     if len(foreign) >= 3 and len(foreign) > 0.4 * len(words):
         return "not grounded in what was said: %s" % ", ".join(foreign[:3])
     return None
+
+
+def foreign(text, sources):
+    """How many of the text's words (common rule words aside) are not in the sources."""
+    have = {_stem(w) for w in _words(sources)}
+    return sum(1 for w in _words(text) if w not in COMMON and _stem(w) not in have)
