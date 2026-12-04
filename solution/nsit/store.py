@@ -1,0 +1,181 @@
+"""The ledger: every rule the plugin learned, where it came from, where it applies, when it ends.
+
+One JSON file in the project, .claude/nsit/rules.json, is the single source of truth. The
+markdown that Claude and people read (CLAUDE.md block, .claude/rules/) is rendered from it
+and never parsed back.
+
+A rule:
+  id         "r7"
+  text       the rule itself, one short imperative line
+  why        the reason given, or what went wrong
+  by         who said it ("Marta"), else the git user, else "user"
+  date       YYYY-MM-DD it was learned
+  session    first 8 characters of the Claude Code session id
+  source     "said" (a remark) or "failure" (learned from a failed command)
+  where      {"paths": [globs], "commands": [regexes]}: both empty means the whole project
+  until      {"kind": "never" | "branch-merged" | "tag" | "file-exists" | "file-absent" | "date",
+              "value": "...", "text": "branch redesign merged"}
+  block      {"paths": [globs], "commands": [regexes]}: what a deny can check; empty = advise only
+  level      "advise" | "remind" | "deny"   (the enforcement ladder, see DECISIONS.md)
+  violations how many times it was broken
+  status     "active" | "ended" | "replaced"
+  ended      {"date": ..., "reason": ...} once not active; replaced_by: the newer rule's id
+"""
+import contextlib
+import json
+import os
+import re
+import tempfile
+import time
+
+try:
+    import fcntl
+except ImportError:  # not on Windows; we don't support it, but don't crash
+    fcntl = None
+
+LEDGER = os.path.join(".claude", "nsit", "rules.json")
+LEVELS = ("advise", "remind", "deny")
+
+
+def ledger_path(project):
+    return os.path.join(project, LEDGER)
+
+
+def today():
+    return time.strftime("%Y-%m-%d")
+
+
+def empty():
+    return {"version": 1, "rules": []}
+
+
+def key(text):
+    """What makes two rules the same rule: the words, without case or punctuation."""
+    return " ".join(re.findall(r"\w+", (text or "").lower()))
+
+
+def load(project):
+    """The ledger, or an empty one. A ledger that isn't valid JSON is kept aside, not lost."""
+    path = ledger_path(project)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("rules"), list):
+            return data
+    except FileNotFoundError:
+        return empty()
+    except ValueError:
+        pass
+    os.replace(path, "%s.broken-%d" % (path, int(time.time())))
+    return empty()
+
+
+def save(project, data):
+    """Write the ledger atomically: a reader sees the old file or the new one, never half."""
+    path = ledger_path(project)
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    ignore = os.path.join(folder, ".gitignore")
+    if not os.path.exists(ignore):
+        with open(ignore, "w", encoding="utf-8") as f:
+            f.write(".lock\n*.tmp\n*.broken-*\n")
+    fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def update(project):
+    """Load, change, save under an exclusive lock, so two sessions in one project
+    don't lose each other's rules. Use: with update(p) as ledger: add(ledger, ...)."""
+    folder = os.path.dirname(ledger_path(project))
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, ".lock"), "a") as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            data = load(project)
+            yield data
+            save(project, data)
+        finally:
+            if fcntl:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def active(data):
+    return [r for r in data["rules"] if r.get("status") == "active"]
+
+
+def find(data, rule_id):
+    for r in data["rules"]:
+        if r.get("id") == rule_id:
+            return r
+    return None
+
+
+def _next_id(data):
+    nums = [int(r["id"][1:]) for r in data["rules"] if re.match(r"^r\d+$", r.get("id", ""))]
+    return "r%d" % (max(nums, default=0) + 1)
+
+
+def _normalize(rule, date):
+    where = rule.get("where") or {}
+    block = rule.get("block") or {}
+    until = rule.get("until") or {}
+    return {
+        "id": "",
+        "text": (rule.get("text") or "").strip(),
+        "why": (rule.get("why") or "").strip(),
+        "by": (rule.get("by") or "user").strip(),
+        "date": rule.get("date") or date,
+        "session": (rule.get("session") or "")[:8],
+        "source": rule.get("source") or "said",
+        "where": {"paths": list(where.get("paths") or []), "commands": list(where.get("commands") or [])},
+        "until": {"kind": until.get("kind") or "never", "value": until.get("value") or "",
+                  "text": until.get("text") or ""},
+        "block": {"paths": list(block.get("paths") or []), "commands": list(block.get("commands") or [])},
+        "level": rule.get("level") if rule.get("level") in LEVELS else "advise",
+        "violations": 0,
+        "status": "active",
+    }
+
+
+def end(data, rule_id, reason, date=None, status="ended"):
+    """Retire a rule. It stays in the ledger as history; it is no longer rendered as active."""
+    r = find(data, rule_id)
+    if r is None or r.get("status") != "active":
+        return None
+    r["status"] = status
+    r["ended"] = {"date": date or today(), "reason": reason}
+    return r
+
+
+def add(data, rule, date=None):
+    """Add a rule and return it, keeping the ledger free of duplicates and contradictions.
+
+    - rule["replaces"] names an active rule: that one is retired as replaced by this one.
+    - an active rule with the same words exists: it is updated in place, not duplicated.
+    """
+    new = _normalize(rule, date or today())
+    if not new["text"]:
+        raise ValueError("a rule needs text")
+    old = find(data, rule.get("replaces") or "")
+    same = next((r for r in active(data) if key(r["text"]) == key(new["text"])), None)
+    if same is not None and (old is None or old is same):
+        # Only what the new remark actually says overwrites; defaults ("user", "never") don't.
+        for field in ("why", "by", "date", "session", "where", "until", "block"):
+            given = rule.get(field)
+            if isinstance(given, dict):
+                given = any(given.values())
+            if given:
+                same[field] = new[field]
+        return same
+    new["id"] = _next_id(data)
+    if old is not None and old.get("status") == "active":
+        end(data, old["id"], "replaced by %s" % new["id"], new["date"], status="replaced")
+        old["replaced_by"] = new["id"]
+        new["replaces"] = old["id"]
+    data["rules"].append(new)
+    return new
