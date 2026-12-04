@@ -20,21 +20,26 @@ FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrit
 
 
 class PrefilterTest(unittest.TestCase):
-    def test_remarks_that_may_hold_a_rule_go_through(self):
-        for p in ["Marina says leave that page alone until the redesign is merged",
-                  "From now on we use pnpm, not npm", "Don’t deploy on Fridays",
-                  "Always run the linter before committing", "We switched to bun last week"]:
+    def test_every_real_prompt_goes_to_the_model_in_any_language(self):
+        for p in ["Marina says leave that page alone until the redesign is merged", "Fix the typo in pages/about.html",
+                  "Ojo: `make test` ya no existe, ahora los tests se pasan con `./tareas test`.",
+                  "Die API gibt Fehler immer als JSON zurück"]:
             self.assertTrue(capture.worth_asking(p), p)
 
-    def test_corrections_go_through(self):
-        for p in ["No, don't touch that file", "I told you not to edit generated/", "Again? Leave it.",
-                  "Why did you change pricing?", "Revert that change to the config"]:
-            self.assertTrue(capture.worth_asking(p), p)
-
-    def test_plain_tasks_stop_here(self):
-        for p in ["Fix the typo in pages/about.html", "Change the footer year to 2026.", "hi", "/nsit:forget r1",
-                  "What does this function do?"]:
+    def test_trivial_prompts_stop_here(self):
+        for p in ["hi", "yes go ahead", "  ok,   thanks  ", "/nsit:forget r1", "/review the whole project please"]:
             self.assertFalse(capture.worth_asking(p), p)
+
+    def test_an_exact_repeat_is_asked_once(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"TMPDIR": d}):
+            capture.tempfile.tempdir = None
+            try:
+                p = "Run the whole test suite again please"
+                self.assertTrue(capture.worth_asking(p, d))
+                self.assertFalse(capture.worth_asking("Run the whole  test suite again please", d))
+                self.assertTrue(capture.worth_asking("Run only the api tests please", d))
+            finally:
+                capture.tempfile.tempdir = None
 
 
 class CheckedTest(unittest.TestCase):

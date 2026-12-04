@@ -38,8 +38,8 @@ class PromptHookTest(unittest.TestCase):
                              env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub))
         return json.loads(out.stdout) if out.stdout else None
 
-    def test_a_plain_task_costs_nothing_and_writes_nothing(self):
-        self.assertIsNone(self.hook("Fix the typo in pages/about.html"))
+    def test_a_trivial_prompt_costs_nothing_and_writes_nothing(self):
+        self.assertIsNone(self.hook("ok, go ahead"))
         self.assertFalse(os.path.exists(self.calls))
         self.assertEqual(os.listdir(self.p), [])
 
@@ -90,13 +90,13 @@ class PromptHookTest(unittest.TestCase):
         self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("Marina", "abc12345"))
 
     def test_pending_remarks_older_than_a_week_are_dropped(self):
-        self.hook("always use pnpm", claude=os.path.join(self.tmp.name, "missing"))
+        self.hook("always use pnpm here", claude=os.path.join(self.tmp.name, "missing"))
         path = os.path.join(self.p, ".claude", "nsit", "rules.json")
         data = self.ledger()
         data["pending"][0]["date"] = "2020-01-01"
         with open(path, "w") as f:
             json.dump(data, f)
-        self.assertIsNone(self.hook("Fix the typo in pages/about.html"))
+        self.assertIsNone(self.hook("yes please"))
         self.assertNotIn("pending", self.ledger())
         self.assertFalse(os.path.exists(self.calls))
 

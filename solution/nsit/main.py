@@ -63,7 +63,7 @@ def user_prompt_submit(hook):
     session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
     pending = capture.fresh_pending(current)
-    ask = capture.worth_asking(hook.get("prompt"))
+    ask = capture.worth_asking(hook.get("prompt"), project)
     if not ask and not pending and not current.get("pending"):
         return None
     found, failed, done, corrected = [], False, [], []

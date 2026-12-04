@@ -1,9 +1,8 @@
 """Capture: turn what the person says into kept rules, with who, when, why, where and until.
 
 On every prompt (UserPromptSubmit):
-  1. A wide prefilter, no model: does the prompt sound like a decision, a rule or a remark
-     about how things are done ("always", "don't", "until", "we use", "Marina says")? It is
-     tuned for recall; most prompts ("fix the typo") stop here at no cost.
+  1. Every prompt goes to the model, in any language, except trivial ones: 3 words or fewer,
+     slash commands, exact repeats. A word list missed remarks in other languages and wordings.
   2. One synchronous call to `claude -p --model haiku` with no tools, no session saved, no
      settings (so no hooks: NSIT_INNER=1 guards recursion anyway). It gets the prompt, the last
      few turns (to resolve "that page"), the project's files, branches, our active rules and the
@@ -18,10 +17,12 @@ call that works. Pending remarks older than PENDING_DAYS are dropped.
 NSIT_CLAUDE names another claude executable (the tests use a stub).
 """
 import datetime
+import hashlib
 import json
 import os
 import re
 import subprocess
+import tempfile
 
 from nsit import claudemd, redact, store
 
@@ -30,16 +31,6 @@ PENDING_DAYS = 7
 PENDING_PER_CALL = 3  # each is one more model call: keep the hook well inside its timeout
 MODEL = "haiku"
 UNTIL = ("never", "branch-merged", "tag", "file-exists", "file-absent", "date")
-
-MARKERS = re.compile(r"""(?ix)\b(
-    always | never | don'?t | do\ not | doesn'?t | mustn'?t | must | should(?:n'?t)? | avoid | stop |
-    alone | hands\ off | until | unless | from\ now\ on | going\ forward | remember | keep\ in\ mind |
-    note\ that | we\ use | we\ don'?t | we'?re\ using | we\ (?:moved|switched) | instead\ of | rather\ than |
-    prefer | make\ sure | ensure | rule | policy | convention | decided | decision | agreed | freeze | frozen |
-    deprecated | switched | moved\ to | migrat\w* | no\ longer | any\ ?more | careful | every\ time | whenever |
-    only | says | said | asked | wants | according\ to | owner | owns | blocked | forbidden | not\ allowed |
-    told\ you | again | i\ said | why\ did\ you | not\ supposed | undo | revert | put\ it\ back | ^\s*no\b
-)\b""")
 
 SCHEMA = {
     "type": "object",
@@ -86,17 +77,40 @@ For each rule:
   Empty when it can't be checked by a path or a command.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "".
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
-Never copy secrets, keys or passwords into a rule.
+Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it.
 
 Don't return a rule that one of our rules already says: if the message corrects the agent for breaking one of them
 ("I told you not to", "again?", "no, don't touch that"), put it in broken instead: {"rule": its id, "how": what the agent
 did, short}. broken is [] when the message corrects nothing."""
 
 
-def worth_asking(prompt):
-    """The wide prefilter: could this prompt hold a rule? No model, no cost."""
-    p = (prompt or "").replace("’", "'").strip()
-    return len(p) >= 12 and not p.startswith("/") and MARKERS.search(p) is not None
+def worth_asking(prompt, project=None):
+    """Every prompt goes to the model (~$0.0003, ~2.5 s), in any language, except trivial ones:
+    3 words or fewer, slash commands, and exact repeats of a recent prompt in this project."""
+    p = " ".join((prompt or "").split())
+    if len(p.split()) <= 3 or p.startswith("/"):
+        return False
+    return project is None or not _repeat(project, p)
+
+
+def _repeat(project, prompt, keep=50):
+    """Was this exact prompt seen lately in this project? Remembers it either way (per-user temp folder)."""
+    folder = os.path.join(tempfile.gettempdir(), "nsit-%d" % os.getuid())
+    key = hashlib.sha256(os.path.realpath(project).encode("utf-8")).hexdigest()[:24]
+    path = os.path.join(folder, "prompts-" + key)
+    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+    try:
+        with open(path, encoding="utf-8") as f:
+            seen = f.read().split()
+    except OSError:
+        seen = []
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(([d for d in seen if d != digest] + [digest])[-keep:]))
+    except OSError:
+        pass
+    return digest in seen
 
 
 def _run(args, cwd, timeout=5):

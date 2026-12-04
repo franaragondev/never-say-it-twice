@@ -17,7 +17,7 @@ Code captures, stores, recalls, expires, checks and blocks. `UserPromptSubmit` c
 remark into a structured rule; plain-text fallback on timeout. **Why:** same result on each of 3 tries; the rule exists
 before the next session. **Considered:** curator after the session (too late, `SessionEnd` ~1.5s); Claude writing via skill.
 
-## 2026-12-04 · Wide prefilter; the model says "no decision here"
+## 2026-12-04 · Wide prefilter; the model says "no decision here" (replaced: every prompt goes to the model)
 The filter in front of haiku is tuned for recall: anything that could hold a rule, reason or correction goes through.
 **Why:** a regex gate lets new phrasing and other languages slip past, making the model pointless.
 **Considered:** a precise regex gate (misses unseen wording); calling the model on every prompt (pays for "run tests").
@@ -117,3 +117,8 @@ error line is kept. **Considered:** PostToolUse hooks on every call (cost per ca
 ## 2026-12-04 · Only the person lifts a rule: /nsit:forget, /nsit:review
 Claude can't edit our files, so the commands run our script directly (`!` in the command file), not through Claude. A
 forgotten CLAUDE.md line of theirs stays; we stop enforcing it. **Considered:** letting Claude edit the ledger.
+
+## 2026-12-04 · Every prompt goes to the model; no word filter
+Except trivial ones: 3 words or fewer, slash commands, exact repeats. ~$0.0003 and ~2.5 s a prompt.
+**Why:** the English word list let a Spanish remark through unseen, so nothing was kept (clean-claudemd, 0/3).
+**Considered:** word lists per language (still misses new wording).
