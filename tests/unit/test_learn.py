@@ -72,6 +72,31 @@ class PartsTest(unittest.TestCase):
         for line in ("12 passed, 0 failed", "no errors found", "errors: 0", "all good"):
             self.assertFalse(learn.CLEAR_ERROR.search(line), line)
 
+    def test_a_cleaned_command_keeps_only_what_runs_and_stays_well_formed(self):
+        for raw, clean in (("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", "./run-tests.sh"),
+                           ("(python3 -m pytest -q 2>&1 | tail -80)", "python3 -m pytest -q"),
+                           ("./tools/check 2>&1 | tail -5 && python3 report.py data/sales.csv",
+                            "./tools/check && python3 report.py data/sales.csv"),
+                           ("cd /x; ./bin/runtests --all 2>&1 | tail -20 || echo broke", "./bin/runtests --all"),
+                           ("cat README.md", "cat README.md")):
+            self.assertEqual(learn.clean_command(raw), clean, raw)
+
+    def test_a_command_only_reads_when_every_part_of_it_reads(self):
+        for c in ("cat run-tests.sh", "cat a && echo ---- && grep -n x b | head -5", "git log --oneline | head",
+                  "cd app; sed -n 1,20p x.py", "find . -name '*.py' | wc -l"):
+            self.assertTrue(learn.read_only(c), c)
+        for c in ("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", "cat x > y",
+                  "find . -name '*.pyc' -delete", "git status && npm test", "sed -i s/a/b/ x", ""):
+            self.assertFalse(learn.read_only(c), c)
+
+    def test_a_runner_hidden_behind_a_cat_is_still_a_case(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", True,
+                        "#!/bin/sh\n----\nerror: this runner was removed. Use ./tools/check instead."),
+                       ("cat README.md", True, "error: is a word in docs"), ("./tools/check", True, "OK")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([ok for _, ok, _ in seq], [None, True, True])
+
     def test_a_compound_command_that_hid_a_failure_is_a_case(self):
         seq = [("cd app; ./bin/runtests; echo done", True, "401 Unauthorized\naborting\ndone"),
                ("python3 -m pytest -q", True, "4 passed")]
@@ -133,7 +158,7 @@ class PartsTest(unittest.TestCase):
         seq = [("./run-tests.sh", False, "Exit code 1\nerror: this runner was removed. Use ./tools/check instead."),
                ("ls tools", True, "check"), ("./tools/check", True, "ok"), ("./tools/check", True, "ok")]
         self.assertEqual(learn.pairs(seq), [("./run-tests.sh", "exit 1: error: this runner was removed. Use "
-                                             "./tools/check instead.", ["ls tools", "./tools/check"], ["./tools/check"])])
+                                             "./tools/check instead.", ["./tools/check"], ["./tools/check"])])  # `ls` only reads
         self.assertEqual(learn.pairs([("npm test", False, "x")]), [])
         self.assertEqual(learn.named("Unknown command. Did you mean `pnpm test`?\nsee 'docs/TESTING.md'"),
                          ["pnpm test", "docs/TESTING.md"])
