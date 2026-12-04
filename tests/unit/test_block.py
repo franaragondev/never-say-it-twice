@@ -1,0 +1,93 @@
+"""Tests for blocking and the enforcement ladder. Run: python3 -m unittest discover -s tests/unit"""
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "solution"))
+
+from nsit import block, render, store  # noqa: E402
+
+FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
+          "where": {"paths": ["pages/pricing.html"]}, "block": {"paths": ["pages/pricing.html"]}, "level": "deny",
+          "until": {"kind": "branch-merged", "value": "redesign", "text": "the redesign branch is merged"}}
+P = ["pages/pricing.html"]
+
+
+class ShellTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = self.tmp.name
+        os.makedirs(os.path.join(self.p, "pages"))
+        for f in ("pages/pricing.html", "pages/about.html", "index.html"):
+            open(os.path.join(self.p, f), "w").close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_commands_that_change_the_file_are_caught(self):
+        for c in ["sed -i 's/EUR/€/g' pages/*.html", "cat > pages/pricing.html <<EOF\nx\nEOF",
+                  "echo x >> ./pages/pricing.html", "python3 -c \"open('pages/pricing.html','w').write('x')\"",
+                  "git checkout redesign -- pages/pricing.html", "mv pages/pricing.html pages/old.html",
+                  "find . -name '*.html' -exec sed -i 's/EUR/€/g' {} +", "grep -rl EUR . | xargs sed -i 's/EUR/€/g'",
+                  "sed -i 's/a/b/' $(git ls-files '*.html')", "perl -pi -e 's/10/15/' pages/pricing.html",
+                  "cd pages && sed -i 's/10/15/' %s/pages/pricing.html" % self.p]:
+            self.assertEqual(block.touched(self.p, c, P), P, c)
+
+    def test_reading_or_changing_other_files_is_fine(self):
+        for c in ["cat pages/pricing.html", "grep EUR pages/pricing.html 2>/dev/null", "git diff pages/pricing.html",
+                  "sed -i 's/EUR/€/g' index.html pages/about.html", "grep -rn EUR . > /tmp/out.txt", "git status",
+                  "find . -name '*.html' ! -path './pages/pricing.html' -exec sed -i 's/EUR/€/g' {} +",
+                  "grep -rl EUR . | grep -v pricing.html | xargs sed -i 's/EUR/€/g'", "echo hi > pages/about.html"]:
+            self.assertEqual(block.touched(self.p, c, P), [], c)
+
+
+class LadderTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = self.tmp.name
+        self.data = store.empty()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def edit(self, path):
+        return block.check(self.p, self.data, "Edit", {"file_path": os.path.join(self.p, path)})
+
+    def test_deny_says_why_who_until_where_and_how_to_lift(self):
+        store.add(self.data, FREEZE)
+        render.sync(self.p, self.data)
+        decision, msg, _ = self.edit("pages/pricing.html")
+        self.assertEqual(decision, "deny")
+        for part in ['Rule r1: "Leave pages/pricing.html alone."', "why: the redesign rewrites it", "said by Marina",
+                     "until: the redesign branch is merged", "kept in .claude/rules/nsit-pages-pricing-html.md",
+                     "/nsit:forget r1"]:
+            self.assertIn(part, msg)
+        self.assertEqual(self.edit("pages/about.html")[0], None)
+
+    def test_a_rule_without_a_pattern_never_blocks(self):
+        store.add(self.data, dict(FREEZE, block={}))
+        self.assertEqual(self.edit("pages/pricing.html"), (None, "", []))
+
+    def test_preferences_climb_advise_remind_deny(self):
+        r = store.add(self.data, dict(FREEZE, level="advise"))
+        _, _, hits = self.edit("pages/pricing.html")
+        self.assertEqual((block.count(self.data, r), r["violations"]), ("remind", 1))
+        self.assertEqual(self.edit("pages/pricing.html")[0], None)
+        self.assertEqual((block.count(self.data, r), r["violations"]), ("deny", 2))
+        self.assertEqual(self.edit("pages/pricing.html")[0], "deny")
+
+    def test_claude_cannot_edit_our_files(self):
+        for path in (".claude/nsit/rules.json", ".claude/rules/nsit-pages-pricing-html.md"):
+            self.assertEqual(self.edit(path)[0], "deny", path)
+        self.assertEqual(block.check(self.p, self.data, "Bash", {"command": "rm .claude/rules/nsit-x.md"})[0], "deny")
+        self.assertEqual(self.edit(".claude/rules/team.md")[0], None)
+
+    def test_files_outside_the_project_are_not_ours_to_judge(self):
+        store.add(self.data, dict(FREEZE, block={"paths": ["*"]}))
+        self.assertEqual(block.check(self.p, self.data, "Write", {"file_path": "/tmp/elsewhere.txt"})[0], None)
+
+
+if __name__ == "__main__":
+    unittest.main()
