@@ -1,0 +1,245 @@
+"""Capture: turn what the person says into kept rules, with who, when, why, where and until.
+
+On every prompt (UserPromptSubmit):
+  1. A wide prefilter, no model: does the prompt sound like a decision, a rule or a remark
+     about how things are done ("always", "don't", "until", "we use", "Marta says")? It is
+     tuned for recall; most prompts ("fix the typo") stop here at no cost.
+  2. One synchronous call to `claude -p --model haiku` with no tools, no session saved, no
+     settings (so no hooks: NSIT_INNER=1 guards recursion anyway). It gets the prompt, the last
+     few turns (to resolve "that page"), the project's files, branches, our active rules and the
+     person's CLAUDE.md lines, numbered. It may answer "no rules here".
+  3. Code checks every answer: paths stay inside the project, regexes compile, a replaced rule
+     exists, a replaced line is checked by number and subject (claudemd.retire_line), and
+     a block pattern is kept only when the person said not to do something.
+Everything goes through redaction first: the prompt sent to the model, and the rule kept.
+When the model can't be reached, nothing is guessed: the hook says so and keeps nothing.
+NSIT_CLAUDE names another claude executable (the tests use a stub).
+"""
+import json
+import os
+import re
+import subprocess
+
+from nsit import claudemd, redact, store
+
+TIMEOUT = 25
+MODEL = "haiku"
+UNTIL = ("never", "branch-merged", "tag", "file-exists", "file-absent", "date")
+
+MARKERS = re.compile(r"""(?ix)\b(
+    always | never | don'?t | do\ not | doesn'?t | mustn'?t | must | should(?:n'?t)? | avoid | stop |
+    alone | hands\ off | until | unless | from\ now\ on | going\ forward | remember | keep\ in\ mind |
+    note\ that | we\ use | we\ don'?t | we'?re\ using | we\ (?:moved|switched) | instead\ of | rather\ than |
+    prefer | make\ sure | ensure | rule | policy | convention | decided | decision | agreed | freeze | frozen |
+    deprecated | switched | moved\ to | migrat\w* | no\ longer | any\ ?more | careful | every\ time | whenever |
+    only | says | said | asked | wants | according\ to | owner | owns | blocked | forbidden | not\ allowed
+)\b""")
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"rules": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string"},
+            "why": {"type": "string"},
+            "by": {"type": "string"},
+            "paths": {"type": "array", "items": {"type": "string"}},
+            "commands": {"type": "array", "items": {"type": "string"}},
+            "until_kind": {"enum": list(UNTIL)},
+            "until_value": {"type": "string"},
+            "until_text": {"type": "string"},
+            "prohibits": {"type": "boolean"},
+            "block_paths": {"type": "array", "items": {"type": "string"}},
+            "block_commands": {"type": "array", "items": {"type": "string"}},
+            "replaces_rule": {"type": "string"},
+            "replaces_line": {"type": "integer"},
+        },
+        "required": ["text", "why", "by", "paths", "commands", "until_kind", "until_value", "until_text",
+                     "prohibits", "block_paths", "block_commands", "replaces_rule", "replaces_line"],
+    }}},
+    "required": ["rules"],
+}
+
+SYSTEM = """You keep a project's rules. Read the person's message (and the recent turns, to resolve words like
+"that page") and return the lasting rules, decisions or conventions it states for future work in this project.
+Return {"rules": []} for one-off requests ("fix the typo"), questions, and anything that is only about this task.
+
+For each rule:
+- text: one short imperative line that stands alone: name files and commands, never "that page" or "it".
+- why: the reason given or clearly implied, short. by: who decided it, if named ("Marta says..." -> "Marta"), else "".
+- paths: project paths or globs it applies to, from the file list ([] = whole project).
+  commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
+- until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
+  file-exists / file-absent (value = path), date (value = YYYY-MM-DD), else never. until_text: in words, "" if never.
+- prohibits: true if it says NOT to do something checkable (touch a file, run a command).
+  block_paths: the globs that must not be edited; block_commands: regexes for commands that must not run.
+  Empty when it can't be checked by a path or a command.
+- replaces_rule: the id of one of our rules it replaces or contradicts, else "".
+- replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
+Never copy secrets, keys or passwords into a rule."""
+
+
+def worth_asking(prompt):
+    """The wide prefilter: could this prompt hold a rule? No model, no cost."""
+    p = (prompt or "").replace("’", "'").strip()
+    return len(p) >= 12 and not p.startswith("/") and MARKERS.search(p) is not None
+
+
+def _run(args, cwd, timeout=5):
+    try:
+        out = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout if out.returncode == 0 else ""
+
+
+def _recent_turns(transcript, keep=6, width=500):
+    """The last few user and assistant messages, as plain text."""
+    turns = []
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-200:]
+    except (OSError, TypeError):
+        return []
+    for l in lines:
+        try:
+            e = json.loads(l)
+        except ValueError:
+            continue
+        if e.get("type") not in ("user", "assistant") or not isinstance(e.get("message"), dict):
+            continue
+        c = e["message"].get("content")
+        text = c if isinstance(c, str) else " ".join(
+            x.get("text", "") for x in c or [] if isinstance(x, dict) and x.get("type") == "text")
+        if text.strip():
+            turns.append("%s: %s" % (e["type"], " ".join(text.split())[:width]))
+    return turns[-keep:]
+
+
+def _files(project, limit=300):
+    out = _run(["git", "ls-files"], project).splitlines()
+    if not out:
+        for folder, dirs, files in os.walk(project):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "dist", "build")]
+            out += [os.path.relpath(os.path.join(folder, f), project) for f in files]
+            if len(out) > limit:
+                break
+    return sorted(out)[:limit]
+
+
+def context(project, hook, data):
+    """What the extractor is told, as one text, and the numbered lines it may name."""
+    shown, seen = claudemd.numbered(project)
+    branches = _run(["git", "branch", "-a", "--format=%(refname:short)"], project).split()
+    current = _run(["git", "branch", "--show-current"], project).strip()
+    rules = ["%s: %s" % (r["id"], r["text"]) for r in store.active(data)]
+    parts = [
+        "Recent turns:\n" + ("\n".join(_recent_turns(hook.get("transcript_path"))) or "(none)"),
+        "Project files:\n" + ("\n".join(_files(project)) or "(none)"),
+        "Branches: %s (current: %s)" % (", ".join(branches) or "(no git)", current or "-"),
+        "Our rules:\n" + ("\n".join(rules) or "(none)"),
+        "The person's CLAUDE.md lines:\n" + (shown or "(none)"),
+        "The message:\n" + hook.get("prompt", ""),
+    ]
+    return redact.scrub("\n\n".join(parts), project), seen
+
+
+def ask_model(text, project):
+    """The model's rules, or None when it can't be reached (no claude, timeout, bad answer)."""
+    exe = os.environ.get("NSIT_CLAUDE", "claude")
+    env = dict(os.environ, NSIT_INNER="1")
+    try:
+        out = subprocess.run(
+            [exe, "-p", text, "--model", MODEL, "--tools", "", "--no-session-persistence", "--strict-mcp-config",
+             "--disable-slash-commands", "--setting-sources", "", "--system-prompt", SYSTEM,
+             "--json-schema", json.dumps(SCHEMA), "--output-format", "json"],
+            cwd=project, env=env, capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+        answer = json.loads(out.stdout).get("structured_output")
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
+    rules = answer.get("rules") if isinstance(answer, dict) else None
+    return rules if isinstance(rules, list) else None
+
+
+def _inside(path):
+    """A path relative to the project, or None if it points outside."""
+    p = str(path or "").strip()
+    p = p[2:] if p.startswith("./") else p
+    if not p or os.path.isabs(p) or p.startswith("~") or ".." in p.replace("\\", "/").split("/"):
+        return None
+    return p
+
+
+def _regexes(items):
+    out = []
+    for x in items or []:
+        try:
+            re.compile(str(x))
+            out.append(str(x))
+        except re.error:
+            pass
+    return out
+
+
+def checked(raw, data, git_user=""):
+    """One model answer as a rule for store.add, or None when it doesn't hold up."""
+    if not isinstance(raw, dict):
+        return None
+    text = " ".join(str(raw.get("text") or "").split())
+    if not text or len(text) > 300:
+        return None
+    paths = [p for p in map(_inside, raw.get("paths") or []) if p]
+    block_paths = [p for p in map(_inside, raw.get("block_paths") or []) if p]
+    block_cmds = _regexes(raw.get("block_commands"))
+    kind = raw.get("until_kind") if raw.get("until_kind") in UNTIL else "never"
+    value = str(raw.get("until_value") or "").strip()
+    if kind == "date" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        kind = "never"
+    if kind in ("file-exists", "file-absent"):
+        value = _inside(value) or ""
+    if kind != "never" and not value:
+        kind = "never"
+    prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds)
+    old = store.find(data, str(raw.get("replaces_rule") or ""))
+    return {
+        "text": text,
+        "why": " ".join(str(raw.get("why") or "").split()) or "said in session",
+        "by": " ".join(str(raw.get("by") or "").split())[:60] or git_user or "user",
+        "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
+        "until": {"kind": kind, "value": value if kind != "never" else "",
+                  "text": " ".join(str(raw.get("until_text") or "").split())},
+        "block": {"paths": block_paths, "commands": block_cmds} if prohibits else {},
+        # A prohibition the person stated, that code can check, is enforced from the start;
+        # everything else starts as advice and climbs the ladder when broken.
+        "level": "deny" if prohibits else "advise",
+        "replaces": old["id"] if old is not None and old.get("status") == "active" else "",
+        "replaces_line": raw.get("replaces_line") if isinstance(raw.get("replaces_line"), int) else 0,
+    }
+
+
+def keep(project, data, rules, seen, session="", date=None):
+    """Add checked rules to the ledger; drop the person's lines they replace. Returns events."""
+    events = []
+    for rule in rules:
+        line_no = rule.pop("replaces_line", 0)
+        rule["session"] = session
+        rule["source"] = "said"
+        new = store.add(data, rule, date, project)
+        events.append(("added", new))
+        if line_no and line_no in seen:
+            rec = claudemd.retire_line(project, data, line_no, seen[line_no],
+                                       "contradicted or repeated by %s" % new["id"], new, date=date)
+            if rec:
+                events.append(("retired", rec))
+    return events
+
+
+def extract(project, hook, data):
+    """(checked rules, numbered lines shown) for this prompt; (None, {}) when the model is out of reach."""
+    text, seen = context(project, hook, data)
+    answer = ask_model(text, project)
+    if answer is None:
+        return None, seen
+    user = _run(["git", "config", "user.name"], project).strip()
+    rules = [r for r in (checked(a, data, user) for a in answer) if r]
+    return rules, seen

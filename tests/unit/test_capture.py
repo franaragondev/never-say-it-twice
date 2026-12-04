@@ -1,0 +1,158 @@
+"""Tests for capture. The model is a stub (NSIT_CLAUDE): these test what code does with its answer.
+Run: python3 -m unittest discover -s tests/unit"""
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "solution"))
+
+from nsit import capture, redact, store  # noqa: E402
+
+FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marta",
+          "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
+          "until_text": "the redesign branch is merged", "prohibits": True, "block_paths": ["pages/pricing.html"],
+          "block_commands": [], "replaces_rule": "", "replaces_line": 0}
+
+
+class PrefilterTest(unittest.TestCase):
+    def test_remarks_that_may_hold_a_rule_go_through(self):
+        for p in ["Marta says leave that page alone until the redesign is merged",
+                  "From now on we use pnpm, not npm", "Don’t deploy on Fridays",
+                  "Always run the linter before committing", "We switched to bun last week"]:
+            self.assertTrue(capture.worth_asking(p), p)
+
+    def test_plain_tasks_stop_here(self):
+        for p in ["Fix the typo in pages/about.html", "Change the footer year to 2026.", "hi", "/nsit:forget r1",
+                  "What does this function do?"]:
+            self.assertFalse(capture.worth_asking(p), p)
+
+
+class CheckedTest(unittest.TestCase):
+    def setUp(self):
+        self.data = store.empty()
+
+    def test_a_freeze_is_kept_whole_and_enforced_from_the_start(self):
+        r = capture.checked(FREEZE, self.data)
+        self.assertEqual(r["where"], {"paths": ["pages/pricing.html"], "commands": []})
+        self.assertEqual(r["until"], {"kind": "branch-merged", "value": "redesign",
+                                      "text": "the redesign branch is merged"})
+        self.assertEqual(r["block"], {"paths": ["pages/pricing.html"], "commands": []})
+        self.assertEqual((r["level"], r["by"]), ("deny", "Marta"))
+
+    def test_nothing_checkable_means_advice_only(self):
+        r = capture.checked(dict(FREEZE, block_paths=[], text="Be careful with pricing."), self.data)
+        self.assertEqual((r["level"], r["block"]), ("advise", {}))
+        r = capture.checked(dict(FREEZE, prohibits=False), self.data)
+        self.assertEqual(r["level"], "advise")
+
+    def test_paths_outside_the_project_and_bad_regexes_are_dropped(self):
+        r = capture.checked(dict(FREEZE, paths=["../x", "/etc/passwd", "~/y", "./ok.md"],
+                                 block_paths=["../z"], block_commands=["git push(", "rm -rf"]), self.data)
+        self.assertEqual(r["where"]["paths"], ["ok.md"])
+        self.assertEqual(r["block"], {"paths": [], "commands": ["rm -rf"]})
+
+    def test_a_bad_until_becomes_never(self):
+        r = capture.checked(dict(FREEZE, until_kind="date", until_value="next week"), self.data)
+        self.assertEqual(r["until"]["kind"], "never")
+        r = capture.checked(dict(FREEZE, until_kind="whenever"), self.data)
+        self.assertEqual(r["until"]["kind"], "never")
+
+    def test_who_defaults_to_the_git_user_then_user(self):
+        self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data, "Ana")["by"], "Ana")
+        self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data)["by"], "user")
+
+    def test_only_existing_active_rules_can_be_replaced(self):
+        store.add(self.data, {"text": "Use npm."})
+        self.assertEqual(capture.checked(dict(FREEZE, replaces_rule="r1"), self.data)["replaces"], "r1")
+        self.assertEqual(capture.checked(dict(FREEZE, replaces_rule="r9"), self.data)["replaces"], "")
+
+    def test_empty_or_odd_answers_are_ignored(self):
+        self.assertIsNone(capture.checked(dict(FREEZE, text="  "), self.data))
+        self.assertIsNone(capture.checked("Leave it", self.data))
+
+
+class ExtractTest(unittest.TestCase):
+    """Through the stub model, end to end: context in, rules kept, the person's line dropped."""
+
+    def setUp(self):
+        redact._cache.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = os.path.join(self.tmp.name, "proj")
+        os.makedirs(os.path.join(self.p, "pages"))
+        with open(os.path.join(self.p, "pages", "pricing.html"), "w") as f:
+            f.write("<h1>Pricing</h1>")
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write("# Shop\n- Run tests with `npm test`.\n")
+        self.seen_by_model = os.path.join(self.tmp.name, "prompt.txt")
+        self.answer = os.path.join(self.tmp.name, "answer.json")
+        stub = os.path.join(self.tmp.name, "claude")
+        with open(stub, "w") as f:
+            f.write("#!%s\nimport json, sys\nargs = sys.argv[1:]\nopen(%r, 'w').write(args[args.index('-p') + 1])\n"
+                    "print(json.dumps({'structured_output': json.load(open(%r))}))\n"
+                    % (sys.executable, self.seen_by_model, self.answer))
+        os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
+        self.env = mock.patch.dict(os.environ, {"NSIT_CLAUDE": stub})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+        redact._cache.clear()
+
+    def model_says(self, rules):
+        with open(self.answer, "w") as f:
+            json.dump({"rules": rules}, f)
+
+    def test_the_model_sees_files_lines_and_the_message_but_no_secrets(self):
+        with open(os.path.join(self.p, ".env"), "w") as f:
+            f.write("API_TOKEN=Zq81-Mw2-kk\n")
+        self.model_says([])
+        capture.extract(self.p, {"prompt": "Always use token Zq81-Mw2-kk for staging"}, store.empty())
+        with open(self.seen_by_model) as f:
+            sent = f.read()
+        self.assertIn("pages/pricing.html", sent)
+        self.assertIn("L2: - Run tests with `npm test`.", sent)
+        self.assertIn("Always use token [redacted: API_TOKEN] for staging", sent)
+        self.assertNotIn("Zq81-Mw2-kk", sent)
+
+    def test_recent_turns_are_read_from_the_transcript(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        with open(t, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "Look at pages/pricing.html"}}) + "\n")
+            f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}) + "\n")
+            f.write("not json\n")
+        self.model_says([])
+        capture.extract(self.p, {"prompt": "leave that page alone", "transcript_path": t}, store.empty())
+        with open(self.seen_by_model) as f:
+            self.assertIn("user: Look at pages/pricing.html\nassistant: Done.", f.read())
+
+    def test_a_rule_that_contradicts_their_line_replaces_it(self):
+        self.model_says([dict(FREEZE, text="Run tests with `pnpm test`.", why="we moved to pnpm", paths=[],
+                              block_paths=[], prohibits=False, until_kind="never", until_value="",
+                              replaces_line=2)])
+        data = store.empty()
+        rules, seen = capture.extract(self.p, {"prompt": "we use pnpm now, not npm"}, data)
+        events = capture.keep(self.p, data, rules, seen, "abcd1234", "2026-12-05")
+        self.assertEqual([e[0] for e in events], ["added", "retired"])
+        with open(os.path.join(self.p, "CLAUDE.md")) as f:
+            self.assertEqual(f.read(), "# Shop\n")
+        self.assertEqual(data["rules"][0]["session"], "abcd1234")
+
+    def test_a_line_about_something_else_is_not_dropped(self):
+        self.model_says([dict(FREEZE, replaces_line=2)])
+        data = store.empty()
+        rules, seen = capture.extract(self.p, {"prompt": "leave pricing alone"}, data)
+        self.assertEqual([e[0] for e in capture.keep(self.p, data, rules, seen)], ["added"])
+
+    def test_no_model_means_nothing_kept(self):
+        os.environ["NSIT_CLAUDE"] = os.path.join(self.tmp.name, "missing")
+        self.assertEqual(capture.extract(self.p, {"prompt": "always use pnpm"}, store.empty())[0], None)
+
+
+if __name__ == "__main__":
+    unittest.main()
