@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RULE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marta",
+RULE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
         "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
         "until_text": "the redesign branch is merged", "prohibits": True, "block_paths": ["pages/pricing.html"],
         "block_commands": [], "replaces_rule": "", "replaces_line": 0}
@@ -44,12 +44,12 @@ class PromptHookTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.p), [])
 
     def test_a_rule_is_kept_rendered_and_announced(self):
-        out = self.hook("Marta says leave that page alone until the redesign is merged")
+        out = self.hook("Marina says leave that page alone until the redesign is merged")
         self.assertEqual(out["systemMessage"], 'nsit: kept "Leave pages/pricing.html alone." -> '
                                                '.claude/rules/nsit-pages-pricing-html.md (undo: /nsit:forget r1)')
         ctx = out["hookSpecificOutput"]["additionalContext"]
         self.assertIn("they apply now", ctx)
-        self.assertIn("by: Marta", ctx)
+        self.assertIn("by: Marina", ctx)
         with open(os.path.join(self.p, ".claude", "rules", "nsit-pages-pricing-html.md")) as f:
             self.assertIn("until: the redesign branch is merged", f.read())
 
@@ -60,22 +60,22 @@ class PromptHookTest(unittest.TestCase):
     def test_no_model_never_loses_the_remark(self):
         with open(os.path.join(self.p, ".env"), "w") as f:
             f.write("ADMIN_PASS=Gr4pe-Fizz\n")
-        out = self.hook("Marta says leave that page alone, admin is Gr4pe-Fizz",
+        out = self.hook("Marina says leave that page alone, admin is Gr4pe-Fizz",
                         claude=os.path.join(self.tmp.name, "missing"))
         self.assertIn("couldn't reach the model; kept this message", out["systemMessage"])
         pending = self.ledger()["pending"]
-        self.assertEqual(pending[0]["prompt"], "Marta says leave that page alone, admin is [redacted: ADMIN_PASS]")
+        self.assertEqual(pending[0]["prompt"], "Marina says leave that page alone, admin is [redacted: ADMIN_PASS]")
         self.assertEqual(self.ledger()["rules"], [])
         self.assertFalse(os.path.exists(os.path.join(self.p, "CLAUDE.md")))
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
 
     def test_a_pending_remark_is_kept_by_the_next_call_that_works(self):
-        self.hook("Marta says leave that page alone", claude=os.path.join(self.tmp.name, "missing"))
+        self.hook("Marina says leave that page alone", claude=os.path.join(self.tmp.name, "missing"))
         out = self.hook("Fix the typo in pages/about.html")  # no rule of its own, but the model is back
         self.assertIn('nsit: kept "Leave pages/pricing.html alone."', out["systemMessage"])
         data = self.ledger()
         self.assertNotIn("pending", data)
-        self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("Marta", "abc12345"))
+        self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("Marina", "abc12345"))
 
     def test_pending_remarks_older_than_a_week_are_dropped(self):
         self.hook("always use pnpm", claude=os.path.join(self.tmp.name, "missing"))

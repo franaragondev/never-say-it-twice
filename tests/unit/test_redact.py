@@ -84,7 +84,7 @@ class ScrubTest(unittest.TestCase):
 
     def test_ordinary_rules_are_left_alone(self):
         for text in ["Leave pages/pricing.html alone until the redesign branch is merged (commit 4b19383).",
-                     "Run tests with `pnpm test`; author=Marta.", "Use ${GITHUB_TOKEN} in CI, never a literal.",
+                     "Run tests with `pnpm test`; author=Marina.", "Use ${GITHUB_TOKEN} in CI, never a literal.",
                      "The token is in the vault.", "Keep API keys in .env, never in code.",
                      "Publish with `npm publish --access public` from CI only."]:
             self.assertEqual(redact.scrub(text), text)

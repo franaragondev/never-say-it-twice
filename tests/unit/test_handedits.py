@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, "solution"))
 
 from nsit import handedits, render, store  # noqa: E402
 
-FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marta",
+FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
           "where": {"paths": ["pages/pricing.html"]}, "until": {"kind": "branch-merged", "value": "redesign"}}
 PNPM = {"text": "Use pnpm, not npm.", "why": "the lockfile is pnpm's", "by": "Ana"}
 TABS = {"text": "Indent with tabs.", "why": "the linter wants tabs", "by": "Ana"}
@@ -87,9 +87,9 @@ class HandEditsTest(unittest.TestCase):
         self.assertEqual(r1["where"]["paths"], ["pages/pricing.html"])
 
     def test_an_edited_until_becomes_a_rule_a_person_ends(self):
-        self.edit("until: branch redesign merged", "until: Marta says so", SCOPED)
+        self.edit("until: branch redesign merged", "until: Marina says so", SCOPED)
         self.sync()
-        self.assertEqual(store.find(self.data, "r1")["until"], {"kind": "never", "value": "", "text": "Marta says so"})
+        self.assertEqual(store.find(self.data, "r1")["until"], {"kind": "never", "value": "", "text": "Marina says so"})
 
     def test_the_whole_block_deleted_ends_every_rule_in_it(self):
         with open(self.path("CLAUDE.md"), "w") as f:

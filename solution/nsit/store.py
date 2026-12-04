@@ -8,7 +8,7 @@ A rule:
   id         "r7"
   text       the rule itself, one short imperative line
   why        the reason given, or what went wrong
-  by         who said it ("Marta"), else the git user, else "user"
+  by         who said it ("Marina"), else the git user, else "user"
   date       YYYY-MM-DD it was learned
   session    first 8 characters of the Claude Code session id
   source     "said" (a remark) or "failure" (learned from a failed command)
