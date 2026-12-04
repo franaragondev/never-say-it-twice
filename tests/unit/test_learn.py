@@ -1,0 +1,84 @@
+"""Tests for learning from failures. Run: python3 -m unittest discover -s tests/unit"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "solution"))
+
+from nsit import learn, redact  # noqa: E402
+
+LESSON = {"text": "Run tests with `pnpm test`, not `npm test`.", "why": "the project uses pnpm, there is no npm lockfile",
+          "failed_pattern": "^npm test"}
+
+
+def transcript(path, calls):
+    with open(path, "w") as f:
+        for i, (cmd, ok, out) in enumerate(calls):
+            f.write(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t%d" % i, "name": "Bash", "input": {"command": cmd}}]}}) + "\n")
+            f.write(json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t%d" % i, "is_error": not ok, "content": out}]}}) + "\n")
+
+
+class PartsTest(unittest.TestCase):
+    def setUp(self):
+        redact._cache.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"TMPDIR": self.tmp.name})
+        self.env.start()
+        learn.tempfile.tempdir = None
+
+    def tearDown(self):
+        self.env.stop()
+        learn.tempfile.tempdir = None
+        self.tmp.cleanup()
+
+    def test_only_a_short_scrubbed_line_of_the_error_is_kept(self):
+        out = ("Exit code 1\nnpm warn config\nnpm error Missing script: \"test\" token=" + "ab" * 10 +
+               "\nnpm error at /Users/ana/shop\n" + "x" * 500)
+        s = learn.summary(out)
+        self.assertTrue(s.startswith('exit 1: npm error Missing script: "test" token=[redacted]'))
+        self.assertNotIn("\n", s)
+        self.assertLessEqual(len(s), 170)
+
+    def test_calls_are_read_in_order_with_their_result(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [("npm test", False, "Exit code 1\nnpm error"), ("pnpm test", True, "ok")])
+        seq, end = learn.calls(t)
+        self.assertEqual([(c, ok) for c, ok, _ in seq], [("npm test", False), ("pnpm test", True)])
+        self.assertEqual(learn.calls(t, end)[0], [])
+
+    def test_a_failure_pairs_with_related_commands_that_worked_after_it(self):
+        seq = [("npm test", False, "Exit code 1\nerr"), ("ls", True, ""), ("pnpm test", True, "ok")]
+        self.assertEqual(learn.pairs(seq), [("npm test", "exit 1: err", ["pnpm test"])])
+        self.assertEqual(learn.pairs([("npm test", False, "x"), ("git status", True, "")]), [])
+
+    def test_the_pattern_must_catch_the_failure_and_spare_the_fix(self):
+        r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["pnpm test"])
+        self.assertEqual(r["block"], {"commands": ["^npm test"]})
+        self.assertIn("learned: `npm test` failed, exit 1: err; `pnpm test` worked", r["why"])
+        self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="test"), "npm test", "e", ["pnpm test"])["block"], {})
+        self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="(("), "npm test", "e", ["pnpm test"])["block"], {})
+
+    def test_a_command_that_keeps_failing_becomes_an_instruction_once(self):
+        fail = [("npm run e2e", False, "Exit code 1\nError: no browser")]
+        self.assertEqual(learn.keeps_failing(self.tmp.name, fail * 2, "s1"), [])
+        due = learn.keeps_failing(self.tmp.name, fail, "s2")
+        self.assertEqual(due, [("npm run e2e", "exit 1: Error: no browser", 3, 2)])
+        self.assertEqual(learn.keeps_failing(self.tmp.name, fail, "s3"), [])
+        r = learn.instruction(*due[0])
+        self.assertEqual(r["text"], "`npm run e2e` keeps failing here (exit 1: Error: no browser): "
+                                    "find out why before running it again.")
+
+    def test_a_success_resets_the_count(self):
+        learn.keeps_failing(self.tmp.name, [("make docs", False, "e")] * 2, "s1")
+        learn.keeps_failing(self.tmp.name, [("make docs", True, "")], "s2")
+        self.assertEqual(learn.keeps_failing(self.tmp.name, [("make docs", False, "e")], "s3"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
