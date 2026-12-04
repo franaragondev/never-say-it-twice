@@ -81,6 +81,16 @@ class StaleTest(unittest.TestCase):
         render.sync(self.p, self.data)
         self.assertIn("now: Deploy with `tools/deploy.sh`.", self.read(".claude/nsit/RULES.md"))
 
+    def test_a_renamed_path_is_rewritten_even_when_the_line_names_live_ones(self):
+        self.repo("- Release: bump `VERSION` in tidyup.py, then run `scripts/release.sh`.\n",
+                  {"tidyup.py": "VERSION = 1", "scripts/release.sh": "echo release", "scripts/lint.sh": "echo"})
+        os.makedirs(os.path.join(self.p, "ops"))
+        self.git("mv", "scripts/release.sh", "ops/release.sh")
+        self.commit("move")
+        events = stale.apply(self.p, self.data)
+        self.assertEqual(self.read(), "- Release: bump `VERSION` in tidyup.py, then run `ops/release.sh`.\n")
+        self.assertEqual(events[0][0], "rewrote")
+
     def test_a_moved_folder_rewrites_the_line(self):
         self.repo("- Docs live in docs/guides/.\n", {"docs/guides/a.md": "a", "docs/guides/b.md": "b"})
         self.git("mv", "docs/guides", "handbook")

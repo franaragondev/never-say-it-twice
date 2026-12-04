@@ -11,9 +11,11 @@ And at two kinds of reference:
     package.json has scripts and this one isn't among them.
 
 What happens (each change goes to RULES.md history with why, and is announced in the session):
-  - every reference in a line is gone      -> the line is removed;
-  - every gone reference was only renamed  -> the line is rewritten to the new path;
-  - only some are gone, or the line is inside a code block -> the line is flagged, left as is;
+  - every gone reference was renamed and git knows to what -> the line is rewritten in place,
+    even when it also names paths that are still there;
+  - every reference in a line is gone, none renamed          -> the line is removed;
+  - something was deleted with no rename but the line names more, or the line is inside a code
+    block -> the line is flagged, left as is;
   - our rule's path was renamed -> the rule follows it; deleted -> the rule ends.
 """
 import json
@@ -152,13 +154,15 @@ def check_lines(project, gone, rel="CLAUDE.md"):
         if not dead:
             continue
         reasons = "; ".join(st[0] for _, st in dead)
-        if n in fenced or len(dead) < len(refs):
+        if n in fenced:
             plan.append(("flag", n, text, reasons, None))
-        elif all(st[1] for _, st in dead):
+        elif all(st[1] for _, st in dead):  # every gone path was renamed and git knows to what: live ones stay
             now = text
             for r, st in dead:
                 now = now.replace(r.rstrip("/"), st[1])
             plan.append(("rewrite", n, text, reasons, now))
+        elif len(dead) < len(refs) or any(st[1] for _, st in dead):
+            plan.append(("flag", n, text, reasons, None))  # something deleted with no rename, but not all of it
         else:
             plan.append(("remove", n, text, reasons, None))
     return plan
