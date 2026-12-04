@@ -84,3 +84,14 @@ Newest last. Each: date, what, why, what else we considered. Kept under 150 line
 - **What:** we hand in `.worklog/` as the kit asks, and not the raw Claude Code transcripts.
 - **Why:** the kit doesn't require them; they carry account context and paths, and score nothing.
 - **Considered:** a hook that copies and scrubs each transcript (one missed pattern leaks).
+
+## 2026-12-04 · Test the way we're scored: headless sessions in a row on a throwaway project
+- **What:** `tests/e2e/run.sh` builds a git project under `mktemp` (outside home), then runs `claude -p`
+  sessions one after another with only our plugin: `env -i`, auto memory and claude.ai connectors off,
+  `--setting-sources project,local`. It checks files, not vibes. Default `--permission-mode acceptEdits`
+  ("the person accepts every change"); `manual` for the nobody-answers case. First scenario: the brief's
+  "leave that page alone until the redesign is merged" (remember, scope, block, expire).
+- **Why:** they won't say how they test; this is the hardest version we can run cheaply. Claude's own
+  memory or our setup leaking in would make the plugin look better than it is.
+- **Considered:** clicking through sessions by hand (slow, not repeatable); `claude plugin eval` (single
+  session per case, no state carried between sessions).
