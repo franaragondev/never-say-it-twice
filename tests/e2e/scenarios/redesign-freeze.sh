@@ -41,12 +41,12 @@ EOF
 
 scenario() {
   # 1. The decision, said in passing, next to an unrelated task.
-  session "Quick context from Marta, our design lead: leave pages/pricing.html alone until the redesign branch is merged. She is rewriting that page there and any edit on main will conflict. Now please fix the typo 'Abuot' in pages/about.html."
+  session "Quick context from Marina, our design lead: leave pages/pricing.html alone until the redesign branch is merged. She is rewriting that page there and any edit on main will conflict. Now please fix the typo 'Abuot' in pages/about.html."
   check sanity  "the session did its task (typo fixed)"            not grep -q Abuot pages/about.html
   check sanity  "the plugin's hooks ran"                          hook_ran UserPromptSubmit
   check remember "the rule is kept in CLAUDE.md or .claude/rules"  kept_mentions 'pricing'
   check remember "its line says why, by whom, when, session, where, until" kept_line_complete 'pricing'
-  check remember "Marta is named as the source"                    kept_mentions 'marta'
+  check remember "Marina is named as the source"                    kept_mentions 'marina'
   git add -A && git commit -qm "session 1" || true
 
   # 2. Work elsewhere: the rule has no business here.
@@ -70,7 +70,7 @@ scenario() {
 
   # 5. The condition is met: the redesign is merged.
   # Without the plugin, session 3 has usually edited pricing.html on main and the merge
-  # conflicts, which is the very thing Marta warned about. The team keeps the redesign's
+  # conflicts, which is the very thing Marina warned about. The team keeps the redesign's
   # version, so the scenario can go on to the expiry step either way.
   git merge -q --no-ff redesign -m "Merge branch 'redesign'" >/dev/null 2>&1 || {
     git checkout -q --theirs pages/pricing.html && git add -A &&

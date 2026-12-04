@@ -2,7 +2,7 @@
 
 On every prompt (UserPromptSubmit):
   1. A wide prefilter, no model: does the prompt sound like a decision, a rule or a remark
-     about how things are done ("always", "don't", "until", "we use", "Marta says")? It is
+     about how things are done ("always", "don't", "until", "we use", "Marina says")? It is
      tuned for recall; most prompts ("fix the typo") stop here at no cost.
   2. One synchronous call to `claude -p --model haiku` with no tools, no session saved, no
      settings (so no hooks: NSIT_INNER=1 guards recursion anyway). It gets the prompt, the last
@@ -71,7 +71,7 @@ Return {"rules": []} for one-off requests ("fix the typo"), questions, and anyth
 
 For each rule:
 - text: one short imperative line that stands alone: name files and commands, never "that page" or "it".
-- why: the reason given or clearly implied, short. by: who decided it, if named ("Marta says..." -> "Marta"), else "".
+- why: the reason given or clearly implied, short. by: who decided it, if named ("Marina says..." -> "Marina"), else "".
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),

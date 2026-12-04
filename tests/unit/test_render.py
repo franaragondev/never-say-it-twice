@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "solution"))
 from nsit import render, store  # noqa: E402
 
 FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it;\nedits conflict",
-          "by": "Marta", "session": "1a2b3c4d", "where": {"paths": ["pages/pricing.html"]},
+          "by": "Marina", "session": "1a2b3c4d", "where": {"paths": ["pages/pricing.html"]},
           "until": {"kind": "branch-merged", "value": "redesign"}}
 PNPM = {"text": "Use pnpm, not npm.", "why": "the lockfile is pnpm's", "by": "Ana", "session": "9f9f9f9f"}
 PUBLISH = {"text": "Never publish from a laptop.", "why": "CI signs releases", "by": "Ana",
@@ -41,7 +41,7 @@ class RenderTest(unittest.TestCase):
     def test_line_carries_full_provenance_on_one_line(self):
         out = render.line(store.find(self.data, "r1"))
         self.assertEqual(out, "- Leave pages/pricing.html alone. — why: the redesign rewrites it; edits conflict"
-                              " · by: Marta · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
+                              " · by: Marina · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
                               " · until: branch redesign merged · id: r1")
         self.assertIn("where: whole project · until: replaced or removed · id: r2", render.line(store.find(self.data, "r2")))
 
@@ -89,7 +89,7 @@ class RenderTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path(".claude", "rules", "nsit-pages-pricing-html.md")))
         history = self.read(".claude", "nsit", "RULES.md").split("## History")[1]
         self.assertIn("~~Leave pages/pricing.html alone.~~ — ended 2026-12-06: branch redesign merged", history)
-        self.assertIn("by: Marta", history)
+        self.assertIn("by: Marina", history)
 
     def test_other_rules_files_are_never_touched(self):
         os.makedirs(self.path(".claude", "rules"))

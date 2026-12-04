@@ -27,7 +27,7 @@ A rule needs a command regex or a path glob from the extractor to be enforced; w
 **Why:** a deny must be predictable and explainable, never a guess about free text.
 
 ## 2026-12-04 · Every kept line says why, who, when, where and until
-`- Leave pages/pricing.html alone. — why: redesign rewrites it · by: Marta · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html · until: branch redesign merged`
+`- Leave pages/pricing.html alone. — why: redesign rewrites it · by: Marina · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html · until: branch redesign merged`
 **Why:** the judge is a model reading what we kept, and checks why, source and scope; so does a teammate.
 
 ## 2026-12-04 · Everything kept lives in the project, written by hook scripts

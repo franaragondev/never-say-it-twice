@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "solution"))
 
 from nsit import capture, redact, store  # noqa: E402
 
-FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marta",
+FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
           "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
           "until_text": "the redesign branch is merged", "prohibits": True, "block_paths": ["pages/pricing.html"],
           "block_commands": [], "replaces_rule": "", "replaces_line": 0}
@@ -21,7 +21,7 @@ FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrit
 
 class PrefilterTest(unittest.TestCase):
     def test_remarks_that_may_hold_a_rule_go_through(self):
-        for p in ["Marta says leave that page alone until the redesign is merged",
+        for p in ["Marina says leave that page alone until the redesign is merged",
                   "From now on we use pnpm, not npm", "Don’t deploy on Fridays",
                   "Always run the linter before committing", "We switched to bun last week"]:
             self.assertTrue(capture.worth_asking(p), p)
@@ -42,7 +42,7 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(r["until"], {"kind": "branch-merged", "value": "redesign",
                                       "text": "the redesign branch is merged"})
         self.assertEqual(r["block"], {"paths": ["pages/pricing.html"], "commands": []})
-        self.assertEqual((r["level"], r["by"]), ("deny", "Marta"))
+        self.assertEqual((r["level"], r["by"]), ("deny", "Marina"))
 
     def test_nothing_checkable_means_advice_only(self):
         r = capture.checked(dict(FREEZE, block_paths=[], text="Be careful with pricing."), self.data)

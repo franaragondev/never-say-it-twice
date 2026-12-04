@@ -14,7 +14,7 @@ from nsit import store  # noqa: E402
 FREEZE = {
     "text": "Leave pages/pricing.html alone.",
     "why": "the redesign branch rewrites it; edits on main conflict",
-    "by": "Marta",
+    "by": "Marina",
     "session": "1a2b3c4d5e6f",
     "where": {"paths": ["pages/pricing.html"]},
     "until": {"kind": "branch-merged", "value": "redesign", "text": "branch redesign merged"},
@@ -47,12 +47,12 @@ class StoreTest(unittest.TestCase):
     def test_same_words_update_instead_of_duplicating(self):
         data = store.empty()
         store.add(data, FREEZE)
-        again = store.add(data, {"text": "leave pages/pricing.html ALONE", "why": "Marta said so again"})
+        again = store.add(data, {"text": "leave pages/pricing.html ALONE", "why": "Marina said so again"})
         self.assertEqual(again["id"], "r1")
         self.assertEqual(len(data["rules"]), 1)
-        self.assertEqual(again["why"], "Marta said so again")
+        self.assertEqual(again["why"], "Marina said so again")
         self.assertEqual(again["until"]["kind"], "branch-merged")  # defaults don't wipe old values
-        self.assertEqual(again["by"], "Marta")
+        self.assertEqual(again["by"], "Marina")
 
     def test_replaces_retires_the_old_rule(self):
         data = store.empty()
@@ -80,7 +80,7 @@ class StoreTest(unittest.TestCase):
         with store.update(self.project) as data:
             store.add(data, FREEZE)
         with open(store.ledger_path(self.project), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["rules"][0]["by"], "Marta")
+            self.assertEqual(json.load(f)["rules"][0]["by"], "Marina")
         folder = os.path.dirname(store.ledger_path(self.project))
         with open(os.path.join(folder, ".gitignore"), encoding="utf-8") as f:
             self.assertIn(".lock", f.read())

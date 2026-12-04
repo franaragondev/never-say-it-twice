@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, "solution"))
 
 from nsit import claudemd, notify, render, store  # noqa: E402
 
-FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "redesign", "by": "Marta",
+FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "redesign", "by": "Marina",
           "where": {"paths": ["pages/pricing.html"]}}
 
 
