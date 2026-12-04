@@ -12,7 +12,7 @@ and which rule replaced it.
 """
 import os
 
-from nsit import fsutil, store
+from nsit import fsutil, redact, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
@@ -64,5 +64,5 @@ def retire_line(project, data, target, reason, replaced_by="", rel="CLAUDE.md", 
     fsutil.write_atomic(path, "\n".join(lines))
     record = {"file": rel, "line": gone.strip(), "date": date or store.today(), "reason": reason,
               "replaced_by": replaced_by}
-    data.setdefault("retired_lines", []).append(record)
+    data.setdefault("retired_lines", []).append(redact.scrub_tree(record, project))
     return record

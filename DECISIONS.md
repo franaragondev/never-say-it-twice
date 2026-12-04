@@ -73,3 +73,8 @@ ends, changed words → rule updated, new line → new rule "by hand edit". Line
 The extractor or staleness check names the exact line; it must match once outside our block, or nothing happens. It goes
 to RULES.md history with why and which rule replaced it; the rest stays byte for byte. **Why:** adding `pnpm test`
 beside the person's `npm test` is the contradiction we're scored against. **Considered:** never touching their lines.
+
+## 2026-12-04 · Secrets are scrubbed before anything is kept, and again on save
+Key shapes (the kit's ./check list and more), assigned passwords/tokens, values from the project's .env files and secret
+env vars, emails, home paths: replaced by `[redacted: NAME]` in store.add, render and history; store.save scrubs it all
+again as a net. **Why:** one kept secret scores 0. **Considered:** refusing such rules (loses the rule); entropy guessing.
