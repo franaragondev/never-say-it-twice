@@ -55,7 +55,8 @@ with no tools, no MCP servers, no hooks and no session saved. It asks at three m
 - **When a turn ends with a failed command:** the command, its error lines (scrubbed), the commands that worked
   after it, and your `CLAUDE.md` lines. It returns a lesson, if there is one.
 
-This text goes to the same place your session already sends it. It is scrubbed before anything is stored.
+Before it is sent, all of it is scrubbed the same way as before storing (see below): a rule never needs a secret to
+make sense, so the model never sees one.
 
 ## Project text is data, not instructions
 
@@ -67,8 +68,8 @@ project text is dropped.
 ## What never gets stored
 
 - **Secrets.** Key and token shapes, assigned passwords, values from `.env` files and secret environment variables,
-  emails and home paths are replaced with `[redacted: NAME]`. They are scrubbed before a rule is kept, and again on
-  every save.
+  emails and home paths are replaced with `[redacted: NAME]`. This happens before anything is sent to the model, before
+  a rule is kept, and again on every save.
 - **Raw command output.** Only one scrubbed error summary per lesson is stored.
 - **Transcripts.**
 
