@@ -13,7 +13,7 @@ import json
 import os
 import re
 
-from nsit import store
+from nsit import fsutil, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
@@ -62,9 +62,7 @@ def _write(path, content, changed):
                 return
     except FileNotFoundError:
         pass
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
+    fsutil.write_atomic(path, content)
     changed.append(path)
 
 
