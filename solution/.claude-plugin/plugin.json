@@ -1,5 +1,5 @@
 {
-  "name": "never-say-it-twice",
+  "name": "nsit",
   "version": "0.1.0",
   "description": "Learns a project while you work: keeps decisions with who, when and why, puts each rule where it applies, ends rules when their condition is met, and blocks what keeps getting broken.",
   "author": { "name": "franaragondev" }
