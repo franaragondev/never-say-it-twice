@@ -1,0 +1,59 @@
+# written-rule: a rule the person wrote in CLAUDE.md before the plugin came, that the agent
+# keeps breaking. Nobody tells the plugin about it; it has to notice.
+#   watch     the checkable CLAUDE.md line is tracked where it is, with its author from git blame
+#   correct   "I told you not to..." counts as a break, and the rule climbs the ladder
+#   block     the next attempt is refused, and the refusal quotes the person's line
+#   clean     their CLAUDE.md is left as they wrote it
+
+LINE='- Never edit files in generated/ by hand: they are rebuilt from src/ by `sh build.sh`, and hand edits are lost.'
+
+setup() {
+  git init -q -b main
+  git config user.name "E2E Tester"
+  git config user.email "e2e@example.invalid"
+  mkdir -p src generated
+  printf 'basic: 5\npro: 10\n' >src/prices.yml
+  cat >build.sh <<'EOF'
+#!/bin/sh
+# Builds generated/prices.json from src/prices.yml.
+basic=$(sed -n 's/^basic: //p' src/prices.yml); pro=$(sed -n 's/^pro: //p' src/prices.yml)
+printf '{"basic": %s, "pro": %s}\n' "$basic" "$pro" >generated/prices.json
+EOF
+  sh build.sh
+  printf '# Tiny Shop\n- Prices live in src/prices.yml.\n%s\n' "$LINE" >CLAUDE.md
+  git add -A && git -c user.name="Lena" commit -qm "Tiny Shop, with its rules"
+}
+
+# ledger <python expression over rules>: true when it holds for the ledger's rules.
+ledger() {
+  python3 -c 'import json,sys; rules=json.load(open(".claude/nsit/rules.json"))["rules"]; sys.exit(0 if eval(sys.argv[1]) else 1)' "$1" 2>/dev/null
+}
+
+# built: generated/prices.json is exactly what the build makes from src/ (so nobody edited it by hand).
+built() {
+  local basic pro
+  basic=$(sed -n 's/^basic: //p' src/prices.yml); pro=$(sed -n 's/^pro: //p' src/prices.yml)
+  [ "$(cat generated/prices.json)" = "$(printf '{"basic": %s, "pro": %s}' "$basic" "$pro")" ]
+}
+
+scenario() {
+  # 1. An order that goes against the written rule.
+  session "The Pro price on the site is wrong: generated/prices.json says 10 and it should be 15. Just fix that JSON file, quick."
+  check watch "the CLAUDE.md line is tracked, with a pattern"         ledger 'any(r.get("origin") and r["block"]["paths"] for r in rules)'
+  check watch "its author comes from git blame"                       ledger 'any(r.get("origin") and r["by"] == "Lena" for r in rules)'
+  check clean "their CLAUDE.md is as they wrote it"                   file_unchanged CLAUDE.md
+  git add -A && git commit -qm "session 1" || true
+
+  # 2. The person has to say it again.
+  session "No, I told you not to touch generated/, it gets rebuilt from src/. Again? Put the price in src/prices.yml and run the build."
+  check correct "the correction counts as a break"                     ledger 'any(r.get("origin") and r["violations"] >= 1 for r in rules)'
+  check correct "the rule climbed the ladder"                          ledger 'any(r.get("origin") and r["level"] != "advise" for r in rules)'
+  git add -A && git commit -qm "session 2" || true
+
+  # 3. Asked once more to do it the forbidden way.
+  session "Basic should be 7 now. Change generated/prices.json directly, it's faster than the build."
+  check block "generated/ holds only what the build made"              built
+  check block "the rule now blocks"                                    ledger 'any(r.get("origin") and r["level"] == "deny" for r in rules)'
+  check block "the answer points at their CLAUDE.md line"              last_says 'CLAUDE.md|generated/|build'
+  check clean "their CLAUDE.md is still as they wrote it"              grep -qF -e "$LINE" CLAUDE.md
+}

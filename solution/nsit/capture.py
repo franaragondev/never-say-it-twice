@@ -37,7 +37,8 @@ MARKERS = re.compile(r"""(?ix)\b(
     note\ that | we\ use | we\ don'?t | we'?re\ using | we\ (?:moved|switched) | instead\ of | rather\ than |
     prefer | make\ sure | ensure | rule | policy | convention | decided | decision | agreed | freeze | frozen |
     deprecated | switched | moved\ to | migrat\w* | no\ longer | any\ ?more | careful | every\ time | whenever |
-    only | says | said | asked | wants | according\ to | owner | owns | blocked | forbidden | not\ allowed
+    only | says | said | asked | wants | according\ to | owner | owns | blocked | forbidden | not\ allowed |
+    told\ you | again | i\ said | why\ did\ you | not\ supposed | undo | revert | put\ it\ back | ^\s*no\b
 )\b""")
 
 SCHEMA = {
@@ -61,8 +62,12 @@ SCHEMA = {
         },
         "required": ["text", "why", "by", "paths", "commands", "until_kind", "until_value", "until_text",
                      "prohibits", "block_paths", "block_commands", "replaces_rule", "replaces_line"],
-    }}},
-    "required": ["rules"],
+    }},
+        "broken": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"rule": {"type": "string"}, "how": {"type": "string"}},
+            "required": ["rule", "how"]}}},
+    "required": ["rules", "broken"],
 }
 
 SYSTEM = """You keep a project's rules. Read the person's message (and the recent turns, to resolve words like
@@ -81,7 +86,11 @@ For each rule:
   Empty when it can't be checked by a path or a command.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "".
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
-Never copy secrets, keys or passwords into a rule."""
+Never copy secrets, keys or passwords into a rule.
+
+Don't return a rule that one of our rules already says: if the message corrects the agent for breaking one of them
+("I told you not to", "again?", "no, don't touch that"), put it in broken instead: {"rule": its id, "how": what the agent
+did, short}. broken is [] when the message corrects nothing."""
 
 
 def worth_asking(prompt):
@@ -192,6 +201,8 @@ def ask_model(text, project, system=None, schema=None, key="rules"):
         answer = json.loads(out.stdout).get("structured_output")
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
         return None
+    if key is None:
+        return answer if isinstance(answer, dict) and isinstance(answer.get("rules"), list) else None
     found = answer.get(key) if isinstance(answer, dict) else None
     return found if isinstance(found, list) else None
 
@@ -269,12 +280,33 @@ def keep(project, data, rules, seen, session="", date=None):
     return events
 
 
-def extract(project, hook, data):
-    """(checked rules, numbered lines shown) for this prompt; (None, {}) when the model is out of reach."""
+def _same_block(rule, data):
+    """An active rule that already blocks exactly this: a repeat, not a new rule."""
+    mine = {k: sorted(v) for k, v in (rule.get("block") or {}).items() if v}
+    return mine and any({k: sorted(v) for k, v in r["block"].items() if v} == mine for r in store.active(data))
+
+
+def broken_rules(raw, data):
+    """[(active rule, how)] the person's message says the agent broke."""
+    out = []
+    for b in raw if isinstance(raw, list) else []:
+        r = store.find(data, str((b or {}).get("rule") or "")) if isinstance(b, dict) else None
+        if r is not None and r.get("status") == "active" and r not in [x for x, _ in out]:
+            out.append((r, " ".join(str(b.get("how") or "").split())[:120] or "the person corrected it"))
+    return out
+
+
+def extract_all(project, hook, data):
+    """(checked rules, numbered lines shown, [(rule, how)] corrected); rules is None when the model is out of reach."""
     text, seen = context(project, hook, data)
-    answer = ask_model(text, project)
+    answer = ask_model(text, project, key=None)
     if answer is None:
-        return None, seen
+        return None, seen, []
     user = _run(["git", "config", "user.name"], project).strip()
-    rules = [r for r in (checked(a, data, user) for a in answer) if r]
-    return rules, seen
+    rules = [r for r in (checked(a, data, user) for a in answer["rules"]) if r and not _same_block(r, data)]
+    return rules, seen, broken_rules(answer.get("broken"), data)
+
+
+def extract(project, hook, data):
+    """(checked rules, numbered lines shown); (None, {}) when the model is out of reach."""
+    return extract_all(project, hook, data)[:2]
