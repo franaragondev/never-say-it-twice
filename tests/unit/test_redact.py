@@ -140,7 +140,7 @@ class NothingKeptTest(unittest.TestCase):
         with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
             f.write("- Log in as admin / Gr4pe-Fizz.\n")
         data = store.empty()
-        rec = claudemd.retire_line(self.p, data, "- Log in as admin / Gr4pe-Fizz.", "stale")
+        rec = claudemd.retire_line(self.p, data, 1, "- Log in as admin / Gr4pe-Fizz.", "stale")
         self.assertEqual(rec["line"], "- Log in as admin / [redacted: ADMIN_PASS].")
         render.sync(self.p, data)
         with open(os.path.join(self.p, ".claude", "nsit", "RULES.md")) as f:

@@ -57,10 +57,24 @@ class NotifyTest(unittest.TestCase):
                          "-> history in .claude/nsit/RULES.md")
 
     def test_a_removed_line_of_theirs_is_announced(self):
-        rec = claudemd.retire_line(self.p, self.data, "- Run tests with `npm test`.", "contradicted by r4")
+        rec = claudemd.retire_line(self.p, self.data, 1, "- Run tests with `npm test`.", "contradicted by r4")
         self.assertEqual(notify.line(("retired", rec), self.data),
                          'nsit: removed your CLAUDE.md line "Run tests with `npm test`." (contradicted by r4) '
                          "-> kept in .claude/nsit/RULES.md")
+
+    def test_stale_changes_are_announced(self):
+        rec = claudemd.rewrite_line(self.p, self.data, 1, "- Run tests with `npm test`.", "- Run tests with `pnpm test`.",
+                                    "renamed")
+        self.assertEqual(notify.line(("rewrote", rec), self.data),
+                         'nsit: updated your CLAUDE.md line "Run tests with `npm test`." -> '
+                         '"Run tests with `pnpm test`." (renamed) -> old line kept in .claude/nsit/RULES.md')
+        flag = {"file": "CLAUDE.md", "number": 9, "line": "x", "reason": "`npm run lint` is no longer a script"}
+        self.assertEqual(notify.line(("flagged", flag), self.data),
+                         "nsit: your CLAUDE.md line 9 points at something gone: "
+                         "`npm run lint` is no longer a script (left as is)")
+        r = self.kept(FREEZE)
+        self.assertIn('nsit: r1 "Leave pages/pricing.html alone." follows its file: moved',
+                      notify.line(("moved", r, "moved"), self.data))
 
     def test_long_rules_are_cut_to_one_short_line(self):
         r = self.kept({"text": "Always " + "very " * 40 + "careful."})
