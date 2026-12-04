@@ -328,7 +328,9 @@ def checked(raw, data, git_user=""):
         # old command of "use X instead of Y" is the moment to say so: reminded at once, then denied.
         # Everything else starts as advice and climbs the ladder when broken.
         "level": "deny" if prohibits else "remind" if instead else "advise",
-        "replaces": old["id"] if old is not None and old.get("status") == "active" else "",
+        # Same safeguard as for the person's lines: the new rule must talk about what the old one did.
+        "replaces": old["id"] if old is not None and old.get("status") == "active" and claudemd.covers(
+            {"text": text, "where": {"paths": paths, "commands": []}}, old["text"]) else "",
         "replaces_line": raw.get("replaces_line") if isinstance(raw.get("replaces_line"), int) else 0,
     }
 

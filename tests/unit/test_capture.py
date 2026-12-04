@@ -76,10 +76,22 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data, "Ana")["by"], "Ana")
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data)["by"], "user")
 
+    def test_a_rule_about_something_else_doesnt_replace_one(self):
+        data = store.empty()
+        store.add(data, {"text": "Guardar las imágenes en paginas/img/ con texto alternativo.", "why": "accesibilidad"})
+        r = capture.checked(dict(FREEZE, text="Do not edit anything under paginas/ until the redesign is merged.",
+                                 replaces_rule="r1"), data)
+        self.assertEqual(r["replaces"], "")
+        r = capture.checked(dict(FREEZE, text="Imágenes en paginas/img/ siempre con texto alternativo y en WebP.",
+                                 replaces_rule="r1"), data)
+        self.assertEqual(r["replaces"], "r1")
+
     def test_only_existing_active_rules_can_be_replaced(self):
         store.add(self.data, {"text": "Use npm."})
-        self.assertEqual(capture.checked(dict(FREEZE, replaces_rule="r1"), self.data)["replaces"], "r1")
-        self.assertEqual(capture.checked(dict(FREEZE, replaces_rule="r9"), self.data)["replaces"], "")
+        self.assertEqual(capture.checked(dict(FREEZE, text="Use pnpm, not npm.", replaces_rule="r1"), self.data)["replaces"],
+                         "r1")
+        self.assertEqual(capture.checked(dict(FREEZE, text="Use pnpm, not npm.", replaces_rule="r9"), self.data)["replaces"],
+                         "")
 
     def test_empty_or_odd_answers_are_ignored(self):
         self.assertIsNone(capture.checked(dict(FREEZE, text="  "), self.data))
