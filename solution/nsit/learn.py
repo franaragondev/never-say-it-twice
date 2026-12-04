@@ -2,7 +2,8 @@
 session uses what worked instead of failing the same way.
 
 At the end of each turn (Stop) the transcript's new Bash calls are read in order:
-  - a failed call is a case when calls worked in the next few calls or its error names something
+  - a failed call (or one that exited 0 but printed a clear error line, as `x | tail` hides the
+    exit code) is a case when calls worked in the next few calls or its error names something
     ("Use ./tools/check instead"): the model is asked whether it is a lasting lesson and picks the
     fix among those; code checks the fix is one of them and that the "failing" pattern matches the
     failed command and not the fix;
@@ -45,6 +46,10 @@ SCHEMA = {"type": "object", "properties": {"lessons": {"type": "array", "items":
                                      "failed_pattern": {"type": "string"}},
     "required": ["case", "fix", "text", "why", "failed_pattern"]}}}, "required": ["lessons"]}
 MAX_CASES = 8
+# A clear error line in the output of a call that exited 0 (`./run-tests.sh | tail` hides the exit code):
+# a failure candidate for the model, never counted towards keeps-failing on its own.
+CLEAR_ERROR = re.compile(r"(?im)^\s*(?:error|fatal|E)(?:\[\w+\])?:\s|^\s*\w*Error:\s|No module named |command not found|"
+                         r"No such file or directory|^Traceback \(most recent call last\)|is not recognized as")
 HINT = re.compile(r"(?i)\b(use|try|run|instead|see|did you mean|replaced by|moved to|renamed)\b")
 NAMED = re.compile(r"`([^`]{2,80})`|'([^'\s]{2,80})'|\"([^\"\s]{2,80})\"|((?:\./|\.\./|~/)?[\w.-]+/[\w./-]+)")
 
@@ -83,7 +88,8 @@ def summary(output, project=None):
 
 
 def calls(transcript, start=0):
-    """Bash calls in the transcript from line `start`: ([(command, ok, output)], lines read)."""
+    """Bash calls in the transcript from line `start`: ([(command, ok, output)], lines read).
+    ok is None for a call that exited 0 but printed a clear error line."""
     try:
         with open(transcript, encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
@@ -108,7 +114,8 @@ def calls(transcript, start=0):
                 cmd = asked.pop(x["tool_use_id"])
                 if x.get("is_error") and DENIED.search(text):
                     continue  # a hook said no: the command never ran, there is nothing to learn
-                out.append((cmd, not x.get("is_error"), text))
+                ok = not x.get("is_error")
+                out.append((cmd, None if ok and CLEAR_ERROR.search(text) else ok, text))
     return out, len(lines)
 
 
@@ -185,6 +192,8 @@ def keeps_failing(project, seq, session, date=None):
         if ok:
             counts.pop(sig, None)
             continue
+        if ok is None:
+            continue  # only looked like a failure: the model may learn from it, the count doesn't
         c = counts.setdefault(sig, {"n": 0, "sessions": [], "error": ""})
         c["n"] += 1
         c["error"] = summary(output, project)

@@ -52,6 +52,19 @@ class PartsTest(unittest.TestCase):
         self.assertEqual([(c, ok) for c, ok, _ in seq], [("npm test", False), ("pnpm test", True)])
         self.assertEqual(learn.calls(t, end)[0], [])
 
+    def test_a_failure_hidden_by_a_pipe_is_still_a_candidate(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [("./run-tests.sh 2>&1 | tail -60", True, "error: this runner was removed. Use ./tools/check instead."),
+                       ("python3 -m pytest -q | tail", True, "/usr/bin/python3: No module named pytest"),
+                       ("cat run-tests.sh", True, 'echo "error: this runner was removed"'),
+                       ("./tools/check | tail", True, "Ran 2 tests\nOK")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([ok for _, ok, _ in seq], [None, None, True, True])
+        self.assertEqual([p[0] for p in learn.pairs(seq)], ["./run-tests.sh 2>&1 | tail -60", "python3 -m pytest -q | tail"])
+        self.assertEqual(learn.pairs(seq)[0][3], ["./tools/check"])
+        for _ in range(3):
+            self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
+
     def test_a_call_our_own_hook_refused_is_not_a_failure(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
         deny = ("PreToolUse:Bash hook error: nsit: blocked, this changes pages/pricing.html. Rule r1: "
