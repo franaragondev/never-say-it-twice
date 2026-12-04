@@ -109,11 +109,13 @@ class WrittenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
 
     def test_no_model_saves_nothing_and_tries_again_next_time(self):
-        os.remove(self.answer)  # the stub fails
-        self.assertIsNone(self.hook())
+        os.remove(self.answer)  # the stub fails: said once, at the next SessionStart too, until a call works
+        said = self.hook()["systemMessage"]
+        self.assertTrue(said.startswith("nsit: capture is off (FileNotFoundError: [Errno 2] No such file"), said)
+        self.assertTrue(said.endswith("): rules already kept are still enforced"), said)
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
         self.answer_with(ANSWER)
-        self.assertIn("watching", self.hook()["systemMessage"])
+        self.assertNotIn("capture is off", self.hook()["systemMessage"])
 
     def test_a_line_that_cant_be_checked_is_not_watched(self):
         self.answer_with({"lines": [{"line": 3, "block_paths": [], "block_commands": [], "until_kind": "never",

@@ -32,6 +32,18 @@ def project_dir(hook):
 
 
 def session_start(hook):
+    """The session's notices, plus one line when the last model call failed: capture is off, blocking isn't."""
+    from nsit import capture
+    out = _session_start(hook)
+    why = capture.last_failure()
+    if why:
+        out = out or {}
+        msg = "nsit: capture is off (%s): rules already kept are still enforced" % why
+        out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), msg) if x)
+    return out
+
+
+def _session_start(hook):
     from nsit import expire, notify, render, stale, store, written
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
@@ -105,7 +117,8 @@ def user_prompt_submit(hook):
     context = "Rules the person set (they apply now, in this turn too):\n" + "\n".join(new) if new else ""
     out = notify.hook_output("UserPromptSubmit", events, data, context) or {}
     if failed:
-        msg = "nsit: couldn't reach the model; kept this message to look for rules in later (pending, not applied yet)"
+        msg = ("nsit: couldn't reach the model (%s); kept this message to look for rules in later (pending, not "
+               "applied yet)" % (capture.last_failure() or "bad answer"))
         out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), msg) if x)
     return out or None
 

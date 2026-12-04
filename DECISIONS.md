@@ -126,3 +126,8 @@ Except trivial ones: 3 words or fewer, slash commands, exact repeats. ~$0.0003 a
 ## 2026-12-04 · A replacement never reaches less than the person's line; "instead of Y" watches Y
 It stays project-wide (CLAUDE.md) unless the remark itself names paths; only new rules get narrowed. Running the old
 command reminds at once, then denies. **Why:** we had retired a line and left the new rule nowhere Claude loads.
+
+## 2026-12-04 · The nested claude keeps the person's settings, not their hooks; a dead extractor is said out loud
+`--setting-sources ""` dropped user settings: an apiKeyHelper login got "Not logged in". Now all sources load with
+`--settings {"disableAllHooks": true}`. The last failure's reason is kept per user for 24 h and said at each SessionStart:
+"nsit: capture is off (...)". **Considered:** a probe call every session (cost); copying auth keys into `--settings`.

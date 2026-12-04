@@ -35,7 +35,8 @@ class PromptHookTest(unittest.TestCase):
                              input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "abc12345xyz",
                                                "prompt": prompt}),
                              capture_output=True, text=True,
-                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub))
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub,
+                                      TMPDIR=self.tmp.name))
         return json.loads(out.stdout) if out.stdout else None
 
     def test_a_trivial_prompt_costs_nothing_and_writes_nothing(self):
@@ -74,7 +75,7 @@ class PromptHookTest(unittest.TestCase):
             f.write("ADMIN_PASS=Gr4pe-Fizz\n")
         out = self.hook("Marina says leave that page alone, admin is Gr4pe-Fizz",
                         claude=os.path.join(self.tmp.name, "missing"))
-        self.assertIn("couldn't reach the model; kept this message", out["systemMessage"])
+        self.assertIn("couldn't reach the model (can't run missing); kept this message", out["systemMessage"])
         pending = self.ledger()["pending"]
         self.assertEqual(pending[0]["prompt"], "Marina says leave that page alone, admin is [redacted: ADMIN_PASS]")
         self.assertEqual(self.ledger()["rules"], [])

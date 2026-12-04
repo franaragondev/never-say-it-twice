@@ -221,5 +221,58 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(capture.extract(self.p, {"prompt": "always use pnpm"}, store.empty())[0], None)
 
 
+class NestedCallTest(unittest.TestCase):
+    """How the nested claude is run, and the failure it leaves for the next SessionStart."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.args = os.path.join(self.tmp.name, "args.json")
+        self.reply = os.path.join(self.tmp.name, "reply.txt")
+        self.stub = os.path.join(self.tmp.name, "claude")
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json, os, sys\njson.dump([sys.argv[1:], os.environ.get('NSIT_INNER')], open(%r, 'w'))"
+                    "\nsys.stdout.write(open(%r).read())\n" % (sys.executable, self.args, self.reply))
+        os.chmod(self.stub, os.stat(self.stub).st_mode | stat.S_IEXEC)
+        self.env = mock.patch.dict(os.environ, {"NSIT_CLAUDE": self.stub, "TMPDIR": self.tmp.name})
+        self.env.start()
+        tempfile.tempdir = None  # gettempdir reads TMPDIR again
+
+    def tearDown(self):
+        self.env.stop()
+        tempfile.tempdir = None
+        self.tmp.cleanup()
+
+    def replies(self, obj):
+        with open(self.reply, "w") as f:
+            f.write(json.dumps(obj))
+
+    def test_the_persons_settings_load_but_no_hooks(self):
+        self.replies({"structured_output": {"rules": []}})
+        self.assertEqual(capture.ask_model("hi", self.tmp.name), [])
+        with open(self.args) as f:
+            args, inner = json.load(f)
+        self.assertNotIn("--setting-sources", args)  # "" dropped user settings: apiKeyHelper, its env
+        self.assertEqual(json.loads(args[args.index("--settings") + 1]), {"disableAllHooks": True})
+        for flag in ("--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"):
+            self.assertIn(flag, args)
+        self.assertEqual((args[args.index("--tools") + 1], args[args.index("--model") + 1], inner), ("", "haiku", "1"))
+
+    def test_an_auth_error_is_kept_until_a_call_works(self):
+        self.replies({"is_error": True, "result": "Invalid API key · Fix external API key"})
+        self.assertIsNone(capture.ask_model("hi", self.tmp.name))
+        self.assertEqual(capture.last_failure(), "Invalid API key · Fix external API key")
+        self.replies({"structured_output": {"rules": []}})
+        capture.ask_model("hi", self.tmp.name)
+        self.assertIsNone(capture.last_failure())
+
+    def test_no_claude_or_no_json_says_why(self):
+        self.replies({})
+        os.remove(self.reply)  # the stub dies with a traceback: its last line is the reason
+        self.assertIsNone(capture.ask_model("hi", self.tmp.name))
+        self.assertTrue(capture.last_failure().startswith("FileNotFoundError"), capture.last_failure())
+        os.environ["NSIT_CLAUDE"] = os.path.join(self.tmp.name, "missing")
+        self.assertIsNone(capture.ask_model("hi", self.tmp.name))
+        self.assertEqual(capture.last_failure(), "can't run missing")
+
+
 if __name__ == "__main__":
     unittest.main()
