@@ -26,12 +26,11 @@ def place(rule, data):
     """Where the rule now lives, as the person would look for it."""
     if rule.get("origin"):
         return "your %s line" % rule["origin"]["file"]
+    moment = "before `%s`" % "`, `".join(rule["where"]["commands"]) if rule["where"]["commands"] else ""
     for rel, rec in sorted((data.get("rendered") or {}).items()):
         if rule["id"] in rec.get("ids", []):
-            return rel
-    if rule["where"]["commands"]:
-        return "before `%s`" % "`, `".join(rule["where"]["commands"])
-    return INDEX
+            return "%s, and %s" % (rel, moment) if moment and not rule["where"]["paths"] else rel
+    return moment or INDEX
 
 
 def line(event, data):

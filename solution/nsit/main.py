@@ -140,6 +140,13 @@ def pre_tool_use(hook):
         return notify.hook_output("PreToolUse", ended, data)
     if decision == "deny":
         seen = notify.line(("blocked",) + hits[0], data) if hits else message.split(". To end")[0]
+        if hits:  # shown on the rule's line ("blocked 2×, last ..."): a reader sees it working
+            with store.update(project) as data:
+                r = store.find(data, hits[0][0]["id"])
+                if r is not None:
+                    r["blocked"] = r.get("blocked", 0) + 1
+                    r["last_blocked"] = store.today()
+                    render.sync(project, data, session)
         return {"systemMessage": seen,
                 "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": message}}
@@ -153,6 +160,7 @@ def pre_tool_use(hook):
             if r is None or r.get("status") != "active":
                 continue
             if r["level"] == "remind":
+                r["reminded"] = r.get("reminded", 0) + 1
                 remind.append("This %s, which breaks rule %s: \"%s\" (why: %s; by %s). Unless the person asked "
                               "for exactly this, stop and do it another way." % (what, r["id"], r["text"], r["why"], r["by"]))
             events.append(("broken", r, what, block.count(data, r)))

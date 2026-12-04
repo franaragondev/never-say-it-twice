@@ -1,10 +1,14 @@
 """Render the ledger into the files Claude Code loads, each rule in exactly one place.
 
-  whole project      -> a managed block in CLAUDE.md (loaded every session)
+  whole project, or
+  commands only      -> a managed block in CLAUDE.md (loaded every session); a command rule is
+                        also brought up by PreToolUse right before the command runs
   some paths         -> .claude/rules/nsit-<slug>.md with `paths:` (loaded when a matching file is touched)
-  commands only      -> no loaded file: PreToolUse brings it up at that moment
-  every rule, ended
-  and replaced too   -> .claude/nsit/RULES.md, the readable index and history (never loaded)
+  where each lives,
+  and history        -> .claude/nsit/RULES.md: a table id -> file for active rules (no text: one
+                        readable copy per rule), and ended, replaced and removed ones (never loaded)
+Each line says where it came from (said by X / from a failure / hand edit) and, once it has
+happened, how often it was enforced ("blocked 2×, last 2026-12-06"), so a reader sees it working.
 
 We only touch what we own: the text between our CLAUDE.md markers, and .claude/rules/nsit-*.md
 files that carry our marker. Everything else in the project stays byte for byte.
@@ -13,7 +17,7 @@ import json
 import os
 import re
 
-from nsit import fsutil, handedits, redact, store
+from nsit import claudemd, fsutil, handedits, redact, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
@@ -45,12 +49,37 @@ def until_text(rule):
     return _flat(u.get("text")) or UNTIL.get(u["kind"], "{}").format(u.get("value", ""))
 
 
+def source_text(rule):
+    """How it was learned, in words."""
+    by = _flat(rule.get("by")) or "the person"
+    kind = rule.get("source")
+    if kind == "failure":
+        return "from a failure"
+    if kind == "hand":
+        return "hand edit by %s" % by
+    if kind == "claude-md":
+        return "from CLAUDE.md, written by %s" % by
+    return "said by %s" % by
+
+
+def enforced_text(rule):
+    """What enforcement did, once it did something: "blocked 2×, last 2026-12-06 · reminded 1×"."""
+    parts = []
+    if rule.get("blocked"):
+        parts.append("blocked %d×, last %s" % (rule["blocked"], rule.get("last_blocked") or "?"))
+    if rule.get("reminded"):
+        parts.append("reminded %d×" % rule["reminded"])
+    return " · ".join(parts)
+
+
 def line(rule):
-    """The rule with its provenance inline: why, who, when, session, where, until, and its id
-    (for /nsit:forget, and to match a hand-edited line back to its rule)."""
-    return "- %s — why: %s · by: %s · %s · session %s · where: %s · until: %s · id: %s" % (
-        _flat(rule["text"]), _flat(rule["why"]) or "not given", _flat(rule["by"]), rule["date"],
-        rule["session"] or "n/a", _flat(where_text(rule)), until_text(rule), rule["id"])
+    """The rule with its provenance inline: why, how it was learned, when, session, where, until,
+    what enforcement did, and its id (for /nsit:forget, and to match a hand-edited line back)."""
+    done = enforced_text(rule)
+    return "- %s — why: %s · source: %s · %s · session %s · where: %s · until: %s%s · id: %s" % (
+        _flat(rule["text"]), _flat(rule["why"]) or "not stated", source_text(rule), rule["date"],
+        rule["session"] or "n/a", _flat(where_text(rule)), until_text(rule), " · " + done if done else "",
+        rule["id"])
 
 
 def _slug(text):
@@ -68,7 +97,7 @@ def _write(path, content, changed):
     changed.append(path)
 
 
-def _claude_md(project, rules, changed, seen, old):
+def _claude_md(project, rules, changed, seen, old, folders=False):
     path = os.path.join(project, "CLAUDE.md")
     try:
         with open(path, encoding="utf-8") as f:
@@ -92,8 +121,9 @@ def _claude_md(project, rules, changed, seen, old):
             changed.append(path)
         return
     block = "\n".join([START, "## Learned rules",
-                       "Kept by never-say-it-twice. Folder rules load from .claude/rules/; "
-                       "history in .claude/nsit/RULES.md.", ""] + [line(r) for r in rules] + [END])
+                       "Kept by never-say-it-twice. %s in .claude/nsit/RULES.md." % (
+                           "Folder rules load from .claude/rules/; history" if folders else "History"), ""] +
+                      [line(r) for r in rules] + [END])
     seen["CLAUDE.md"] = {"hash": handedits.digest(block), "ids": [r["id"] for r in rules], "paths": []}
     if START in text:
         new = before + block + after
@@ -131,24 +161,25 @@ def _rules_dir(project, rules, changed, seen):
                         changed.append(path)
 
 
-def _index(project, data, changed):
-    act = [r for r in store.active(data) if not r.get("origin")]
-    sections = [
-        ("Your CLAUDE.md lines we watch (they stay where you wrote them)",
-         [r for r in store.active(data) if r.get("origin")]),
-        ("Whole project (CLAUDE.md)", [r for r in act if not any(r["where"].values())]),
-        ("Some paths (.claude/rules/)", [r for r in act if r["where"]["paths"]]),
-        ("At a moment (brought up before the command runs)",
-         [r for r in act if r["where"]["commands"] and not r["where"]["paths"]]),
-    ]
-    out = ["# Rules learned by never-say-it-twice", OWNED, ""]
-    for title, rules in sections:
-        if rules:
-            out += ["## " + title, ""] + ["%s · level: %s, broken %d×" % (line(r), r["level"], r["violations"])
-                                          for r in rules] + [""]
+def _place(project, rule, files):
+    """The one file where a reader finds an active rule."""
+    if rule.get("origin"):
+        n = next((i for i, t in claudemd.user_lines(project) if t.strip() == rule["origin"]["line"]), None)
+        return "CLAUDE.md%s (your own line, kept as you wrote it)" % (" L%d" % n if n else "")
+    return files.get(rule["id"], "CLAUDE.md")
+
+
+def _index(project, data, changed, files):
+    act = store.active(data)
+    out = ["# never-say-it-twice: where each rule lives, and its history", OWNED, "",
+           "Each active rule has one readable copy, in the file named here. This file never repeats it.", ""]
+    if act:
+        out += ["## Active rules", "", "| id | level | broken | in |", "|---|---|---|---|"] + [
+            "| %s | %s | %d× | %s |" % (r["id"], r["level"], r.get("violations", 0), _place(project, r, files))
+            for r in act] + [""]
     old = [r for r in data["rules"] if r["status"] != "active"]
     if old:
-        out += ["## History", ""] + ["- ~~%s~~ — %s %s: %s · %s" % (
+        out += ["## Ended and replaced", ""] + ["- ~~%s~~ — %s %s: %s · %s" % (
             _flat(r["text"]), r["status"], r["ended"]["date"], _flat(r["ended"]["reason"]),
             line(r)[2:].split(" — ", 1)[1]) for r in old] + [""]
     retired = data.get("retired_lines") or []
@@ -168,10 +199,12 @@ def render(project, data):
     redact.scrub_tree(data, project)  # hand edits and records may have brought a secret in
     changed, seen = [], {}
     act = [r for r in store.active(data) if not r.get("origin")]  # their own lines stay where they wrote them
-    _claude_md(project, [r for r in act if not any(r["where"].values())], changed, seen,
-               data.get("rendered") or {})
-    _rules_dir(project, [r for r in act if r["where"]["paths"]], changed, seen)
-    _index(project, data, changed)
+    folder = [r for r in act if r["where"]["paths"]]
+    _claude_md(project, [r for r in act if not r["where"]["paths"]], changed, seen,
+               data.get("rendered") or {}, bool(folder))
+    _rules_dir(project, folder, changed, seen)
+    files = {i: f for f, rec in seen.items() for i in rec["ids"]}
+    _index(project, data, changed, files)
     data["rendered"] = seen
     return changed
 

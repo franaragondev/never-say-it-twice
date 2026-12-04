@@ -41,7 +41,7 @@ class RenderTest(unittest.TestCase):
     def test_line_carries_full_provenance_on_one_line(self):
         out = render.line(store.find(self.data, "r1"))
         self.assertEqual(out, "- Leave pages/pricing.html alone. — why: the redesign rewrites it; edits conflict"
-                              " · by: Marina · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
+                              " · source: said by Marina · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
                               " · until: branch redesign merged · id: r1")
         self.assertIn("where: whole project · until: replaced or removed · id: r2", render.line(store.find(self.data, "r2")))
 
@@ -51,17 +51,21 @@ class RenderTest(unittest.TestCase):
         scoped = self.read(".claude", "rules", "nsit-pages-pricing-html.md")
         self.assertIn("Use pnpm", claude_md)
         self.assertNotIn("pricing", claude_md.split("<!-- nsit:start -->")[1])
-        self.assertNotIn("publish", claude_md + scoped)
+        self.assertIn("where: running `", claude_md)  # a command rule is loaded too, and named when it runs
+        self.assertNotIn("publish", scoped)
         self.assertTrue(scoped.startswith('---\npaths:\n  - "pages/pricing.html"\n---\n'))
         self.assertIn("Leave pages/pricing.html alone.", scoped)
         index = self.read(".claude", "nsit", "RULES.md")
         for text in ("Use pnpm", "Leave pages/pricing.html", "Never publish"):
-            self.assertEqual(index.count(text), 1)
+            self.assertEqual(index.count(text), 0)  # one readable copy per rule: the index only points at it
+        self.assertIn("| r1 | advise | 0× | .claude/rules/nsit-pages-pricing-html.md |", index)
+        self.assertIn("| r2 | advise | 0× | CLAUDE.md |", index)
 
     def test_the_users_own_claude_md_is_kept_byte_for_byte(self):
         render.render(self.p, self.data)
         self.assertTrue(self.read("CLAUDE.md").startswith(OWN_CLAUDE_MD))
         store.end(self.data, "r2", "Ana dropped it")
+        store.end(self.data, "r3", "CI does it now")
         render.render(self.p, self.data)
         self.assertEqual(self.read("CLAUDE.md"), OWN_CLAUDE_MD)
 
@@ -79,6 +83,7 @@ class RenderTest(unittest.TestCase):
     def test_no_claude_md_is_created_without_project_wide_rules(self):
         os.remove(self.path("CLAUDE.md"))
         store.end(self.data, "r2", "dropped")
+        store.end(self.data, "r3", "dropped")
         render.render(self.p, self.data)
         self.assertFalse(os.path.exists(self.path("CLAUDE.md")))
 
@@ -87,9 +92,32 @@ class RenderTest(unittest.TestCase):
         store.end(self.data, "r1", "branch redesign merged", date="2026-12-06")
         render.render(self.p, self.data)
         self.assertFalse(os.path.exists(self.path(".claude", "rules", "nsit-pages-pricing-html.md")))
-        history = self.read(".claude", "nsit", "RULES.md").split("## History")[1]
+        history = self.read(".claude", "nsit", "RULES.md").split("## Ended and replaced")[1]
         self.assertIn("~~Leave pages/pricing.html alone.~~ — ended 2026-12-06: branch redesign merged", history)
-        self.assertIn("by: Marina", history)
+        self.assertIn("source: said by Marina", history)
+
+    def test_the_header_names_folder_rules_only_when_there_are_some(self):
+        render.render(self.p, self.data)
+        self.assertIn("Folder rules load from .claude/rules/", self.read("CLAUDE.md"))
+        store.end(self.data, "r1", "done")
+        render.render(self.p, self.data)
+        self.assertNotIn("Folder rules", self.read("CLAUDE.md"))
+
+    def test_each_line_says_how_it_was_learned_and_what_enforcement_did(self):
+        r = store.find(self.data, "r1")
+        self.assertIn("source: said by Marina", render.line(r))
+        for kind, words in (("failure", "source: from a failure"), ("hand", "source: hand edit by Marina")):
+            self.assertIn(words, render.line(dict(r, source=kind)))
+        self.assertNotIn("blocked", render.line(r))
+        r.update(blocked=2, last_blocked="2026-12-06", reminded=1)
+        self.assertIn("until: branch redesign merged · blocked 2×, last 2026-12-06 · reminded 1× · id: r1",
+                      render.line(r))
+
+    def test_the_ledger_says_it_is_not_instructions(self):
+        store.save(self.p, self.data)
+        with open(self.path(".claude", "nsit", "rules.json")) as f:
+            self.assertTrue(f.read().startswith('{\n  "_note": "Machine ledger of never-say-it-twice.'))
+        self.assertEqual(store.load(self.p)["rules"], self.data["rules"])
 
     def test_other_rules_files_are_never_touched(self):
         os.makedirs(self.path(".claude", "rules"))
