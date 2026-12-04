@@ -1,0 +1,115 @@
+"""Tests for rendering the ledger. Run: python3 -m unittest discover -s tests/unit"""
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "solution"))
+
+from nsit import render, store  # noqa: E402
+
+FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it;\nedits conflict",
+          "by": "Marta", "session": "1a2b3c4d", "where": {"paths": ["pages/pricing.html"]},
+          "until": {"kind": "branch-merged", "value": "redesign"}}
+PNPM = {"text": "Use pnpm, not npm.", "why": "the lockfile is pnpm's", "by": "Ana", "session": "9f9f9f9f"}
+PUBLISH = {"text": "Never publish from a laptop.", "why": "CI signs releases", "by": "Ana",
+           "where": {"commands": ["npm publish"]}}
+OWN_CLAUDE_MD = "# My project\n\nRun `make test` before pushing.\n"
+
+
+class RenderTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = self.tmp.name
+        with open(self.path("CLAUDE.md"), "w") as f:
+            f.write(OWN_CLAUDE_MD)
+        self.data = store.empty()
+        for rule in (FREEZE, PNPM, PUBLISH):
+            store.add(self.data, rule, date="2026-12-04")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def path(self, *parts):
+        return os.path.join(self.p, *parts)
+
+    def read(self, *parts):
+        with open(self.path(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_line_carries_full_provenance_on_one_line(self):
+        out = render.line(store.find(self.data, "r1"))
+        self.assertEqual(out, "- Leave pages/pricing.html alone. — why: the redesign rewrites it; edits conflict"
+                              " · by: Marta · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
+                              " · until: branch redesign merged")
+        self.assertIn("where: whole project · until: replaced or removed", render.line(store.find(self.data, "r2")))
+
+    def test_each_rule_lands_in_exactly_one_loaded_place(self):
+        render.render(self.p, self.data)
+        claude_md = self.read("CLAUDE.md")
+        scoped = self.read(".claude", "rules", "nsit-pages-pricing-html.md")
+        self.assertIn("Use pnpm", claude_md)
+        self.assertNotIn("pricing", claude_md.split("<!-- nsit:start -->")[1])
+        self.assertNotIn("publish", claude_md + scoped)
+        self.assertTrue(scoped.startswith('---\npaths:\n  - "pages/pricing.html"\n---\n'))
+        self.assertIn("Leave pages/pricing.html alone.", scoped)
+        index = self.read(".claude", "nsit", "RULES.md")
+        for text in ("Use pnpm", "Leave pages/pricing.html", "Never publish"):
+            self.assertEqual(index.count(text), 1)
+
+    def test_the_users_own_claude_md_is_kept_byte_for_byte(self):
+        render.render(self.p, self.data)
+        self.assertTrue(self.read("CLAUDE.md").startswith(OWN_CLAUDE_MD))
+        store.end(self.data, "r2", "Ana dropped it")
+        render.render(self.p, self.data)
+        self.assertEqual(self.read("CLAUDE.md"), OWN_CLAUDE_MD)
+
+    def test_a_hand_broken_block_is_left_alone(self):
+        broken = OWN_CLAUDE_MD + "\n<!-- nsit:start -->\n- old rule\n\nMy notes after it.\n"
+        with open(self.path("CLAUDE.md"), "w") as f:
+            f.write(broken)
+        render.render(self.p, self.data)
+        self.assertEqual(self.read("CLAUDE.md"), broken)
+
+    def test_rendering_twice_changes_nothing(self):
+        self.assertTrue(render.render(self.p, self.data))
+        self.assertEqual(render.render(self.p, self.data), [])
+
+    def test_no_claude_md_is_created_without_project_wide_rules(self):
+        os.remove(self.path("CLAUDE.md"))
+        store.end(self.data, "r2", "dropped")
+        render.render(self.p, self.data)
+        self.assertFalse(os.path.exists(self.path("CLAUDE.md")))
+
+    def test_an_ended_rule_leaves_the_loaded_files_and_enters_history(self):
+        render.render(self.p, self.data)
+        store.end(self.data, "r1", "branch redesign merged", date="2026-12-06")
+        render.render(self.p, self.data)
+        self.assertFalse(os.path.exists(self.path(".claude", "rules", "nsit-pages-pricing-html.md")))
+        history = self.read(".claude", "nsit", "RULES.md").split("## History")[1]
+        self.assertIn("~~Leave pages/pricing.html alone.~~ — ended 2026-12-06: branch redesign merged", history)
+        self.assertIn("by: Marta", history)
+
+    def test_other_rules_files_are_never_touched(self):
+        os.makedirs(self.path(".claude", "rules"))
+        for name in ("style.md", "nsit-mine.md"):  # the second has our prefix but not our marker
+            with open(self.path(".claude", "rules", name), "w") as f:
+                f.write("keep me\n")
+        store.end(self.data, "r1", "done")
+        render.render(self.p, self.data)
+        self.assertEqual(sorted(os.listdir(self.path(".claude", "rules"))), ["nsit-mine.md", "style.md"])
+
+    def test_a_replaced_rule_shows_what_replaced_it(self):
+        store.add(self.data, {"text": "Use bun.", "why": "we moved to bun", "by": "Ana", "replaces": "r2"},
+                  date="2026-12-05")
+        render.render(self.p, self.data)
+        claude_md = self.read("CLAUDE.md")
+        self.assertIn("Use bun.", claude_md)
+        self.assertNotIn("Use pnpm", claude_md)
+        self.assertIn("~~Use pnpm, not npm.~~ — replaced 2026-12-05: replaced by r4",
+                      self.read(".claude", "nsit", "RULES.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()
