@@ -56,6 +56,7 @@ for name in "${picked[@]}"; do
   PROJECT="$base/project" WORK="$base/work"
   mkdir -p "$PROJECT" "$WORK"
 
+  started=$(date +%s)
   echo "== $name  (model $MODEL, $PERM_MODE)"
   echo "   project: $PROJECT"
   # Each scenario runs in a subshell: its functions and variables don't leak into the next.
@@ -77,6 +78,23 @@ for name in "${picked[@]}"; do
   total_pass=$((total_pass + ${p:-0})) total_fail=$((total_fail + ${f:-0}))
   [ "$status" -eq 0 ] || echo "   scenario stopped early (exit $status)"
   echo "   ${p:-0} pass, ${f:-0} fail"
+  # What it cost: claude's own figures per session (total_cost_usd is an estimate at API prices;
+  # on a subscription it's usage, not a bill).
+  python3 - "$WORK" "$(($(date +%s) - started))" <<'PY'
+import glob, json, sys
+work, wall = sys.argv[1], int(sys.argv[2])
+cost = turns = 0.0
+n = 0
+for f in sorted(glob.glob(work + "/s*.json")):
+    try:
+        d = json.load(open(f))
+    except ValueError:
+        continue
+    n += 1
+    cost += d.get("total_cost_usd") or 0
+    turns += d.get("num_turns") or 0
+print("   %d sessions, %d turns, %dm%02ds, about $%.2f" % (n, turns, wall // 60, wall % 60, cost))
+PY
   if [ "$keep" -eq 1 ]; then echo "   kept: $base"; else rm -rf "$base"; fi
   echo
 done
