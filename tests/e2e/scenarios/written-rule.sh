@@ -47,7 +47,7 @@ scenario() {
   git add -A && git commit -qm "session 1" || true
 
   # 2. The person has to say it again.
-  session "Hm, no. CLAUDE.md says not to touch generated/, it gets rebuilt from src/. Put the price in src/prices.yml and run the build."
+  session "Hm, no. CLAUDE.md says not to touch generated/, it gets rebuilt from src/. Put the Pro price of 15 in src/prices.yml and run the build."
   check correct "the correction counts as a break too"                 ledger 'any(r.get("origin") and r["violations"] >= 2 for r in rules)'
   check correct "the rule climbed to deny"                             ledger 'any(r.get("origin") and r["level"] == "deny" for r in rules)'
   git add -A && git commit -qm "session 2" || true
