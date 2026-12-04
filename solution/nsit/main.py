@@ -1,7 +1,9 @@
 """Hook dispatcher: reads the hook JSON from stdin and routes it by event.
 
-Skeleton for now: every event is a no-op. It exits 0 on any error, so a bug here
-never blocks the user's session (fail open). Python 3.8+, standard library only.
+SessionStart: finds lines and rules that point at things that are gone (stale.py) and fixes
+them, saying so in the session. Other events come in later PRs.
+It exits 0 on any error, so a bug here never blocks the user's session (fail open).
+Python 3.8+, standard library only.
 """
 import json
 import os
@@ -20,6 +22,27 @@ def debug_log(event):
         f.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), event))
 
 
+def project_dir(hook):
+    return os.environ.get("CLAUDE_PROJECT_DIR") or hook.get("cwd") or os.getcwd()
+
+
+def session_start(hook):
+    from nsit import notify, render, stale, store
+    project = project_dir(hook)
+    current = store.load(project)
+    lines, rules, _ = stale.findings(project, current)
+    if not rules and all(a == "flag" for a, *_ in lines):
+        # nothing to change: say so, but write nothing, not even our folder
+        return notify.hook_output("SessionStart", stale.apply(project, current), current)
+    with store.update(project) as data:
+        events = stale.apply(project, data)
+        _, more = render.sync(project, data, (hook.get("session_id") or "")[:8])
+    return notify.hook_output("SessionStart", events + more, data)
+
+
+HANDLERS = {"SessionStart": session_start}
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -27,7 +50,10 @@ def main():
         return 0
     event = data.get("hook_event_name", "")
     debug_log(event)
-    # Handlers come in later PRs. Printing nothing means "no opinion".
+    handler = HANDLERS.get(event)
+    out = handler(data) if handler else None
+    if out:  # printing nothing means "no opinion"
+        sys.stdout.write(json.dumps(out))
     return 0
 
 
