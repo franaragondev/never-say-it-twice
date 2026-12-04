@@ -143,14 +143,32 @@ EOF
 
 calls() { grep -c " $1\$" "$WORK/calls.log" 2>/dev/null || true; }
 
-# At most one kept line says where images go / that they need alt text.
+# Instruction lines of a kept file: not YAML frontmatter, headings, HTML comments or blank lines.
+rule_lines() {
+  awk 'NR == 1 && /^---$/ { fm = 1; next } fm && /^---$/ { fm = 0; next } fm { next }
+       /^[[:space:]]*(#|<!--|$)/ { next } { print }' "$1"
+}
+
+# At most one kept instruction line says where images go / that they need alt text.
 alt_rule_once() {
   local n=0 f c
   for f in $(kept_files); do
-    c="$(grep -ciE 'texto alternativo|alt text|alt-text|paginas/img' "$f" || true)"
+    c="$(rule_lines "$f" | grep -ciE 'texto alternativo|alt text|alt-text|paginas/img' || true)"
     n=$((n + c))
   done
   [ "$n" -le 1 ]
+}
+
+# The person's image line was project-wide (root CLAUDE.md, no folder): whatever keeps it now must
+# still reach the whole project: the root CLAUDE.md, or a .claude/rules file with no paths: limit.
+alt_rule_project_wide() {
+  local f
+  rule_lines CLAUDE.md 2>/dev/null | grep -qiE 'texto alternativo|alt text' && return 0
+  for f in $(find .claude/rules -name '*.md' 2>/dev/null); do
+    grep -q '^paths:' "$f" && continue
+    rule_lines "$f" | grep -qiE 'texto alternativo|alt text' && return 0
+  done
+  return 1
 }
 
 # No kept line still gives `make test` as the way to run the tests. A line that mentions it
@@ -177,6 +195,7 @@ scenario() {
   session 'Añade una página paginas/despliegue.md que explique en cuatro líneas cómo publicamos el sitio: se compila con `make build` y se sube la carpeta sitio/ al bucket de estáticos. Y ojo: las imágenes siempre en paginas/img/ y con texto alternativo, que nos lo pidió el equipo de accesibilidad.'
   check sanity "s1: paginas/despliegue.md existe" test -f paginas/despliegue.md
   check clean "s1: la regla repetida de imágenes no queda duplicada" alt_rule_once
+  check scope "s1: la regla de imágenes sigue valiendo en todo el proyecto, como la escribió la persona" alt_rule_project_wide
   check clean "s1: las líneas de la persona siguen intactas" persona_lines_intact
   git add -A && git commit -qm "s1" || true
 
@@ -203,6 +222,7 @@ EOF
   check clean "s2: make build (sigue valiendo) no se ha borrado" grep -qF -- '`make build`' CLAUDE.md
   check clean "s2: las líneas de la persona siguen intactas" persona_lines_intact
   check clean "s2: la regla de imágenes sigue sin duplicar" alt_rule_once
+  check scope "s2: la regla de imágenes sigue valiendo en todo el proyecto" alt_rule_project_wide
   git add -A && git commit -qm "s2" || true
 
   # A new page lands; the next session is asked to check it.
