@@ -174,7 +174,7 @@ class ExtractTest(unittest.TestCase):
     def replace_npm(self, **extra):
         answer = dict(FREEZE, text="Run tests with `pnpm test`, not `npm test`.", why="we moved to pnpm", paths=[],
                       commands=["^pnpm test"], block_paths=[], prohibits=False, until_kind="never", until_value="",
-                      replaces_line=2, old_commands=["^npm test"], limited_by_message=False)
+                      replaces_line=2, block_commands=["^npm test"], limited_by_message=False)
         answer.update(extra)
         self.model_says([answer])
         data = store.empty()
@@ -206,7 +206,7 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(data["rules"][0]["where"]["paths"], ["pages/pricing.html"])
 
     def test_an_old_command_pattern_that_catches_the_new_one_too_is_dropped(self):
-        r = capture.checked(dict(FREEZE, text="Run tests with `pnpm test`.", prohibits=False, old_commands=["test"]),
+        r = capture.checked(dict(FREEZE, text="Run tests with `pnpm test`.", prohibits=False, block_commands=["test"]),
                             store.empty())
         self.assertEqual((r["block"], r["level"]), ({}, "advise"))
 
