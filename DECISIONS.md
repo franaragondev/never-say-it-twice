@@ -98,3 +98,8 @@ lifted by the person (/nsit:forget). **Why:** "any way you can". **Considered:**
 Checked at SessionStart and before a rule blocks, so a merge lifts a block mid-session. A branch counts as merged once
 seen unmerged, or if its tip came in by a merge commit; its tip is remembered if the branch is deleted. **Why:** a new
 empty branch is "contained" in main. **Considered:** asking the model; ending only at SessionStart.
+
+## 2026-12-04 · The person's own CLAUDE.md rules are watched, not moved
+At SessionStart, when CLAUDE.md changed (hash), the extractor picks the lines a path or command can check; each is tracked
+from where it is (who/when from git blame), never rendered again, starts at advise and climbs when broken. **Why:** a written
+rule the agent keeps breaking had no way to block. **Considered:** moving those lines into our block; asking every session.

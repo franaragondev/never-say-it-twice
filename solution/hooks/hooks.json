@@ -2,7 +2,7 @@
   "description": "never-say-it-twice: every hook goes through scripts/nsit-hook, which finds a working python3 or does nothing.",
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\"", "timeout": 15 } ] }
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\"", "timeout": 40 } ] }
     ],
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\"", "timeout": 40 } ] }

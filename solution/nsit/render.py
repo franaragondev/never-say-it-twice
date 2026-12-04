@@ -132,8 +132,10 @@ def _rules_dir(project, rules, changed, seen):
 
 
 def _index(project, data, changed):
-    act = store.active(data)
+    act = [r for r in store.active(data) if not r.get("origin")]
     sections = [
+        ("Your CLAUDE.md lines we watch (they stay where you wrote them)",
+         [r for r in store.active(data) if r.get("origin")]),
         ("Whole project (CLAUDE.md)", [r for r in act if not any(r["where"].values())]),
         ("Some paths (.claude/rules/)", [r for r in act if r["where"]["paths"]]),
         ("At a moment (brought up before the command runs)",
@@ -165,7 +167,7 @@ def render(project, data):
     the caller saves the ledger afterwards."""
     redact.scrub_tree(data, project)  # hand edits and records may have brought a secret in
     changed, seen = [], {}
-    act = store.active(data)
+    act = [r for r in store.active(data) if not r.get("origin")]  # their own lines stay where they wrote them
     _claude_md(project, [r for r in act if not any(r["where"].values())], changed, seen,
                data.get("rendered") or {})
     _rules_dir(project, [r for r in act if r["where"]["paths"]], changed, seen)

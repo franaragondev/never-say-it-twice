@@ -1,0 +1,126 @@
+"""Tests for watching the person's own CLAUDE.md rules. Run: python3 -m unittest discover -s tests/unit"""
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "solution"))
+
+from nsit import block, store  # noqa: E402
+
+MINE = "# Tiny Shop\n- Never edit files in generated/: they are built from src/.\n- Be kind in reviews.\n"
+LINE = "- Never edit files in generated/: they are built from src/."
+ANSWER = {"lines": [{"line": 2, "block_paths": ["generated/**"], "block_commands": [], "until_kind": "never",
+                     "until_value": "", "until_text": ""}]}
+
+
+class WrittenTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = os.path.join(self.tmp.name, "proj")
+        self.cache = os.path.join(self.tmp.name, "tmp")
+        os.makedirs(os.path.join(self.p, "generated"))
+        os.makedirs(self.cache)
+        self.git("init", "-q")
+        self.write("CLAUDE.md", MINE)
+        self.write("generated/prices.json", '{"pro": 10}')
+        self.git("add", "-A")
+        self.git("commit", "-qm", "start")
+        self.calls = os.path.join(self.tmp.name, "calls")
+        self.answer = os.path.join(self.tmp.name, "answer.json")
+        self.answer_with(ANSWER)
+        self.stub = os.path.join(self.tmp.name, "claude")
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json\nopen(%r, 'a').write('x')\nprint(json.dumps({'structured_output': "
+                    "json.load(open(%r))}))\n" % (sys.executable, self.calls, self.answer))
+        os.chmod(self.stub, os.stat(self.stub).st_mode | stat.S_IEXEC)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=Lena", "-c", "user.email=l@example.invalid", "-c",
+                        "commit.gpgsign=false", "-C", self.p] + list(args), check=True, capture_output=True)
+
+    def write(self, rel, text):
+        with open(os.path.join(self.p, rel), "w") as f:
+            f.write(text)
+
+    def read(self, rel):
+        with open(os.path.join(self.p, rel)) as f:
+            return f.read()
+
+    def answer_with(self, answer):
+        with open(self.answer, "w") as f:
+            json.dump(answer, f)
+
+    def hook(self, event="SessionStart", **extra):
+        out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
+                             input=json.dumps(dict({"hook_event_name": event, "session_id": "s1"}, **extra)),
+                             capture_output=True, text=True,
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=self.stub, TMPDIR=self.cache))
+        return json.loads(out.stdout) if out.stdout else None
+
+    def ncalls(self):
+        return len(self.read(self.calls)) if os.path.exists(self.calls) else 0
+
+    def edit(self):
+        return self.hook("PreToolUse", tool_name="Edit",
+                         tool_input={"file_path": os.path.join(self.p, "generated/prices.json")})
+
+    def test_a_checkable_line_is_watched_where_it_is(self):
+        out = self.hook()
+        self.assertIn('nsit: watching your CLAUDE.md line "Never edit files in generated/', out["systemMessage"])
+        rule = store.load(self.p)["rules"][0]
+        self.assertEqual((rule["by"], rule["level"], rule["why"]), ("Lena", "advise", "written in CLAUDE.md"))
+        self.assertEqual(rule["origin"], {"file": "CLAUDE.md", "line": LINE})
+        self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
+        self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
+        self.assertIn("## Your CLAUDE.md lines we watch", self.read(".claude/nsit/RULES.md"))
+
+    def test_lines_are_looked_at_once_until_they_change(self):
+        self.hook()
+        self.hook()
+        self.assertEqual(self.ncalls(), 1)
+        self.write("CLAUDE.md", MINE.replace(LINE + "\n", ""))
+        self.answer_with({"lines": []})
+        out = self.hook()
+        self.assertEqual(self.ncalls(), 2)
+        self.assertIn("nsit: ended r1", out["systemMessage"])
+
+    def test_breaking_it_climbs_the_ladder_and_the_deny_quotes_their_line(self):
+        self.hook()
+        self.assertIn("was broken", self.edit()["systemMessage"])          # advise -> remind
+        self.assertIn("-> now deny", self.edit()["systemMessage"])         # remind -> deny
+        reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn('Your CLAUDE.md line 2 says: "Never edit files in generated/: they are built from src/."', reason)
+        self.assertIn("written by Lena", reason)
+        self.assertIn("broken 2 time(s)", reason)
+
+    def test_nothing_checkable_writes_nothing_in_the_project_and_isnt_asked_twice(self):
+        self.answer_with({"lines": []})
+        self.assertIsNone(self.hook())
+        self.assertIsNone(self.hook())
+        self.assertEqual(self.ncalls(), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
+
+    def test_no_model_saves_nothing_and_tries_again_next_time(self):
+        os.remove(self.answer)  # the stub fails
+        self.assertIsNone(self.hook())
+        self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
+        self.answer_with(ANSWER)
+        self.assertIn("watching", self.hook()["systemMessage"])
+
+    def test_a_line_that_cant_be_checked_is_not_watched(self):
+        self.answer_with({"lines": [{"line": 3, "block_paths": [], "block_commands": [], "until_kind": "never",
+                                     "until_value": "", "until_text": ""}]})
+        self.assertIsNone(self.hook())
+        self.assertEqual(block.check(self.p, store.load(self.p), "Edit", {"file_path": "x"}), (None, "", []))
+
+
+if __name__ == "__main__":
+    unittest.main()
