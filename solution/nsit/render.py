@@ -13,7 +13,7 @@ import json
 import os
 import re
 
-from nsit import fsutil, store
+from nsit import fsutil, handedits, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
@@ -45,10 +45,11 @@ def until_text(rule):
 
 
 def line(rule):
-    """The rule with its provenance inline: why, who, when, session, where, until."""
-    return "- %s — why: %s · by: %s · %s · session %s · where: %s · until: %s" % (
+    """The rule with its provenance inline: why, who, when, session, where, until, and its id
+    (for /nsit:forget, and to match a hand-edited line back to its rule)."""
+    return "- %s — why: %s · by: %s · %s · session %s · where: %s · until: %s · id: %s" % (
         _flat(rule["text"]), _flat(rule["why"]) or "not given", _flat(rule["by"]), rule["date"],
-        rule["session"] or "n/a", _flat(where_text(rule)), until_text(rule))
+        rule["session"] or "n/a", _flat(where_text(rule)), until_text(rule), rule["id"])
 
 
 def _slug(text):
@@ -66,7 +67,7 @@ def _write(path, content, changed):
     changed.append(path)
 
 
-def _claude_md(project, rules, changed):
+def _claude_md(project, rules, changed, seen, old):
     path = os.path.join(project, "CLAUDE.md")
     try:
         with open(path, encoding="utf-8") as f:
@@ -75,6 +76,8 @@ def _claude_md(project, rules, changed):
         text = ""
     before, _, rest = text.partition(START)
     if START in text and END not in rest:
+        if "CLAUDE.md" in old:
+            seen["CLAUDE.md"] = old["CLAUDE.md"]
         return  # someone broke our markers by hand: never guess where their text starts
     after = rest.partition(END)[2] if rest else ""
     outside = (before.rstrip("\n") + "\n" + after.lstrip("\n")).strip("\n")
@@ -90,6 +93,7 @@ def _claude_md(project, rules, changed):
     block = "\n".join([START, "## Learned rules",
                        "Kept by never-say-it-twice. Folder rules load from .claude/rules/; "
                        "history in .claude/nsit/RULES.md.", ""] + [line(r) for r in rules] + [END])
+    seen["CLAUDE.md"] = {"hash": handedits.digest(block), "ids": [r["id"] for r in rules], "paths": []}
     if START in text:
         new = before + block + after
     else:
@@ -97,7 +101,7 @@ def _claude_md(project, rules, changed):
     _write(path, new, changed)
 
 
-def _rules_dir(project, rules, changed):
+def _rules_dir(project, rules, changed, seen):
     folder = os.path.join(project, ".claude", "rules")
     groups = {}
     for r in rules:
@@ -112,6 +116,8 @@ def _rules_dir(project, rules, changed):
         head = ["---", "paths:"] + ["  - %s" % json.dumps(p) for p in paths] + ["---", OWNED,
                 "# Rules for %s" % ", ".join(paths), ""]
         wanted[name] = "\n".join(head + [line(r) for r in group]) + "\n"
+        seen[".claude/rules/" + name] = {"hash": handedits.digest(wanted[name]),
+                                         "ids": [r["id"] for r in group], "paths": list(paths)}
     for name, content in wanted.items():
         _write(os.path.join(folder, name), content, changed)
     if os.path.isdir(folder):
@@ -146,10 +152,20 @@ def _index(project, data, changed):
 
 
 def render(project, data):
-    """Bring every rendered file in line with the ledger. Returns the paths it changed."""
-    changed = []
+    """Bring every rendered file in line with the ledger. Returns the paths it changed.
+    Records in data["rendered"] what each file held, so hand edits can be found next time:
+    the caller saves the ledger afterwards."""
+    changed, seen = [], {}
     act = store.active(data)
-    _claude_md(project, [r for r in act if not any(r["where"].values())], changed)
-    _rules_dir(project, [r for r in act if r["where"]["paths"]], changed)
+    _claude_md(project, [r for r in act if not any(r["where"].values())], changed, seen,
+               data.get("rendered") or {})
+    _rules_dir(project, [r for r in act if r["where"]["paths"]], changed, seen)
     _index(project, data, changed)
+    data["rendered"] = seen
     return changed
+
+
+def sync(project, data, session="", date=None):
+    """Take in hand edits, then render. Returns (changed paths, events) for the session notice."""
+    events = handedits.absorb(project, data, START, END, session, date)
+    return render(project, data), events

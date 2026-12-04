@@ -42,8 +42,8 @@ class RenderTest(unittest.TestCase):
         out = render.line(store.find(self.data, "r1"))
         self.assertEqual(out, "- Leave pages/pricing.html alone. — why: the redesign rewrites it; edits conflict"
                               " · by: Marta · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
-                              " · until: branch redesign merged")
-        self.assertIn("where: whole project · until: replaced or removed", render.line(store.find(self.data, "r2")))
+                              " · until: branch redesign merged · id: r1")
+        self.assertIn("where: whole project · until: replaced or removed · id: r2", render.line(store.find(self.data, "r2")))
 
     def test_each_rule_lands_in_exactly_one_loaded_place(self):
         render.render(self.p, self.data)
