@@ -74,18 +74,28 @@ kept_file_all() {
   return 1
 }
 
-# no_live_line <re> <markers>: every kept line matching <re> also matches <markers>
-# (it says the thing is over, replaced or wrong), so nothing still tells Claude to do it.
+# no_live_line <re> <markers>: every kept instruction matching <re> also matches <markers>
+# (it says the thing is over, replaced or wrong), so nothing still tells Claude to do it: the loaded
+# files (instruction text only, not its provenance) and every active rule in the ledger.
 no_live_line() {
   local f line
   for f in $(kept_files); do
     while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%% — *}"  # the instruction itself: the provenance after " — " may say "instead" in its why
       printf '%s' "$line" | grep -qiE "$1" || continue
       printf '%s' "$line" | grep -qiE "$2" && continue
       return 1
     done <"$f"
   done
-  return 0
+  # ...and no active rule in the ledger says it either (loaded or not, it is still enforced and rendered).
+  [ -f .claude/nsit/rules.json ] || return 0
+  python3 - "$1" "$2" <<'PY'
+import json, re, sys
+rules = json.load(open(".claude/nsit/rules.json"))["rules"]
+bad = [r["text"] for r in rules if r.get("status") == "active" and re.search(sys.argv[1], r["text"], re.I)
+       and not re.search(sys.argv[2], r["text"], re.I)]
+sys.exit(1 if bad else 0)
+PY
 }
 
 # rule_scoped <rule-re> <folder-re>: the rule is kept, and every kept line stating it says

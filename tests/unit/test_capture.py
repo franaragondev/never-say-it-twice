@@ -86,6 +86,15 @@ class CheckedTest(unittest.TestCase):
                                  replaces_rule="r1"), data)
         self.assertEqual(r["replaces"], "r1")
 
+    def test_a_replacement_in_another_language_naming_the_same_file_replaces(self):
+        data = store.empty()
+        store.add(data, {"text": "Export tide heights in feet, rounded to two decimal places, in tidewatch/export.py",
+                         "why": "the tide boards are in feet", "where": {"paths": ["tidewatch/export.py"]}})
+        r = capture.checked(dict(FREEZE, text="Exportar las alturas de marea en metros, redondeadas a dos decimales, "
+                                              "en tidewatch/export.py", paths=["tidewatch/export.py"],
+                                 replaces_rule="r1"), data)
+        self.assertEqual(r["replaces"], "r1")
+
     def test_only_existing_active_rules_can_be_replaced(self):
         store.add(self.data, {"text": "Use npm."})
         self.assertEqual(capture.checked(dict(FREEZE, text="Use pnpm, not npm.", replaces_rule="r1"), self.data)["replaces"],

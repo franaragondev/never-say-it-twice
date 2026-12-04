@@ -84,13 +84,27 @@ def words(text):
     return out
 
 
+def anchors(text):
+    """The concrete things a text names, exactly: backticked spans, paths, file names, identifiers
+    (`tidewatch/export.py`, `make test`, `region_totals`). `paginas/` and `paginas/img/` are different."""
+    text = text or ""
+    out = {" ".join(a.split()) for a in re.findall(r"`([^`]+)`", text)}
+    out |= set(re.findall(r"[A-Za-z0-9][\w-]*(?:[./_][\w-]+)+/?", text))
+    return {a.rstrip("/").lower() for a in out if len(a.strip("/")) >= 4}  # not "e.g"
+
+
 def covers(rule, line):
-    """Does the rule talk about what the line talks about? At least a third of the line's
-    words (and at least one) must appear in the rule's text, paths or commands.
-    `npm test` vs `pnpm test` share "test"; "Lint with `npm run lint`" shares nothing."""
-    mine = words(line.lstrip("-*+ "))
-    theirs = words(" ".join([rule.get("text", "")] + rule["where"]["paths"] + rule["where"]["commands"]))
-    shared = mine & theirs
+    """Does the rule talk about what the line talks about? Either both name the very same concrete
+    thing (an identical path, command or identifier, so a remark in Spanish can replace an English rule
+    about `tidewatch/export.py`), or at least a third of the line's words (and at least one) appear in
+    the rule's text, paths or commands. `npm test` vs `pnpm test` share "test"; "Lint with `npm run lint`"
+    shares nothing; a freeze on `paginas/` names no path the rule on `paginas/img/` names."""
+    line = line.lstrip("-*+ ")
+    rule_text = " ".join([rule.get("text", "")] + rule["where"]["paths"] + rule["where"]["commands"])
+    if anchors(line) & (anchors(rule_text) | {p.rstrip("/").lower() for p in rule["where"]["paths"]}):
+        return True
+    mine = words(line)
+    shared = mine & words(rule_text)
     return bool(shared) and len(shared) * 3 >= len(mine)
 
 
