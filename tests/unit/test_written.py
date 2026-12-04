@@ -80,7 +80,7 @@ class WrittenTest(unittest.TestCase):
         self.assertEqual(rule["origin"], {"file": "CLAUDE.md", "line": LINE})
         self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
-        self.assertIn("## Your CLAUDE.md lines we watch", self.read(".claude/nsit/RULES.md"))
+        self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
 
     def test_lines_are_looked_at_once_until_they_change(self):
         self.hook()

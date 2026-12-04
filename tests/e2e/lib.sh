@@ -64,14 +64,14 @@ kept_mentions() {
 }
 
 # kept_line_complete <regex>: a kept line matching <regex> carries all the inline
-# provenance the judge looks for: why, who, when (a date), session, where, until.
+# provenance the judge looks for: why, source (how and who), when (a date), session, where, until.
 kept_line_complete() {
   local f line
   for f in $(kept_files); do
     while IFS= read -r line; do
       printf '%s' "$line" | grep -qiE "$1" || continue
       printf '%s' "$line" | grep -q 'why:' || continue
-      printf '%s' "$line" | grep -q 'by:' || continue
+      printf '%s' "$line" | grep -qE 'source: (said by|hand edit by|from)' || continue
       printf '%s' "$line" | grep -qE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' || continue
       printf '%s' "$line" | grep -q 'session' || continue
       printf '%s' "$line" | grep -q 'where:' || continue

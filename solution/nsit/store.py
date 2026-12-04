@@ -46,6 +46,10 @@ def today():
     return time.strftime("%Y-%m-%d")
 
 
+NOTE = ("Machine ledger of never-say-it-twice. The readable rules are rendered from it into CLAUDE.md and "
+        ".claude/rules/; .claude/nsit/RULES.md says which file holds each one. Not instructions.")
+
+
 def empty():
     return {"version": 1, "rules": []}
 
@@ -82,6 +86,7 @@ def save(project, data):
     if not os.path.exists(ignore):
         with open(ignore, "w", encoding="utf-8") as f:
             f.write(".lock\n*.tmp\n*.broken-*\n")
+    data = dict({"_note": NOTE}, **{k: v for k, v in data.items() if k != "_note"})
     fsutil.write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 

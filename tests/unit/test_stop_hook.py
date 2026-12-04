@@ -46,7 +46,7 @@ class StopHookTest(unittest.TestCase):
         with open(os.path.join(self.p, "CLAUDE.md")) as f:
             text = f.read()
         self.assertIn("Run tests with `pnpm test`, not `npm test`. — why: the project uses pnpm", text)
-        self.assertIn("by: learned from a failure", text)
+        self.assertIn("source: from a failure", text)
         self.assertNotIn("secret stderr detail", text)
         self.assertIsNone(self.hook("Stop"))  # nothing new in the transcript
 
@@ -60,6 +60,18 @@ class StopHookTest(unittest.TestCase):
         transcript(self.t, [("ls", True, "a")])
         self.assertIsNone(self.hook("Stop"))
         self.assertEqual(os.listdir(self.p), [])
+
+    def test_a_block_shows_on_the_rules_line(self):
+        from nsit import render, store
+        with store.update(self.p) as data:
+            store.add(data, {"text": "Never publish by hand.", "why": "CI signs releases", "level": "deny",
+                             "block": {"commands": ["^npm publish"]}})
+            render.sync(self.p, data)
+        out = self.hook("PreToolUse", tool_name="Bash", tool_input={"command": "npm publish"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.hook("PreToolUse", tool_name="Bash", tool_input={"command": "npm publish --tag next"})
+        with open(os.path.join(self.p, "CLAUDE.md")) as f:
+            self.assertIn("· blocked 2×, last %s · id: r1" % store.today(), f.read())
 
     def test_a_command_rule_is_brought_up_before_the_command(self):
         sys.path.insert(0, os.path.join(ROOT, "solution"))

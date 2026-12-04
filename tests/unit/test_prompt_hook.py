@@ -50,7 +50,7 @@ class PromptHookTest(unittest.TestCase):
                                                '.claude/rules/nsit-pages-pricing-html.md (undo: /nsit:forget r1)')
         ctx = out["hookSpecificOutput"]["additionalContext"]
         self.assertIn("they apply now", ctx)
-        self.assertIn("by: Marina", ctx)
+        self.assertIn("source: said by Marina", ctx)
         with open(os.path.join(self.p, ".claude", "rules", "nsit-pages-pricing-html.md")) as f:
             self.assertIn("until: the redesign branch is merged", f.read())
 

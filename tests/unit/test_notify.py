@@ -41,7 +41,7 @@ class NotifyTest(unittest.TestCase):
 
     def test_a_command_rule_says_when_it_comes_up(self):
         r = self.kept({"text": "Publish only from CI.", "where": {"commands": ["npm publish"]}})
-        self.assertIn("-> before `npm publish`", notify.line(("added", r), self.data))
+        self.assertIn("-> CLAUDE.md, and before `npm publish`", notify.line(("added", r), self.data))
 
     def test_replaced_names_the_old_rule(self):
         self.kept({"text": "Use pnpm.", "why": "lockfile"})
