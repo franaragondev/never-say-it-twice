@@ -31,10 +31,18 @@ class RetireLineTest(unittest.TestCase):
         with open(os.path.join(self.p, rel), encoding="utf-8") as f:
             return f.read()
 
+    def pnpm(self):
+        return store.add(self.data, {"text": "Run tests with `pnpm test`.", "why": "we moved to pnpm", "by": "Ana"})
+
+    def test_the_extractor_sees_numbered_lines_and_we_keep_what_it_saw(self):
+        shown, seen = claudemd.numbered(self.p)
+        self.assertIn("L4: " + NPM, shown.split("\n"))
+        self.assertEqual(seen[4], NPM)
+
     def test_a_contradicted_line_is_replaced_not_left_beside_the_new_rule(self):
-        new = store.add(self.data, {"text": "Run tests with `pnpm test`.", "why": "we moved to pnpm", "by": "Ana"})
-        rec = claudemd.retire_line(self.p, self.data, NPM, "contradicted by %s" % new["id"], new["id"],
-                                   date="2026-12-05")
+        new = self.pnpm()
+        _, seen = claudemd.numbered(self.p)
+        rec = claudemd.retire_line(self.p, self.data, 4, seen[4], "contradicted by r1", new, date="2026-12-05")
         render.sync(self.p, self.data)
         text = self.read()
         self.assertNotIn("`npm test`", text)
@@ -44,24 +52,44 @@ class RetireLineTest(unittest.TestCase):
                       " · replaced by r1", self.read(os.path.join(".claude", "nsit", "RULES.md")))
 
     def test_everything_else_stays_byte_for_byte(self):
-        claudemd.retire_line(self.p, self.data, NPM, "duplicate")
+        claudemd.retire_line(self.p, self.data, 4, NPM, "duplicate", self.pnpm())
         self.assertEqual(self.read(), MINE.replace(NPM + "\n", ""))
 
-    def test_spaces_around_the_named_line_dont_matter(self):
-        self.assertIsNotNone(claudemd.retire_line(self.p, self.data, "  " + NPM + " ", "dup"))
+    def test_a_number_we_never_showed_or_a_changed_line_changes_nothing(self):
+        _, seen = claudemd.numbered(self.p)
+        self.assertIsNone(claudemd.retire_line(self.p, self.data, 99, seen.get(99, ""), "x", self.pnpm()))
+        self.assertIsNone(claudemd.retire_line(self.p, self.data, 4, "- Deploy on Fridays.", "x"))
+        self.assertEqual(self.read(), MINE)
 
-    def test_no_match_or_two_matches_changes_nothing(self):
-        self.assertIsNone(claudemd.retire_line(self.p, self.data, "- Deploy on Fridays.", "x"))
-        self.write(MINE + NPM + "\n")
-        self.assertIsNone(claudemd.retire_line(self.p, self.data, NPM, "x"))
-        self.assertEqual(self.read(), MINE + NPM + "\n")
+    def test_if_lines_moved_the_one_line_with_that_text_is_used(self):
+        self.write("# Intro\n\n" + MINE)
+        self.assertIsNotNone(claudemd.retire_line(self.p, self.data, 4, NPM, "x", self.pnpm()))
+        self.assertNotIn(NPM, self.read())
+
+    def test_moved_and_twice_there_changes_nothing(self):
+        self.write("# Intro\n" + MINE + NPM + "\n")
+        self.assertIsNone(claudemd.retire_line(self.p, self.data, 4, NPM, "x", self.pnpm()))
         self.assertNotIn("retired_lines", self.data)
+
+    def test_a_rule_about_something_else_cant_remove_the_line(self):
+        other = store.add(self.data, {"text": "Deploy only from CI.", "why": "audit"})
+        self.assertIsNone(claudemd.retire_line(self.p, self.data, 5, "- Lint with `npm run lint`.", "x", other))
+        self.assertIsNone(claudemd.retire_line(self.p, self.data, 5, "- Lint with `npm run lint`.", "x",
+                                               self.pnpm()))
+        self.assertEqual(self.read(), MINE)
+
+    def test_covers_needs_a_real_share_of_the_lines_words(self):
+        rule = store.add(self.data, {"text": "Leave pages/pricing.html alone.", "where": {"paths": ["pages/pricing.html"]}})
+        self.assertTrue(claudemd.covers(rule, "- pricing.html can be edited freely"))
+        self.assertFalse(claudemd.covers(rule, "- The guide in docs/ explains pricing, deploys, caching and tests."))
+        self.assertFalse(claudemd.covers(rule, "Be nice."))
 
     def test_lines_inside_our_block_are_not_the_persons(self):
         store.add(self.data, {"text": "Use pnpm.", "why": "lockfile"})
         render.sync(self.p, self.data)
         ours = render.line(store.find(self.data, "r1"))
-        self.assertIsNone(claudemd.retire_line(self.p, self.data, ours, "x"))
+        n = self.read().split("\n").index(ours) + 1
+        self.assertIsNone(claudemd.retire_line(self.p, self.data, n, ours, "x"))
         self.assertNotIn("Use pnpm.", [t for _, t in claudemd.user_lines(self.p)])
 
     def test_user_lines_lists_non_empty_lines_with_numbers(self):
@@ -69,12 +97,12 @@ class RetireLineTest(unittest.TestCase):
 
     def test_no_claude_md_means_nothing_to_retire(self):
         os.remove(os.path.join(self.p, "CLAUDE.md"))
-        self.assertEqual(claudemd.user_lines(self.p), [])
-        self.assertIsNone(claudemd.retire_line(self.p, self.data, NPM, "x"))
+        self.assertEqual(claudemd.numbered(self.p), ("", {}))
+        self.assertIsNone(claudemd.retire_line(self.p, self.data, 4, NPM, "x"))
 
     def test_only_files_inside_the_project(self):
         with self.assertRaises(ValueError):
-            claudemd.retire_line(self.p, self.data, NPM, "x", rel="../CLAUDE.md")
+            claudemd.retire_line(self.p, self.data, 4, NPM, "x", rel="../CLAUDE.md")
 
 
 if __name__ == "__main__":

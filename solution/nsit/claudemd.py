@@ -1,21 +1,34 @@
 """The person's own lines in CLAUDE.md: the only edits we make outside our block.
 
 Everything outside our markers belongs to the person and stays byte for byte, with one
-exception, which is the "keep the instructions clean" job: a single, named line may be
-dropped when a new rule contradicts or duplicates it, or when it points at something that
-no longer exists. If CLAUDE.md says `npm test` and we learn it's `pnpm test`, adding our line
-and leaving theirs is exactly the contradiction we must not create.
+exception, which is the "keep the instructions clean" job: a single line may be dropped when
+a new rule contradicts or duplicates it, or when it points at something that no longer exists.
+If CLAUDE.md says `npm test` and we learn it's `pnpm test`, adding our line and leaving theirs
+is exactly the contradiction we must not create.
 
-The line must match exactly one line outside our block, or nothing happens: we never guess.
-The removed line is kept in ledger["retired_lines"], and RULES.md shows it with why it went
-and which rule replaced it.
+The model never quotes the line back to us (one comma off and nothing would match). It gets
+the lines numbered, from numbered(), and answers with a number. Code then checks, before
+touching the file:
+  - that line is still there, outside our block, with the text we showed (if lines moved,
+    the one line with that exact text is used; if there's none or more than one, nothing happens);
+  - the new rule really covers it: they talk about the same thing (covers()).
+The removed line is kept in ledger["retired_lines"]; RULES.md shows it with why it went and
+which rule replaced it.
 """
 import os
+import re
 
 from nsit import fsutil, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
+
+# Words that say nothing about what a line is about.
+_FILLER = set("""a an the and or but if then so to of in on at by for from with without into as is are be
+was were been being it its this that these those there here we our us you your they their i me my
+do does did dont don't doesnt not no never always only just also all any each every some more most
+must should shall can could may might will would use uses using used run runs running make makes
+when before after while until please keep don t s new old one way""".split())
 
 
 def _outside(lines):
@@ -42,7 +55,7 @@ def _read(project, rel):
 
 
 def user_lines(project, rel="CLAUDE.md"):
-    """The person's non-empty lines, as (line number, text): what the extractor may name."""
+    """The person's non-empty lines, as (line number, text)."""
     _, text = _read(project, rel)
     if text is None:
         return []
@@ -50,19 +63,62 @@ def user_lines(project, rel="CLAUDE.md"):
     return [(i + 1, lines[i]) for i in _outside(lines) if lines[i].strip()]
 
 
-def retire_line(project, data, target, reason, replaced_by="", rel="CLAUDE.md", date=None):
-    """Drop the one line outside our block whose text is `target` (surrounding spaces ignored).
-    Returns the retired-line record, or None when it matches no line or more than one."""
+def numbered(project, rel="CLAUDE.md"):
+    """What the extractor is shown, "L4: - Run tests with `npm test`." one per line, and the
+    snapshot {4: "- Run tests with `npm test`."} that retire_line checks its answer against."""
+    lines = user_lines(project, rel)
+    return "\n".join("L%d: %s" % (n, t) for n, t in lines), dict(lines)
+
+
+def words(text):
+    """The words that say what a line is about: lowercased, plurals folded, filler dropped.
+    A path counts whole and by its parts, so `pages/pricing.html` meets `pricing.html`."""
+    out = set()
+    for w in re.findall(r"[a-z0-9][a-z0-9._/@+-]*", (text or "").lower()):
+        w = w.rstrip("._-/")
+        for part in {w} | set(w.split("/")):
+            if len(part) > 3 and part.endswith("s") and not part.endswith("ss") and "." not in part:
+                part = part[:-1]
+            if len(part) > 1 and part not in _FILLER:
+                out.add(part)
+    return out
+
+
+def covers(rule, line):
+    """Does the rule talk about what the line talks about? At least a third of the line's
+    words (and at least one) must appear in the rule's text, paths or commands.
+    `npm test` vs `pnpm test` share "test"; "Lint with `npm run lint`" shares nothing."""
+    mine = words(line.lstrip("-*+ "))
+    theirs = words(" ".join([rule.get("text", "")] + rule["where"]["paths"] + rule["where"]["commands"]))
+    shared = mine & theirs
+    return bool(shared) and len(shared) * 3 >= len(mine)
+
+
+def _locate(lines, number, seen):
+    """Index of the line we showed as `seen` at `number`, or None."""
+    outside = list(_outside(lines))
+    if number - 1 in outside and lines[number - 1].strip() == seen.strip():
+        return number - 1
+    hits = [i for i in outside if lines[i].strip() == seen.strip()]
+    return hits[0] if len(hits) == 1 else None
+
+
+def retire_line(project, data, number, seen, reason, rule=None, rel="CLAUDE.md", date=None):
+    """Drop line `number`, which we showed as `seen`, from the person's file.
+
+    rule: the rule that replaces it (contradicts or duplicates it); the line is only dropped
+    if the rule covers it. None when code found the line stale (it points at nothing).
+    Returns the retired-line record, or None when anything doesn't check out."""
     path, text = _read(project, rel)
-    if text is None or not target.strip():
+    if text is None or not (seen or "").strip():
         return None
     lines = text.split("\n")
-    hits = [i for i in _outside(lines) if lines[i].strip() == target.strip()]
-    if len(hits) != 1:
+    i = _locate(lines, number, seen)
+    if i is None or (rule is not None and not covers(rule, lines[i])):
         return None
-    gone = lines.pop(hits[0])
+    gone = lines.pop(i)
     fsutil.write_atomic(path, "\n".join(lines))
     record = {"file": rel, "line": gone.strip(), "date": date or store.today(), "reason": reason,
-              "replaced_by": replaced_by}
+              "replaced_by": rule["id"] if rule else ""}
     data.setdefault("retired_lines", []).append(record)
     return record
