@@ -245,7 +245,9 @@ def last_failure(max_age=STATUS_HOURS * 3600):
 def ask_model(text, project, system=None, schema=None, key="rules"):
     """The list under `key` in the model's answer, or None when it can't be reached
     (no claude, timeout, bad answer). The default question is SYSTEM / SCHEMA.
-    All setting sources load (an apiKeyHelper lives there: `--setting-sources ""` lost it), hooks don't."""
+    All setting sources load (an apiKeyHelper lives there: `--setting-sources ""` lost it), hooks don't.
+    Everything sent is scrubbed first, as if it were being stored: a rule never needs a secret to make sense."""
+    text = redact.scrub(text, project)
     exe = _exe()
     env = dict(os.environ, NSIT_INNER="1")
     try:
@@ -388,8 +390,8 @@ def extract_all(project, hook, data):
         return None, seen, []
     user = _run(["git", "config", "user.name"], project).strip()
     # What the person said, plus the names a rule may resolve "that page" to: files and branches.
-    said = "\n".join([hook.get("prompt", "")] + turns_of(hook) + _files(project) +
-                     _run(["git", "branch", "-a", "--format=%(refname:short)"], project).split())
+    said = redact.scrub("\n".join([hook.get("prompt", "")] + turns_of(hook) + _files(project) +
+                                   _run(["git", "branch", "-a", "--format=%(refname:short)"], project).split()), project)
     data_text = "\n".join(list(seen.values()) + [r["text"] for r in store.active(data)])
     rules, refused = _grounded(answer["rules"], data, user, seen, said, data_text)
     if refused:  # once: say which words came from project text, and ask again from the message alone
