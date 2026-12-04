@@ -41,9 +41,9 @@ the macOS no-CLT stub is skipped unrun. Any failure: exit 0, silent. `scripts/`,
 **Why:** nothing to install; a broken plugin must never block a session. **Considered:** Node, bash + jq (often missing).
 
 ## 2026-12-04 · One command to install
-`claude plugin install never-say-it-twice --marketplace franaragondev/never-say-it-twice` (`--scope project` for teams;
-a clone's path works as `--marketplace`). It adds the marketplace and installs. Checked from a clean clone with an empty
-config, both scopes: hooks fire. **Considered:** a setup script; `--plugin-dir` (per session, not an install).
+`claude plugin install nsit --marketplace franaragondev/never-say-it-twice` (`--scope project` for teams; a clone's
+path works as `--marketplace`). Plugin `nsit`, repo and marketplace `never-say-it-twice`: commands take the plugin's
+name, so `/nsit:forget`. Checked from a clean clone, empty config, both scopes. **Considered:** a setup script; `--plugin-dir`.
 
 ## 2026-12-04 · No session transcripts in the repo
 We hand in `.worklog/` as the kit asks. **Why:** transcripts aren't required, carry account context, score nothing.
