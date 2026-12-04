@@ -229,3 +229,19 @@ def count(data, rule, date=None):
         rule["level"] = up[0]
         return up[0]
     return None
+
+
+def moments(data, tool, tool_input):
+    """Reminders for rules that apply when a command runs (where.commands): brought up right before it."""
+    command = (tool_input or {}).get("command") or "" if tool == "Bash" else ""
+    out = []
+    for r in store.active(data):
+        for pattern in r["where"]["commands"]:
+            try:
+                if command and re.search(pattern, command):
+                    out.append("Before this command: rule %s says \"%s\" (why: %s; by %s)." % (
+                        r["id"], r["text"], r.get("why") or "-", r.get("by") or "user"))
+                    break
+            except re.error:
+                continue
+    return out

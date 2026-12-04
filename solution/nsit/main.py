@@ -5,6 +5,7 @@ them, saying so in the session.
 UserPromptSubmit: keeps the rules the person states (capture.py) and says what it kept where.
 PreToolUse: the enforcement ladder (block.py): refuses, reminds or counts a break.
 Rules end when their condition is met (expire.py): at SessionStart, and before a rule blocks.
+Stop: learns from failed commands and what worked after them (learn.py).
 Other events come in later PRs.
 It exits 0 on any error, so a bug here never blocks the user's session (fail open).
 Python 3.8+, standard library only.
@@ -129,9 +130,10 @@ def pre_tool_use(hook):
         return {"systemMessage": seen,
                 "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": message}}
+    moments = block.moments(data, tool, tool_input)
     if not hits:
-        return None
-    events, remind = [], []
+        return notify.hook_output("PreToolUse", [], data, "\n".join(moments)) if moments else None
+    events, remind = [], list(moments)
     with store.update(project) as data:
         for rule, what in hits:
             r = store.find(data, rule["id"])
@@ -145,7 +147,27 @@ def pre_tool_use(hook):
     return notify.hook_output("PreToolUse", ended + events, data, "\n".join(remind))
 
 
-HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit, "PreToolUse": pre_tool_use}
+def stop(hook):
+    from nsit import capture, learn, notify, render, store
+    if hook.get("stop_hook_active"):
+        return None
+    project = project_dir(hook)
+    rules = learn.look(project, hook)
+    if not rules:
+        return None
+    session = (hook.get("session_id") or "")[:8]
+    events = []
+    with store.update(project) as data:
+        for r in rules:
+            if not capture._same_block(r, data):
+                events.append(("added", store.add(data, r, None, project)))
+        if events:
+            render.sync(project, data, session)
+    return notify.hook_output("Stop", events, data)
+
+
+HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit, "PreToolUse": pre_tool_use,
+            "Stop": stop}
 
 
 def main():

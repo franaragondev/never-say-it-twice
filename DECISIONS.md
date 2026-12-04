@@ -108,3 +108,8 @@ rule the agent keeps breaking had no way to block. **Considered:** moving those 
 "I told you not to", "again?", "no, don't touch that": the extractor names the rule; it counts like a break and climbs the
 ladder. A remark that repeats a rule already blocking the same thing isn't kept twice. **Why:** that's saying it twice.
 **Considered:** counting only breaks the hooks can see.
+
+## 2026-12-04 · Learn from failures at Stop, from the transcript; one that keeps failing becomes an instruction
+A failed Bash call and related calls that worked after it go to haiku; a lesson becomes a CLAUDE.md rule with the failing
+form as an advise pattern. No fix after 3 failures in 2 sessions: kept as an instruction (the extension). Only a scrubbed
+error line is kept. **Considered:** PostToolUse hooks on every call (cost per call); keeping stderr.
