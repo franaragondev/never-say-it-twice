@@ -8,6 +8,9 @@ systemMessage) and Claude gets the same lines as context, so it can mention or u
   nsit: ended r1 "Leave pages/pricing.html alone." (branch redesign merged) -> history in .claude/nsit/RULES.md
   nsit: took your edit to r2 in CLAUDE.md
   nsit: removed your CLAUDE.md line "Run tests with `npm test`." (contradicted by r4) -> kept in .claude/nsit/RULES.md
+  nsit: updated your CLAUDE.md line "Deploy with scripts/deploy.sh" -> "Deploy with tools/deploy.sh" (...)
+  nsit: your CLAUDE.md line 9 points at something gone: `npm run lint` is no longer a script in package.json (left as is)
+  nsit: r3 "Don't edit src/legacy.js by hand." follows its file: `src/legacy.js` was renamed to `src/old.js` in ab12cd3 (2026-12-01)
 """
 FORGET = "/nsit:forget"
 INDEX = ".claude/nsit/RULES.md"
@@ -36,7 +39,18 @@ def line(event, data):
         rec = event[1]
         return 'nsit: removed your %s line "%s" (%s) -> kept in %s' % (
             rec["file"], _short(rec["line"].lstrip("-*+ ")), _short(rec["reason"], 50), INDEX)
+    if kind == "rewrote":
+        rec = event[1]
+        return 'nsit: updated your %s line "%s" -> "%s" (%s) -> old line kept in %s' % (
+            rec["file"], _short(rec["line"].lstrip("-*+ "), 50), _short(rec["now"].lstrip("-*+ "), 50),
+            _short(rec["reason"], 60), INDEX)
+    if kind == "flagged":
+        rec = event[1]
+        return "nsit: your %s line %d points at something gone: %s (left as is)" % (
+            rec["file"], rec["number"], _short(rec["reason"], 90))
     rule, detail = event[1], event[2] if len(event) > 2 else ""
+    if kind == "moved":
+        return 'nsit: %s "%s" follows its file: %s' % (rule["id"], _short(rule["text"], 50), _short(detail, 80))
     if kind == "added" and rule.get("replaces"):
         return 'nsit: replaced %s with "%s" -> %s (undo: %s %s)' % (
             rule["replaces"], _short(rule["text"]), place(rule, data), FORGET, rule["id"])

@@ -103,12 +103,7 @@ def _locate(lines, number, seen):
     return hits[0] if len(hits) == 1 else None
 
 
-def retire_line(project, data, number, seen, reason, rule=None, rel="CLAUDE.md", date=None):
-    """Drop line `number`, which we showed as `seen`, from the person's file.
-
-    rule: the rule that replaces it (contradicts or duplicates it); the line is only dropped
-    if the rule covers it. None when code found the line stale (it points at nothing).
-    Returns the retired-line record, or None when anything doesn't check out."""
+def _change(project, data, number, seen, reason, rule, rel, date, now=None):
     path, text = _read(project, rel)
     if text is None or not (seen or "").strip():
         return None
@@ -116,9 +111,30 @@ def retire_line(project, data, number, seen, reason, rule=None, rel="CLAUDE.md",
     i = _locate(lines, number, seen)
     if i is None or (rule is not None and not covers(rule, lines[i])):
         return None
-    gone = lines.pop(i)
+    old = lines[i]
+    if now is None:
+        lines.pop(i)
+    else:
+        lines[i] = now
     fsutil.write_atomic(path, "\n".join(lines))
-    record = {"file": rel, "line": gone.strip(), "date": date or store.today(), "reason": reason,
+    record = {"file": rel, "line": old.strip(), "date": date or store.today(), "reason": reason,
               "replaced_by": rule["id"] if rule else ""}
+    if now is not None:
+        record["now"] = now.strip()
     data.setdefault("retired_lines", []).append(record)
     return record
+
+
+def retire_line(project, data, number, seen, reason, rule=None, rel="CLAUDE.md", date=None):
+    """Drop line `number`, which we showed as `seen`, from the person's file.
+
+    rule: the rule that replaces it (contradicts or duplicates it); the line is only dropped
+    if the rule covers it. None when code found the line stale (it points at nothing).
+    Returns the retired-line record, or None when anything doesn't check out."""
+    return _change(project, data, number, seen, reason, rule, rel, date)
+
+
+def rewrite_line(project, data, number, seen, now, reason, rel="CLAUDE.md", date=None):
+    """Put `now` in place of line `number` (a path in it was renamed: the line still holds,
+    only where it points moved). The old line goes to history like a removed one."""
+    return _change(project, data, number, seen, reason, None, rel, date, now)
