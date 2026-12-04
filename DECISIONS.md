@@ -68,3 +68,8 @@ Every rule, by layer, with its level and violations; ended and replaced rules st
 Each render stores a hash and the rule ids per file; at the next one, a changed file is read back: removed line → rule
 ends, changed words → rule updated, new line → new rule "by hand edit". Lines carry `id: rN` to match them.
 **Why:** a person or Claude editing our block must not lose it silently. **Considered:** "edits are overwritten" banner.
+
+## 2026-12-04 · Outside our block we only drop one named line: contradicted, duplicated, or pointing at nothing
+The extractor or staleness check names the exact line; it must match once outside our block, or nothing happens. It goes
+to RULES.md history with why and which rule replaced it; the rest stays byte for byte. **Why:** adding `pnpm test`
+beside the person's `npm test` is the contradiction we're scored against. **Considered:** never touching their lines.
