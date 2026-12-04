@@ -21,7 +21,7 @@ import os
 import re
 import tempfile
 
-from nsit import capture, redact, store
+from nsit import capture, redact, store, untrusted
 
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
@@ -29,7 +29,7 @@ SESSIONS = 2          # ... seen in at least this many sessions
 # A call refused by a PreToolUse hook (ours or another plugin's) never ran: not a failure to learn from.
 DENIED = re.compile(r"PreToolUse:\w+ hook|^nsit: blocked|hook (?:error|denied|blocked)", re.M)
 
-SYSTEM = """You look at shell commands that failed in a project. Each numbered case has the failed command, its
+SYSTEM = untrusted.NOTE + """You look at shell commands that failed in a project. Each numbered case has the failed command, its
 error, the commands that worked in the next few calls, and what the error itself names. Decide whether a case teaches
 something that will matter next time in this project: a different tool, flag, path, script, order or setup (e.g.
 "npm test" fails because the project uses pnpm, "python" is missing and "python3" works, a script was removed and
@@ -225,14 +225,15 @@ def look(project, hook):
     rules = []
     found = pairs(seq, project)
     if found:
-        text = "\n\n".join("Case %d\nFailed: %s\nError: %s\nWorked after it: %s\nNamed in the error: %s"
-                            % (i + 1, f, e, " | ".join(w) or "-", " | ".join(n) or "-")
-                            for i, (f, e, w, n) in enumerate(found))
+        text = "\n\n".join("Case %d\n%s" % (i + 1, untrusted.fence(
+            "case", "Failed: %s\nError: %s\nWorked after it: %s\nNamed in the error: %s"
+            % (f, e, " | ".join(w) or "-", " | ".join(n) or "-"))) for i, (f, e, w, n) in enumerate(found))
         for raw in capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []:
             case = raw.get("case") if isinstance(raw, dict) else None
             if isinstance(case, int) and 1 <= case <= len(found):
                 r = lesson_rule(raw, *found[case - 1], session=session)
-                if r and r["block"]:
+                f, e, w, n = found[case - 1]
+                if r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n)):
                     rules.append(r)
     fixed = {signature(f) for f, _, _, _ in found}
     for sig, error, n, sessions in keeps_failing(project, seq, session):

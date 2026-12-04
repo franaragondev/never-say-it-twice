@@ -174,7 +174,7 @@ class ExtractTest(unittest.TestCase):
     def replace_npm(self, **extra):
         answer = dict(FREEZE, text="Run tests with `pnpm test`, not `npm test`.", why="we moved to pnpm", paths=[],
                       commands=["^pnpm test"], block_paths=[], prohibits=False, until_kind="never", until_value="",
-                      replaces_line=2, block_commands=["^npm test"], limited_by_message=False)
+                      replaces_line=2, block_commands=["^npm test"])
         answer.update(extra)
         self.model_says([answer])
         data = store.empty()
@@ -193,10 +193,8 @@ class ExtractTest(unittest.TestCase):
                          ["r1"])
         self.assertEqual(block.check(self.p, data, "Bash", {"command": "pnpm test"})[2], [])
 
-    def test_a_replacement_is_never_narrower_than_their_line_unless_the_message_says_so(self):
+    def test_a_replacement_is_never_narrower_than_their_line(self):
         self.assertEqual(self.replace_npm(paths=["web/**"])[1]["where"]["paths"], [])
-        self.setUp()
-        self.assertEqual(self.replace_npm(paths=["web/**"], limited_by_message=True)[1]["where"]["paths"], ["web/**"])
 
     def test_a_new_rule_keeps_the_reach_the_model_gave_it(self):
         self.model_says([dict(FREEZE, prohibits=False, block_paths=[], replaces_line=0)])
