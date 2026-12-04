@@ -1,0 +1,93 @@
+"""Tests for the UserPromptSubmit hook end to end, with a stub model (NSIT_CLAUDE).
+Run: python3 -m unittest discover -s tests/unit"""
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RULE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marta",
+        "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
+        "until_text": "the redesign branch is merged", "prohibits": True, "block_paths": ["pages/pricing.html"],
+        "block_commands": [], "replaces_rule": "", "replaces_line": 0}
+
+
+class PromptHookTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = os.path.join(self.tmp.name, "proj")
+        os.makedirs(self.p)
+        self.calls = os.path.join(self.tmp.name, "calls")
+        self.stub = os.path.join(self.tmp.name, "claude")
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json\nopen(%r, 'a').write('x')\nprint(json.dumps({'structured_output': {'rules': [%r]}}))\n"
+                    % (sys.executable, self.calls, RULE))
+        os.chmod(self.stub, os.stat(self.stub).st_mode | stat.S_IEXEC)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def hook(self, prompt, claude=None):
+        out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
+                             input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "abc12345xyz",
+                                               "prompt": prompt}),
+                             capture_output=True, text=True,
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub))
+        return json.loads(out.stdout) if out.stdout else None
+
+    def test_a_plain_task_costs_nothing_and_writes_nothing(self):
+        self.assertIsNone(self.hook("Fix the typo in pages/about.html"))
+        self.assertFalse(os.path.exists(self.calls))
+        self.assertEqual(os.listdir(self.p), [])
+
+    def test_a_rule_is_kept_rendered_and_announced(self):
+        out = self.hook("Marta says leave that page alone until the redesign is merged")
+        self.assertEqual(out["systemMessage"], 'nsit: kept "Leave pages/pricing.html alone." -> '
+                                               '.claude/rules/nsit-pages-pricing-html.md (undo: /nsit:forget r1)')
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("they apply now", ctx)
+        self.assertIn("by: Marta", ctx)
+        with open(os.path.join(self.p, ".claude", "rules", "nsit-pages-pricing-html.md")) as f:
+            self.assertIn("until: the redesign branch is merged", f.read())
+
+    def ledger(self):
+        with open(os.path.join(self.p, ".claude", "nsit", "rules.json")) as f:
+            return json.load(f)
+
+    def test_no_model_never_loses_the_remark(self):
+        with open(os.path.join(self.p, ".env"), "w") as f:
+            f.write("ADMIN_PASS=Gr4pe-Fizz\n")
+        out = self.hook("Marta says leave that page alone, admin is Gr4pe-Fizz",
+                        claude=os.path.join(self.tmp.name, "missing"))
+        self.assertIn("couldn't reach the model; kept this message", out["systemMessage"])
+        pending = self.ledger()["pending"]
+        self.assertEqual(pending[0]["prompt"], "Marta says leave that page alone, admin is [redacted: ADMIN_PASS]")
+        self.assertEqual(self.ledger()["rules"], [])
+        self.assertFalse(os.path.exists(os.path.join(self.p, "CLAUDE.md")))
+        self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
+
+    def test_a_pending_remark_is_kept_by_the_next_call_that_works(self):
+        self.hook("Marta says leave that page alone", claude=os.path.join(self.tmp.name, "missing"))
+        out = self.hook("Fix the typo in pages/about.html")  # no rule of its own, but the model is back
+        self.assertIn('nsit: kept "Leave pages/pricing.html alone."', out["systemMessage"])
+        data = self.ledger()
+        self.assertNotIn("pending", data)
+        self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("Marta", "abc12345"))
+
+    def test_pending_remarks_older_than_a_week_are_dropped(self):
+        self.hook("always use pnpm", claude=os.path.join(self.tmp.name, "missing"))
+        path = os.path.join(self.p, ".claude", "nsit", "rules.json")
+        data = self.ledger()
+        data["pending"][0]["date"] = "2020-01-01"
+        with open(path, "w") as f:
+            json.dump(data, f)
+        self.assertIsNone(self.hook("Fix the typo in pages/about.html"))
+        self.assertNotIn("pending", self.ledger())
+        self.assertFalse(os.path.exists(self.calls))
+
+
+if __name__ == "__main__":
+    unittest.main()

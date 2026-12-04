@@ -12,9 +12,12 @@ On every prompt (UserPromptSubmit):
      exists, a replaced line is checked by number and subject (claudemd.retire_line), and
      a block pattern is kept only when the person said not to do something.
 Everything goes through redaction first: the prompt sent to the model, and the rule kept.
-When the model can't be reached, nothing is guessed: the hook says so and keeps nothing.
+When the model can't be reached, no remark is lost and nothing is guessed: the remark (scrubbed,
+with its recent turns) waits in ledger["pending"], rendered nowhere, and is looked at by the next
+call that works. Pending remarks older than PENDING_DAYS are dropped.
 NSIT_CLAUDE names another claude executable (the tests use a stub).
 """
+import datetime
 import json
 import os
 import re
@@ -23,6 +26,8 @@ import subprocess
 from nsit import claudemd, redact, store
 
 TIMEOUT = 25
+PENDING_DAYS = 7
+PENDING_PER_CALL = 3  # each is one more model call: keep the hook well inside its timeout
 MODEL = "haiku"
 UNTIL = ("never", "branch-merged", "tag", "file-exists", "file-absent", "date")
 
@@ -116,6 +121,35 @@ def _recent_turns(transcript, keep=6, width=500):
     return turns[-keep:]
 
 
+def turns_of(hook):
+    """The recent turns: stored with a pending remark, else read from the transcript."""
+    if isinstance(hook.get("turns"), list):
+        return hook["turns"]
+    return _recent_turns(hook.get("transcript_path"))
+
+
+def park(project, data, hook, session="", date=None):
+    """Keep a remark the model couldn't look at, scrubbed, for the next call that works."""
+    entry = {"date": date or store.today(), "session": session, "prompt": hook.get("prompt") or "",
+             "turns": turns_of(hook)}
+    data.setdefault("pending", []).append(redact.scrub_tree(entry, project))
+    return entry
+
+
+def fresh_pending(data, today=None):
+    """The pending remarks still young enough to look at, oldest first."""
+    today = datetime.date.fromisoformat(today or store.today())
+    out = []
+    for p in data.get("pending") or []:
+        try:
+            age = (today - datetime.date.fromisoformat(p.get("date", ""))).days
+        except (TypeError, ValueError):
+            continue
+        if age <= PENDING_DAYS:
+            out.append(p)
+    return out
+
+
 def _files(project, limit=300):
     out = _run(["git", "ls-files"], project).splitlines()
     if not out:
@@ -134,7 +168,7 @@ def context(project, hook, data):
     current = _run(["git", "branch", "--show-current"], project).strip()
     rules = ["%s: %s" % (r["id"], r["text"]) for r in store.active(data)]
     parts = [
-        "Recent turns:\n" + ("\n".join(_recent_turns(hook.get("transcript_path"))) or "(none)"),
+        "Recent turns:\n" + ("\n".join(turns_of(hook)) or "(none)"),
         "Project files:\n" + ("\n".join(_files(project)) or "(none)"),
         "Branches: %s (current: %s)" % (", ".join(branches) or "(no git)", current or "-"),
         "Our rules:\n" + ("\n".join(rules) or "(none)"),

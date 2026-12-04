@@ -1,7 +1,9 @@
 """Hook dispatcher: reads the hook JSON from stdin and routes it by event.
 
 SessionStart: finds lines and rules that point at things that are gone (stale.py) and fixes
-them, saying so in the session. Other events come in later PRs.
+them, saying so in the session.
+UserPromptSubmit: keeps the rules the person states (capture.py) and says what it kept where.
+Other events come in later PRs.
 It exits 0 on any error, so a bug here never blocks the user's session (fail open).
 Python 3.8+, standard library only.
 """
@@ -40,7 +42,53 @@ def session_start(hook):
     return notify.hook_output("SessionStart", events + more, data)
 
 
-HANDLERS = {"SessionStart": session_start}
+def user_prompt_submit(hook):
+    from nsit import capture, notify, render, store
+    project = project_dir(hook)
+    session = (hook.get("session_id") or "")[:8]
+    current = store.load(project)
+    pending = capture.fresh_pending(current)
+    ask = capture.worth_asking(hook.get("prompt"))
+    if not ask and not pending and not current.get("pending"):
+        return None
+    found, failed, done = [], False, []
+    if ask:
+        rules, seen = capture.extract(project, hook, current)
+        failed = rules is None
+        if rules:
+            found.append((rules, seen, session, None))
+    for p in [] if failed else pending[:capture.PENDING_PER_CALL]:
+        rules, seen = capture.extract(project, p, current)
+        if rules is None:
+            break
+        done.append(p)
+        if rules:
+            found.append((rules, seen, p.get("session", ""), p.get("date")))
+    stale = len(current.get("pending") or []) != len(pending)
+    if not (found or failed or done or stale):
+        return None
+    events = []
+    with store.update(project) as data:
+        data["pending"] = [p for p in capture.fresh_pending(data) if p not in done]
+        if failed:
+            capture.park(project, data, hook, session)
+        if not data["pending"]:
+            del data["pending"]
+        for rules, seen, s, d in found:
+            events += capture.keep(project, data, rules, seen, s, d)
+        if events:
+            _, more = render.sync(project, data, session)
+            events += more
+        new = [render.line(e[1]) for e in events if e[0] == "added"]
+    context = "Rules the person set (they apply now, in this turn too):\n" + "\n".join(new) if new else ""
+    out = notify.hook_output("UserPromptSubmit", events, data, context) or {}
+    if failed:
+        msg = "nsit: couldn't reach the model; kept this message to look for rules in later (pending, not applied yet)"
+        out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), msg) if x)
+    return out or None
+
+
+HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit}
 
 
 def main():
