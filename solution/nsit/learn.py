@@ -2,9 +2,10 @@
 session uses what worked instead of failing the same way.
 
 At the end of each turn (Stop) the transcript's new Bash calls are read in order:
-  - a failed call followed, within a few calls, by related calls that worked is a pair: the
-    model is asked whether it is a lasting lesson ("npm test fails here, pnpm test works"), and
-    code checks its answer: the "failing" pattern must match the failed command and not the fix;
+  - a failed call is a case when calls worked in the next few calls or its error names something
+    ("Use ./tools/check instead"): the model is asked whether it is a lasting lesson and picks the
+    fix among those; code checks the fix is one of them and that the "failing" pattern matches the
+    failed command and not the fix;
   - a lesson becomes a project-wide rule (so the next session sees it in CLAUDE.md), with why
     and where it came from, and the failing form as an advise-level block pattern: run again,
     it climbs the ladder like any rule;
@@ -24,23 +25,28 @@ from nsit import capture, redact, store
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
 SESSIONS = 2          # ... seen in at least this many sessions
-COMMON = {"cd", "ls", "cat", "echo", "head", "tail", "grep", "pwd", "true", "git", "status", "the", "and", "run",
-          "then", "sudo", "env", "bash", "sh"}
 # A call refused by a PreToolUse hook (ours or another plugin's) never ran: not a failure to learn from.
 DENIED = re.compile(r"PreToolUse:\w+ hook|^nsit: blocked|hook (?:error|denied|blocked)", re.M)
 
-SYSTEM = """You look at shell commands that failed in a project and what worked after them. For each pair, decide
-whether it teaches something that will matter next time in this project: a different tool, flag, path, script,
-order or setup (e.g. "npm test" fails because the project uses pnpm, "python" is missing and "python3" works).
-Skip typos, one-off mistakes and failures fixed by editing code. For each lesson return:
+SYSTEM = """You look at shell commands that failed in a project. Each numbered case has the failed command, its
+error, the commands that worked in the next few calls, and what the error itself names. Decide whether a case teaches
+something that will matter next time in this project: a different tool, flag, path, script, order or setup (e.g.
+"npm test" fails because the project uses pnpm, "python" is missing and "python3" works, a script was removed and
+the error says what replaces it). Skip typos, one-off mistakes and failures fixed by editing code. For each lesson:
+- case: its number
+- fix: the command that works instead, copied from that case's "worked" or "named" list
 - text: one short imperative line that stands alone ("Run tests with `pnpm test`, not `npm test`.")
 - why: why the failing form fails here, short, from the error
-- failed_pattern: a regex that matches the failing command form (and not the one that works)
+- failed_pattern: a regex that matches the failing command form and not the fix
 Return {"lessons": []} when there is nothing lasting. Never copy secrets."""
 SCHEMA = {"type": "object", "properties": {"lessons": {"type": "array", "items": {
-    "type": "object", "properties": {"text": {"type": "string"}, "why": {"type": "string"},
+    "type": "object", "properties": {"case": {"type": "integer"}, "fix": {"type": "string"},
+                                     "text": {"type": "string"}, "why": {"type": "string"},
                                      "failed_pattern": {"type": "string"}},
-    "required": ["text", "why", "failed_pattern"]}}}, "required": ["lessons"]}
+    "required": ["case", "fix", "text", "why", "failed_pattern"]}}}, "required": ["lessons"]}
+MAX_CASES = 8
+HINT = re.compile(r"(?i)\b(use|try|run|instead|see|did you mean|replaced by|moved to|renamed)\b")
+NAMED = re.compile(r"`([^`]{2,80})`|'([^'\s]{2,80})'|\"([^\"\s]{2,80})\"|((?:\./|\.\./|~/)?[\w.-]+/[\w./-]+)")
 
 
 def _cache(project, session, name):
@@ -106,45 +112,64 @@ def calls(transcript, start=0):
     return out, len(lines)
 
 
-def _words(command):
-    return {w for w in re.findall(r"[A-Za-z0-9_.:/-]{3,}", command.lower()) if w not in COMMON}
-
-
 def signature(command):
     """What makes two failures "the same command": its first three words, without env assignments."""
     words = [w for w in command.split() if not re.match(r"^\w+=", w)]
     return " ".join(words[:3])
 
 
+def named(output, project=None):
+    """What an error points at ("Use ./tools/check instead", "did you mean `pnpm`?"), scrubbed."""
+    out = []
+    for line in str(output or "").splitlines():
+        if not HINT.search(line):
+            continue
+        for m in NAMED.finditer(line):
+            n = redact.scrub(next(g for g in m.groups() if g).rstrip(".,;:"), project)
+            if n and n not in out:
+                out.append(n)
+    return out[:5]
+
+
 def pairs(seq, project=None):
-    """[(failed command, error summary, [later related commands that worked])]."""
+    """[(failed command, error summary, [commands that worked in the next calls], [what the error names])]:
+    the model picks the fix among them, so a fix sharing no words with the failure is still found."""
     out = []
     for i, (cmd, ok, output) in enumerate(seq):
         if ok:
             continue
-        mine = _words(cmd)
-        fixes = [c for c, good, _ in seq[i + 1:i + 1 + WINDOW] if good and c != cmd and _words(c) & mine]
-        if fixes:
-            out.append((redact.scrub(cmd, project), summary(output, project), [redact.scrub(c, project) for c in fixes]))
-    return out
+        worked, mine = [], redact.scrub(cmd, project)
+        for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
+            c = redact.scrub(c, project)
+            if good and c != mine and c not in worked:
+                worked.append(c)
+        names = named(output, project)
+        if worked or names:
+            out.append((mine, summary(output, project), worked, names))
+    return out[-MAX_CASES:]
 
 
-def lesson_rule(raw, failed, error, fixes, session=""):
-    """A model lesson as a rule for store.add, or None when it doesn't hold up."""
+def lesson_rule(raw, failed, error, worked, names=(), session=""):
+    """A model lesson as a rule for store.add, or None when it doesn't hold up: the fix must be one of the
+    candidates, and the pattern must match the failed command and not the fix."""
     if not isinstance(raw, dict):
         return None
     text = " ".join(str(raw.get("text") or "").split())
+    fix = " ".join(str(raw.get("fix") or "").split())
     pattern = str(raw.get("failed_pattern") or "")
+    if not text or len(text) > 200 or not fix:
+        return None
+    ran = fix in worked
+    if not ran and not any(fix == n or fix in n or n in fix for n in names):
+        return None
     try:
-        ok = bool(pattern) and re.search(pattern, failed) and not any(re.search(pattern, f) for f in fixes)
+        ok = bool(pattern) and re.search(pattern, failed) and not re.search(pattern, fix)
     except re.error:
         ok = False
-    if not text or len(text) > 200:
-        return None
     why = " ".join(str(raw.get("why") or "").split())
     return {"text": text, "session": session, "source": "failure", "by": "learned from a failure",
-            "why": "%s (learned: `%s` failed, %s; `%s` worked)" % (why or "it failed here", failed[:80], error,
-                                                                 fixes[0][:80]),
+            "why": "%s (learned: `%s` failed, %s; `%s` %s)" % (why or "it failed here", failed[:80], error, fix[:80],
+                                                             "worked" if ran else "named in the error"),
             "block": {"commands": [pattern]} if ok else {}, "level": "advise"}
 
 
@@ -191,15 +216,16 @@ def look(project, hook):
     rules = []
     found = pairs(seq, project)
     if found:
-        text = "\n\n".join("Failed: %s\nError: %s\nThen worked: %s" % (f, e, " | ".join(x)) for f, e, x in found)
-        answer = capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []
-        for raw in answer:
-            for f, e, x in found:
-                r = lesson_rule(raw, f, e, x, session)
+        text = "\n\n".join("Case %d\nFailed: %s\nError: %s\nWorked after it: %s\nNamed in the error: %s"
+                            % (i + 1, f, e, " | ".join(w) or "-", " | ".join(n) or "-")
+                            for i, (f, e, w, n) in enumerate(found))
+        for raw in capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []:
+            case = raw.get("case") if isinstance(raw, dict) else None
+            if isinstance(case, int) and 1 <= case <= len(found):
+                r = lesson_rule(raw, *found[case - 1], session=session)
                 if r and r["block"]:
                     rules.append(r)
-                    break
-    fixed = {signature(f) for f, _, _ in found}
+    fixed = {signature(f) for f, _, _, _ in found}
     for sig, error, n, sessions in keeps_failing(project, seq, session):
         if sig not in fixed:
             rules.append(instruction(sig, error, n, sessions, session))

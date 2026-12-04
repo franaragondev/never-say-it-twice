@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.join(ROOT, "solution"))
 
 from nsit import learn, redact  # noqa: E402
 
-LESSON = {"text": "Run tests with `pnpm test`, not `npm test`.", "why": "the project uses pnpm, there is no npm lockfile",
-          "failed_pattern": "^npm test"}
+LESSON = {"case": 1, "fix": "pnpm test", "text": "Run tests with `pnpm test`, not `npm test`.",
+          "why": "the project uses pnpm, there is no npm lockfile", "failed_pattern": "^npm test"}
 
 
 def transcript(path, calls):
@@ -63,17 +63,25 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(learn.pairs(seq), [])
         self.assertEqual(learn.keeps_failing(self.tmp.name, seq, "s1"), [])
 
-    def test_a_failure_pairs_with_related_commands_that_worked_after_it(self):
-        seq = [("npm test", False, "Exit code 1\nerr"), ("ls", True, ""), ("pnpm test", True, "ok")]
-        self.assertEqual(learn.pairs(seq), [("npm test", "exit 1: err", ["pnpm test"])])
-        self.assertEqual(learn.pairs([("npm test", False, "x"), ("git status", True, "")]), [])
+    def test_a_failure_offers_every_command_that_worked_after_it_and_what_its_error_names(self):
+        seq = [("./run-tests.sh", False, "Exit code 1\nerror: this runner was removed. Use ./tools/check instead."),
+               ("ls tools", True, "check"), ("./tools/check", True, "ok"), ("./tools/check", True, "ok")]
+        self.assertEqual(learn.pairs(seq), [("./run-tests.sh", "exit 1: error: this runner was removed. Use "
+                                             "./tools/check instead.", ["ls tools", "./tools/check"], ["./tools/check"])])
+        self.assertEqual(learn.pairs([("npm test", False, "x")]), [])
+        self.assertEqual(learn.named("Unknown command. Did you mean `pnpm test`?\nsee 'docs/TESTING.md'"),
+                         ["pnpm test", "docs/TESTING.md"])
 
-    def test_the_pattern_must_catch_the_failure_and_spare_the_fix(self):
-        r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["pnpm test"])
+    def test_the_fix_must_be_a_candidate_and_the_pattern_must_catch_the_failure_and_spare_it(self):
+        r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["ls", "pnpm test"])
         self.assertEqual(r["block"], {"commands": ["^npm test"]})
         self.assertIn("learned: `npm test` failed, exit 1: err; `pnpm test` worked", r["why"])
         self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="test"), "npm test", "e", ["pnpm test"])["block"], {})
         self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="(("), "npm test", "e", ["pnpm test"])["block"], {})
+        self.assertIsNone(learn.lesson_rule(dict(LESSON, fix="yarn test"), "npm test", "e", ["pnpm test"]))
+        named = learn.lesson_rule(dict(LESSON, fix="./tools/check", failed_pattern="run-tests"), "./run-tests.sh", "e",
+                                  ["ls tools"], ["./tools/check"])
+        self.assertIn("`./tools/check` named in the error", named["why"])
 
     def test_a_command_that_keeps_failing_becomes_an_instruction_once(self):
         fail = [("npm run e2e", False, "Exit code 1\nError: no browser")]
