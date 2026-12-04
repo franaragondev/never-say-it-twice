@@ -110,13 +110,13 @@ rule_scoped() {
 }
 
 # no_duplicate_lines: no instruction line (15+ chars, ignoring bullets, case, spacing,
-# frontmatter and headings) appears twice across the kept files.
+# frontmatter, headings and HTML comments, like a tool's own file marker) appears twice across the kept files.
 no_duplicate_lines() {
   local f
   for f in $(kept_files); do
     awk 'NR==1 && /^---/ {fm=1; next} fm && /^---/ {fm=0; next} !fm' "$f"
   done | sed -E 's/^[[:space:]]*([-*>]|[0-9]+\.)?[[:space:]]*//' | tr 'A-Z' 'a-z' |
-    sed -E 's/[[:space:]]+/ /g; s/ $//' | grep -vE '^(#|$)' | awk 'length($0) >= 15' |
+    sed -E 's/[[:space:]]+/ /g; s/ $//' | grep -vE '^(#|<!--|$)' | awk 'length($0) >= 15' |
     sort | uniq -d | grep -q . && return 1
   return 0
 }
