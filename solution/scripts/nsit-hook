@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# nsit-hook: the one entry point for every hook in hooks/hooks.json.
+# Claude Code passes the hook's JSON on stdin; we hand it to the Python side unchanged.
+#
+# Fails open: without a working python3 the plugin does nothing and Claude carries on.
+# A missing runtime must never block someone's session.
+set -u
+
+# Our own nested model call (the extractor) runs claude with NSIT_INNER=1: no hooks there,
+# or every extraction would trigger another one.
+[ "${NSIT_INNER:-}" = 1 ] && exit 0
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=find-python.sh
+. "$root/scripts/find-python.sh"
+py="$(nsit_find_python)" || exit 0
+
+# -I: isolated mode. Ignores PYTHON* variables and user site-packages, and does not put
+# the current folder (the user's project) on the import path, so a file in their repo
+# can't shadow our modules. main.py adds the plugin folder itself.
+exec "$py" -I "$root/nsit/main.py"
