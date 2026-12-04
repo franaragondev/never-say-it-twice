@@ -4,6 +4,7 @@ SessionStart: finds lines and rules that point at things that are gone (stale.py
 them, saying so in the session.
 UserPromptSubmit: keeps the rules the person states (capture.py) and says what it kept where.
 PreToolUse: the enforcement ladder (block.py): refuses, reminds or counts a break.
+Rules end when their condition is met (expire.py): at SessionStart, and before a rule blocks.
 Other events come in later PRs.
 It exits 0 on any error, so a bug here never blocks the user's session (fail open).
 Python 3.8+, standard library only.
@@ -30,21 +31,21 @@ def project_dir(hook):
 
 
 def session_start(hook):
-    from nsit import notify, render, stale, store
+    from nsit import expire, notify, render, stale, store
     project = project_dir(hook)
     current = store.load(project)
     lines, rules, _ = stale.findings(project, current)
-    if not rules and all(a == "flag" for a, *_ in lines):
+    if not rules and not expire.due(project, current) and all(a == "flag" for a, *_ in lines):
         # nothing to change: say so, but write nothing, not even our folder
         return notify.hook_output("SessionStart", stale.apply(project, current), current)
     with store.update(project) as data:
-        events = stale.apply(project, data)
+        events = stale.apply(project, data) + expire.apply(project, data)
         _, more = render.sync(project, data, (hook.get("session_id") or "")[:8])
     return notify.hook_output("SessionStart", events + more, data)
 
 
 def user_prompt_submit(hook):
-    from nsit import capture, notify, render, store
+    from nsit import capture, expire, notify, render, store
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
@@ -77,6 +78,8 @@ def user_prompt_submit(hook):
             del data["pending"]
         for rules, seen, s, d in found:
             events += capture.keep(project, data, rules, seen, s, d)
+        if found:
+            events += expire.apply(project, data)  # remembers a branch as unmerged; ends one already merged
         if events:
             _, more = render.sync(project, data, session)
             events += more
@@ -90,10 +93,20 @@ def user_prompt_submit(hook):
 
 
 def pre_tool_use(hook):
-    from nsit import block, notify, render, store
+    from nsit import block, expire, notify, render, store
     project = project_dir(hook)
+    session = (hook.get("session_id") or "")[:8]
     data = store.load(project)
-    decision, message, hits = block.check(project, data, hook.get("tool_name"), hook.get("tool_input") or {})
+    tool, tool_input = hook.get("tool_name"), hook.get("tool_input") or {}
+    decision, message, hits = block.check(project, data, tool, tool_input)
+    ended = []
+    if any(expire.check(project, r)[0] for r, _ in hits):  # its condition was met mid-session
+        with store.update(project) as data:
+            ended = expire.apply(project, data)
+            render.sync(project, data, session)
+        decision, message, hits = block.check(project, data, tool, tool_input)
+    if ended and decision != "deny" and not hits:
+        return notify.hook_output("PreToolUse", ended, data)
     if decision == "deny":
         seen = notify.line(("blocked",) + hits[0], data) if hits else message.split(". To end")[0]
         return {"systemMessage": seen,
@@ -111,8 +124,8 @@ def pre_tool_use(hook):
                 remind.append("This %s, which breaks rule %s: \"%s\" (why: %s; by %s). Unless the person asked "
                               "for exactly this, stop and do it another way." % (what, r["id"], r["text"], r["why"], r["by"]))
             events.append(("broken", r, what, block.count(data, r)))
-        render.sync(project, data, (hook.get("session_id") or "")[:8])
-    return notify.hook_output("PreToolUse", events, data, "\n".join(remind))
+        render.sync(project, data, session)
+    return notify.hook_output("PreToolUse", ended + events, data, "\n".join(remind))
 
 
 HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit, "PreToolUse": pre_tool_use}
