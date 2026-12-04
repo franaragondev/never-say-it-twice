@@ -49,6 +49,13 @@ def line(event, data):
         return "nsit: your %s line %d points at something gone: %s (left as is)" % (
             rec["file"], rec["number"], _short(rec["reason"], 90))
     rule, detail = event[1], event[2] if len(event) > 2 else ""
+    if kind == "blocked":
+        return 'nsit: blocked an action that %s (%s "%s")' % (_short(detail, 60), rule["id"], _short(rule["text"], 60))
+    if kind == "broken":
+        up = event[3] if len(event) > 3 else None
+        return 'nsit: %s "%s" was broken (%s, %d× now)%s' % (
+            rule["id"], _short(rule["text"], 60), _short(detail, 50), rule.get("violations", 0),
+            " -> now %s" % up if up else "")
     if kind == "moved":
         return 'nsit: %s "%s" follows its file: %s' % (rule["id"], _short(rule["text"], 50), _short(detail, 80))
     if kind == "added" and rule.get("replaces"):

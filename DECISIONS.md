@@ -88,3 +88,8 @@ again as a net. **Why:** one kept secret scores 0. **Considered:** refusing such
 "Leave X alone" with a path or command pattern starts at deny; preferences climb advise -> remind -> deny. If haiku fails,
 the scrubbed remark waits as pending (rendered nowhere) for the next call that works; dropped after 7 days. **Why:** it
 was said once already; a regex guess keeps junk. **Considered:** everything at advise; a plain-text fallback extractor.
+
+## 2026-12-04 · Blocking reads shell commands for the files they change; the agent can't edit our rule files
+sed -i, redirects, mv/cp/rm, git checkout --, -c scripts, globs and bulk edits (find -exec, xargs, $(...)) count, unless
+the file is excluded (! -path, grep -v). .claude/nsit/ and our .claude/rules files are always denied to Claude: a rule is
+lifted by the person (/nsit:forget). **Why:** "any way you can". **Considered:** only Edit/Write; parsing a full shell AST.
