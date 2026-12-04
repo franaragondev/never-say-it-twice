@@ -178,10 +178,21 @@ def stop(hook):
         return None
     session = (hook.get("session_id") or "")[:8]
     events = []
+    from nsit import claudemd
     with store.update(project) as data:
         for r in rules:
-            if not capture._same_block(r, data):
-                events.append(("added", store.add(data, r, None, project)))
+            line_no, line = r.pop("replaces_line", 0), r.pop("replaces_text", "")
+            mine = {k: sorted(v) for k, v in r["block"].items() if v}
+            new = next((x for x in store.active(data) if mine and {k: sorted(v) for k, v in x["block"].items() if v}
+                        == mine), None)
+            if new is None:
+                new = store.add(data, r, None, project)
+                events.append(("added", new))
+            if line_no:  # their line said to use what just failed: same safeguards as a remark (retire_line checks)
+                rec = claudemd.retire_line(project, data, line_no, line, "a failure showed it is wrong: %s"
+                                           % new["why"].split(" (learned:")[0], new)
+                if rec:
+                    events.append(("retired", rec))
         if events:
             render.sync(project, data, session)
     return notify.hook_output("Stop", events, data)
