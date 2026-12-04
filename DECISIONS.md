@@ -73,9 +73,10 @@ Failed calls, or exit-0 calls with an error line, go to haiku with what worked a
 the why not a restatement. 3 failures in 2 sessions with no fix: an instruction. Only scrubbed error lines are kept.
 **Considered:** PostToolUse on every call (cost); keeping stderr; strict word pairing (missed `./tools/check`).
 
-## 2026-12-04 · Secrets are scrubbed before anything is kept, and again on save
+## 2026-12-04 (rev. 12-05) · Secrets are scrubbed before anything is sent or kept, and again on save
 Key shapes, assigned passwords and tokens, values from `.env` files and secret env vars, emails, home paths →
-`[redacted: NAME]`. **Why:** one kept secret scores 0. **Considered:** refusing such rules; entropy guessing.
+`[redacted: NAME]`, and the same before every model call. **Why:** one kept secret scores 0; a rule never needs a
+secret to make sense. **Considered:** refusing such rules; entropy guessing; sending raw text to the model.
 
 ## 2026-12-04 · The nested claude keeps the person's settings, not their hooks; a dead extractor is said out loud
 `--setting-sources ""` broke apiKeyHelper logins, so all sources load with `{"disableAllHooks": true}`. The last failure
