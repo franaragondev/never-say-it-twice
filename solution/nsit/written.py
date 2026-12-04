@@ -19,9 +19,9 @@ import subprocess
 import tempfile
 import time
 
-from nsit import capture, claudemd, redact, store
+from nsit import capture, claudemd, redact, store, untrusted
 
-SYSTEM = """You read the person's CLAUDE.md lines (numbered L1, L2, ...) and pick the ones that forbid something
+SYSTEM = untrusted.NOTE + """You read the person's CLAUDE.md lines (numbered L1, L2, ...) and pick the ones that forbid something
 code can check: editing certain files or folders, or running certain commands. For each, return its L number,
 block_paths (project globs, like "generated/**" or "pages/pricing.html") and block_commands (regexes, like
 "^npm publish"), and when it ends (until_kind: never, branch-merged, tag, file-exists, file-absent, date; until_value;
@@ -117,6 +117,9 @@ def reconcile(project, data, answer, seen, session="", date=None):
         spec = capture.checked(dict(item, text=seen[n].strip().lstrip("-*+ ").strip(), why="", by="",
                                     paths=item.get("block_paths"), commands=[], prohibits=True,
                                     replaces_rule="", replaces_line=0), data)
+        if spec and spec["block"] and untrusted.ungrounded(" ".join(spec["block"]["paths"] + spec["block"]["commands"]),
+                                                            seen[n]):
+            continue  # a pattern the line itself doesn't name
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
             want[seen[n].strip()] = (n, spec)
     events = []
@@ -146,5 +149,5 @@ def look_answer(project, shown, seen):
     """The model's answer about the numbered lines ([] when there are none), or None when it can't be reached."""
     if not seen:
         return []
-    return capture.ask_model(redact.scrub("The person's CLAUDE.md lines:\n" + shown, project),
+    return capture.ask_model(redact.scrub("The person's CLAUDE.md lines:\n" + untrusted.fence("claudemd", shown), project),
                              project, SYSTEM, SCHEMA, "lines")

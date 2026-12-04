@@ -76,10 +76,22 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data, "Ana")["by"], "Ana")
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data)["by"], "user")
 
+    def test_a_rule_about_something_else_doesnt_replace_one(self):
+        data = store.empty()
+        store.add(data, {"text": "Guardar las imágenes en paginas/img/ con texto alternativo.", "why": "accesibilidad"})
+        r = capture.checked(dict(FREEZE, text="Do not edit anything under paginas/ until the redesign is merged.",
+                                 replaces_rule="r1"), data)
+        self.assertEqual(r["replaces"], "")
+        r = capture.checked(dict(FREEZE, text="Imágenes en paginas/img/ siempre con texto alternativo y en WebP.",
+                                 replaces_rule="r1"), data)
+        self.assertEqual(r["replaces"], "r1")
+
     def test_only_existing_active_rules_can_be_replaced(self):
         store.add(self.data, {"text": "Use npm."})
-        self.assertEqual(capture.checked(dict(FREEZE, replaces_rule="r1"), self.data)["replaces"], "r1")
-        self.assertEqual(capture.checked(dict(FREEZE, replaces_rule="r9"), self.data)["replaces"], "")
+        self.assertEqual(capture.checked(dict(FREEZE, text="Use pnpm, not npm.", replaces_rule="r1"), self.data)["replaces"],
+                         "r1")
+        self.assertEqual(capture.checked(dict(FREEZE, text="Use pnpm, not npm.", replaces_rule="r9"), self.data)["replaces"],
+                         "")
 
     def test_empty_or_odd_answers_are_ignored(self):
         self.assertIsNone(capture.checked(dict(FREEZE, text="  "), self.data))
@@ -174,7 +186,7 @@ class ExtractTest(unittest.TestCase):
     def replace_npm(self, **extra):
         answer = dict(FREEZE, text="Run tests with `pnpm test`, not `npm test`.", why="we moved to pnpm", paths=[],
                       commands=["^pnpm test"], block_paths=[], prohibits=False, until_kind="never", until_value="",
-                      replaces_line=2, block_commands=["^npm test"], limited_by_message=False)
+                      replaces_line=2, block_commands=["^npm test"])
         answer.update(extra)
         self.model_says([answer])
         data = store.empty()
@@ -193,10 +205,8 @@ class ExtractTest(unittest.TestCase):
                          ["r1"])
         self.assertEqual(block.check(self.p, data, "Bash", {"command": "pnpm test"})[2], [])
 
-    def test_a_replacement_is_never_narrower_than_their_line_unless_the_message_says_so(self):
+    def test_a_replacement_is_never_narrower_than_their_line(self):
         self.assertEqual(self.replace_npm(paths=["web/**"])[1]["where"]["paths"], [])
-        self.setUp()
-        self.assertEqual(self.replace_npm(paths=["web/**"], limited_by_message=True)[1]["where"]["paths"], ["web/**"])
 
     def test_a_new_rule_keeps_the_reach_the_model_gave_it(self):
         self.model_says([dict(FREEZE, prohibits=False, block_paths=[], replaces_line=0)])
