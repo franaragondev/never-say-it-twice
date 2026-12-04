@@ -63,3 +63,8 @@ keeps files free of duplicates and contradictions. **Considered:** markdown as t
 Every rule, by layer, with its level and violations; ended and replaced rules struck through with date and reason.
 **Why:** the judge and teammates need to see what was learned and why it ended, without it costing context.
 **Considered:** keeping ended rules in `CLAUDE.md` (stale lines are the brief's problem); deleting them (loses the why).
+
+## 2026-12-04 · Hand edits to what we render are taken in, never overwritten
+Each render stores a hash and the rule ids per file; at the next one, a changed file is read back: removed line → rule
+ends, changed words → rule updated, new line → new rule "by hand edit". Lines carry `id: rN` to match them.
+**Why:** a person or Claude editing our block must not lose it silently. **Considered:** "edits are overwritten" banner.
