@@ -149,6 +149,11 @@ def _index(project, data, changed):
         out += ["## History", ""] + ["- ~~%s~~ — %s %s: %s · %s" % (
             _flat(r["text"]), r["status"], r["ended"]["date"], _flat(r["ended"]["reason"]),
             line(r)[2:].split(" — ", 1)[1]) for r in old] + [""]
+    retired = data.get("retired_lines") or []
+    if retired:
+        out += ["## Lines removed from your files", ""] + ["- ~~%s~~ — removed from %s %s: %s%s" % (
+            re.sub(r"^[-*+]\s+", "", _flat(x["line"])), x["file"], x["date"], _flat(x["reason"]),
+            " · replaced by %s" % x["replaced_by"] if x.get("replaced_by") else "") for x in retired] + [""]
     _write(os.path.join(project, ".claude", "nsit", "RULES.md"), "\n".join(out), changed)
 
 
