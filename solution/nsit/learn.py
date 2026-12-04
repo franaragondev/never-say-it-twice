@@ -138,6 +138,30 @@ def named(output, project=None):
     return out[:5]
 
 
+NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&]*", r"\s*(?:;|&&)\s*echo\b.*$", r"^\s*cd\s+\S+\s*&&\s*"]
+
+
+def clean_command(command):
+    """The command as a person would type it: no `| tail`, `| head`, `2>&1`, trailing echo or leading cd.
+    None when it can't be shown whole (cut off, several lines, too long)."""
+    c = command or ""
+    if "…" in c or "..." in c:
+        return None
+    for pattern in NOISE:
+        c = re.sub(pattern, "", c)
+    c = " ".join(c.split())
+    if not c or "\n" in (command or "").strip() or len(c) > 100:
+        return None
+    return c
+
+
+def restates(why, text):
+    """A why that mostly repeats the rule's own words says nothing about why."""
+    mine = set(re.findall(r"\w{4,}", (why or "").lower())) - untrusted.COMMON
+    theirs = set(re.findall(r"\w{4,}", (text or "").lower()))
+    return not mine or len(mine & theirs) >= 0.7 * len(mine)
+
+
 def pairs(seq, project=None):
     """[(failed command, error summary, [commands that worked in the next calls], [what the error names])]:
     the model picks the fix among them, so a fix sharing no words with the failure is still found."""
@@ -145,10 +169,13 @@ def pairs(seq, project=None):
     for i, (cmd, ok, output) in enumerate(seq):
         if ok:
             continue
-        worked, mine = [], redact.scrub(cmd, project)
+        mine = clean_command(redact.scrub(cmd, project))
+        if mine is None:
+            continue
+        worked = []
         for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
-            c = redact.scrub(c, project)
-            if good and c != mine and c not in worked:
+            c = clean_command(redact.scrub(c, project))
+            if good and c and c != mine and c not in worked:
                 worked.append(c)
         names = named(output, project)
         if worked or names:
@@ -174,8 +201,10 @@ def lesson_rule(raw, failed, error, worked, names=(), session=""):
     except re.error:
         ok = False
     why = " ".join(str(raw.get("why") or "").split())
+    if restates(why, text):
+        return None  # "use X, not Y" is no reason: look() asks once more
     return {"text": text, "session": session, "source": "failure", "by": "learned from a failure",
-            "why": "%s (learned: `%s` failed, %s; `%s` %s)" % (why or "it failed here", failed[:80], error, fix[:80],
+            "why": "%s (learned: `%s` failed, %s; `%s` %s)" % (why, failed, error, fix,
                                                              "worked" if ran else "named in the error"),
             "block": {"commands": [pattern]} if ok else {}, "level": "advise"}
 
@@ -213,6 +242,22 @@ def instruction(sig, error, n, sessions, session=""):
             "block": {"commands": ["^" + re.escape(sig)]}, "level": "advise"}
 
 
+def _lessons(answer, found, session):
+    """(rules that hold up, case numbers whose why only restated the rule)."""
+    rules, vague = [], []
+    for raw in answer:
+        case = raw.get("case") if isinstance(raw, dict) else None
+        if not (isinstance(case, int) and 1 <= case <= len(found)):
+            continue
+        f, e, w, n = found[case - 1]
+        r = lesson_rule(raw, f, e, w, n, session=session)
+        if r is None and restates(raw.get("why"), raw.get("text")):
+            vague.append(case)
+        elif r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n)):
+            rules.append(r)
+    return rules, vague
+
+
 def look(project, hook):
     """New Bash calls this turn -> rules to keep. None when there is nothing new."""
     session = (hook.get("session_id") or "")[:8]
@@ -228,13 +273,14 @@ def look(project, hook):
         text = "\n\n".join("Case %d\n%s" % (i + 1, untrusted.fence(
             "case", "Failed: %s\nError: %s\nWorked after it: %s\nNamed in the error: %s"
             % (f, e, " | ".join(w) or "-", " | ".join(n) or "-"))) for i, (f, e, w, n) in enumerate(found))
-        for raw in capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []:
-            case = raw.get("case") if isinstance(raw, dict) else None
-            if isinstance(case, int) and 1 <= case <= len(found):
-                r = lesson_rule(raw, *found[case - 1], session=session)
-                f, e, w, n = found[case - 1]
-                if r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n)):
-                    rules.append(r)
+        answer = capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []
+        kept, vague = _lessons(answer, found, session)
+        if vague:  # once more, for the lessons whose why only restated the rule
+            again = capture.ask_model(text + "\n\nFor case(s) %s your why only restated the rule. Say why the failing "
+                                      "form fails here, from its error." % ", ".join(map(str, vague)),
+                                      project, SYSTEM, SCHEMA, "lessons") or []
+            kept += _lessons([a for a in again if isinstance(a, dict) and a.get("case") in vague], found, session)[0]
+        rules += kept
     fixed = {signature(f) for f, _, _, _ in found}
     for sig, error, n, sessions in keeps_failing(project, seq, session):
         if sig not in fixed:
