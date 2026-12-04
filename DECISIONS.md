@@ -1,86 +1,75 @@
 # Decisions
 
-Newest last. Each: date, what, why, what else we considered. Kept under 150 lines.
+Newest last. Each entry: date and what (heading), why, what else we considered. At most 4 lines, file under 150.
 
-## 2026-12-04 · Distribution beats accumulation: a rule lives where it applies
-- **What:** every rule the plugin learns goes to one place, the narrowest that still reaches the agent in time.
-  Project-wide → a short managed block in `CLAUDE.md`. One folder or file type → `.claude/rules/nsit-*.md`
-  with `paths:` (Claude Code loads it only when a matching file is touched). One command or moment →
-  `PreToolUse` context, shown at that moment only. Each rule lives in one layer: no copies.
-- **Why:** `CLAUDE.md` is loaded every session and every line costs attention; a rule in the wrong place
-  is as bad as no rule. This is the routing idea of the Proxify guide (Context Distribution, Writing CLAUDE.md).
-- **Considered:** everything in `CLAUDE.md` (what the brief calls the problem); skills per rule (loaded on
-  the model's choice, so not reliable for "don't").
+## 2026-12-04 · Distribution beats accumulation: each rule lives where it applies
+Project-wide → short managed block in `CLAUDE.md`; a folder or file type → `.claude/rules/nsit-*.md` with `paths:`;
+a command or moment → `PreToolUse` context. One layer per rule, no copies. **Why:** every `CLAUDE.md` line costs
+attention in every session. **Considered:** all in `CLAUDE.md` (the brief's problem); skills (loaded at the model's whim).
 
-## 2026-12-04 · The enforcement ladder: a rule moves up a step when it keeps getting broken
-- **What:** `CLAUDE.md` / rules advise → `PreToolUse` reminds at the moment → `PreToolUse` denies.
-  A rule starts at the lowest step that fits; each recorded violation moves it up one. The deny message
-  says which rule, why, and how to lift it.
-- **Why:** the guide's ladder: CLAUDE.md is a polite request, a hook is a locked door. Blocking on the
-  first try is rude; reminding forever is what the brief asks us to stop.
-- **Considered:** writing `permissions.deny` as a top step. Not now: permissions are for absolute access
-  control and don't expire, while our rules mostly have an end condition, which is conditional logic: a hook.
+## 2026-12-04 · Enforcement ladder: a rule moves up a step when it keeps getting broken
+Advise (`CLAUDE.md`/rules) → remind at the moment (`PreToolUse` context) → deny (`PreToolUse`); each violation moves it
+up one. The deny says which rule, why, how to lift it. **Why:** CLAUDE.md advises, hooks enforce. **Considered:**
+`permissions.deny` as a top step: permissions are absolute and never expire, our rules mostly end; that's hook logic.
 
-## 2026-12-04 · Hooks do the work, one narrow model call understands the words
-- **What:** deterministic hooks do capture, storage, recall, expiry, staleness checks and blocking.
-  One synchronous `claude -p --model haiku` call, on `UserPromptSubmit`, turns a remark into a structured
-  rule (text, why, who, where, until, what it replaces, a checkable pattern). On timeout or error: a
-  plain-text fallback, never a lost remark.
-- **Why:** we're scored on unseen scenarios, three tries each. Code gives the same answer three times;
-  only the language part needs a model. A synchronous call means the rule exists before the next session.
-- **Considered:** (B) a model curator after the session: understands best, but back-to-back sessions
-  start before it finishes, and `SessionEnd` has a 1.5s default timeout. (C) Claude writes its own
-  memory through a skill: in headless `-p` its edits are denied, and compliance varies between tries.
-  The guide prefers `Stop` for learning hooks; we use `UserPromptSubmit` so the rule already applies
-  to the turn in which it was said.
+## 2026-12-04 · Hooks do the work; one synchronous haiku call understands the words
+Code captures, stores, recalls, expires, checks and blocks. `UserPromptSubmit` calls `claude -p --model haiku` to turn a
+remark into a structured rule; plain-text fallback on timeout. **Why:** same result on each of 3 tries; the rule exists
+before the next session. **Considered:** curator after the session (too late, `SessionEnd` ~1.5s); Claude writing via skill.
 
-## 2026-12-04 · Wide prefilter, the model says "no decision here"
-- **What:** the cheap filter in front of the model is tuned for recall, not precision: any prompt that
-  could hold a rule, reason, preference or correction goes to haiku, which may answer "none".
-- **Why:** if a regex gates the model, new phrasing and other languages slip past it and the model is
-  pointless. A missed rule costs more than a 1-2s call.
-- **Considered:** a precise regex gate (cheaper, misses unseen wording); calling the model on every prompt
-  (simplest, but pays for "run the tests").
+## 2026-12-04 · Wide prefilter; the model says "no decision here"
+The filter in front of haiku is tuned for recall: anything that could hold a rule, reason or correction goes through.
+**Why:** a regex gate lets new phrasing and other languages slip past, making the model pointless.
+**Considered:** a precise regex gate (misses unseen wording); calling the model on every prompt (pays for "run tests").
 
 ## 2026-12-04 · Only checkable rules can block
-- **What:** the extractor must return a command regex or a path glob for a rule to be enforceable.
-  No pattern → the rule can only advise and remind, never deny.
-- **Why:** a deny must be predictable and explainable. A hook can't judge free text, and must never block
-  on a guess.
+A rule needs a command regex or a path glob from the extractor to be enforced; without one it can only advise and remind.
+**Why:** a deny must be predictable and explainable, never a guess about free text.
 
 ## 2026-12-04 · Every kept line says why, who, when, where and until
-- **What:** rendered rules carry their provenance inline, short, e.g.
-  `- Leave pages/pricing.html alone. — why: redesign rewrites it, edits conflict · by: Marta · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html · until: branch redesign merged`
-  The ledger (`.claude/nsit/`) holds the same facts for the code; the markdown is what agents and people read.
-- **Why:** the judge is a model reading what we kept: it checks each entry says why, where it came from
-  and where it applies. So does a teammate who opens `CLAUDE.md`.
+`- Leave pages/pricing.html alone. — why: redesign rewrites it · by: Marta · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html · until: branch redesign merged`
+**Why:** the judge is a model reading what we kept, and checks why, source and scope; so does a teammate.
 
-## 2026-12-04 · Everything the plugin keeps lives in the project, written by hook scripts
-- **What:** `CLAUDE.md`, `.claude/rules/`, `.claude/nsit/`. Never `~/.claude` or `${CLAUDE_PLUGIN_DATA}`.
-  Hook scripts write the files themselves, not Claude's Edit tool.
-- **Why:** the scorer reads what the plugin kept, on another machine; the team shares it through git.
-  In headless `claude -p` nothing answers permission prompts, so edits through Claude's tools are denied.
-- **Considered:** plugin data dir (invisible to the judge and the team, lost on uninstall).
+## 2026-12-04 · Everything kept lives in the project, written by hook scripts
+`CLAUDE.md`, `.claude/rules/`, `.claude/nsit/`; never `~/.claude` or the plugin data dir. Hooks write files themselves.
+**Why:** the judge and the team read the project; in `claude -p` nobody approves Claude's own edits.
+**Considered:** `${CLAUDE_PLUGIN_DATA}` (invisible to judge and team, lost on uninstall).
 
-## 2026-12-04 · Runtime: python3 standard library, and the plugin fails open
-- **What:** hooks are a bash entry (`scripts/nsit-hook`) and Python 3.8+ stdlib, run with `-I`. The entry
-  runs python3 once with a 3s timeout before trusting it; on macOS it skips `/usr/bin/python3` when there
-  are no Command Line Tools (that stub opens an install dialog). No working python3, or any error: exit 0,
-  no output. Scripts live in `scripts/`, not `bin/`.
-- **Why:** no install step, nothing to download. A broken plugin must never block someone's session.
-  `-I` keeps files in the user's project from shadowing our modules. `claude plugin validate` warns that
-  claude.ai refuses plugins with files in `bin/`.
-- **Considered:** Node (not there with Claude Code's native installer), pure bash plus jq (jq is often missing).
+## 2026-12-04 · Runtime: python3 stdlib, fail open
+Bash entry `scripts/nsit-hook` + Python 3.8+ with `-I`; python3 is trusted only after it runs (3s timeout, once per session);
+the macOS no-CLT stub is skipped unrun. Any failure: exit 0, silent. `scripts/`, not `bin/` (claude.ai refuses `bin/`).
+**Why:** nothing to install; a broken plugin must never block a session. **Considered:** Node, bash + jq (often missing).
 
 ## 2026-12-04 · One command to install
-- **What:** `claude plugin install never-say-it-twice --marketplace franaragondev/never-say-it-twice`
-  (add `--scope project` to share it with the team through `.claude/settings.json`). From a clone:
-  the same command with the clone's path as `--marketplace`.
-- **Why:** the brief asks for one command. `--marketplace` adds the marketplace if needed, then installs:
-  one command, not "marketplace add" + "install".
-- **Considered:** a setup script (more to read and trust); `--plugin-dir` (per session, not an install).
+`claude plugin install never-say-it-twice --marketplace franaragondev/never-say-it-twice` (`--scope project` for teams;
+a clone's path works as `--marketplace`). It adds the marketplace and installs. Checked from a clean clone with an empty
+config, both scopes: hooks fire. **Considered:** a setup script; `--plugin-dir` (per session, not an install).
 
 ## 2026-12-04 · No session transcripts in the repo
-- **What:** we hand in `.worklog/` as the kit asks, and not the raw Claude Code transcripts.
-- **Why:** the kit doesn't require them; they carry account context and paths, and score nothing.
-- **Considered:** a hook that copies and scrubs each transcript (one missed pattern leaks).
+We hand in `.worklog/` as the kit asks. **Why:** transcripts aren't required, carry account context, score nothing.
+**Considered:** a hook copying and scrubbing them (one missed pattern leaks).
+
+## 2026-12-04 · Test the way we're scored: headless, isolated, back to back
+`tests/e2e/run.sh`: a git project under `mktemp`, `claude -p` sessions in a row, `env -i`, auto memory and connectors off,
+only our plugin; edits and Bash allowed ("the person accepts every change"), `manual` for nobody-answers. Checks files.
+**Why:** our own setup or memory would flatter us. **Considered:** manual clicking; `claude plugin eval` (one session).
+
+## 2026-12-04 · One ledger per project; the markdown is rendered from it, never parsed back
+`.claude/nsit/rules.json`: every rule with provenance, scope, end condition, level and history (ended and replaced rules
+stay). Same words update in place; `replaces` retires the old rule. Locked + atomic writes. **Why:** one source of truth
+keeps files free of duplicates and contradictions. **Considered:** markdown as the source (fragile); SQLite (unreadable).
+
+## 2026-12-04 · History and the full index live in `.claude/nsit/RULES.md`, which nothing loads
+Every rule, by layer, with its level and violations; ended and replaced rules struck through with date and reason.
+**Why:** the judge and teammates need to see what was learned and why it ended, without it costing context.
+**Considered:** keeping ended rules in `CLAUDE.md` (stale lines are the brief's problem); deleting them (loses the why).
+
+## 2026-12-04 · Hand edits to what we render are taken in, never overwritten
+Each render stores a hash and the rule ids per file; at the next one, a changed file is read back: removed line → rule
+ends, changed words → rule updated, new line → new rule "by hand edit". Lines carry `id: rN` to match them.
+**Why:** a person or Claude editing our block must not lose it silently. **Considered:** "edits are overwritten" banner.
+
+## 2026-12-04 · Outside our block we only drop one named line: contradicted, duplicated, or pointing at nothing
+The extractor or staleness check names the exact line; it must match once outside our block, or nothing happens. It goes
+to RULES.md history with why and which rule replaced it; the rest stays byte for byte. **Why:** adding `pnpm test`
+beside the person's `npm test` is the contradiction we're scored against. **Considered:** never touching their lines.
