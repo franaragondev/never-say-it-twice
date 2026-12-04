@@ -58,7 +58,8 @@ def source_text(rule):
     if kind == "hand":
         return "hand edit by %s" % by
     if kind == "claude-md":
-        return "from CLAUDE.md, written by %s" % by
+        commit = (rule.get("origin") or {}).get("commit")
+        return "from CLAUDE.md, written by %s%s" % (by, " in %s" % commit if commit else "")
     return "said by %s" % by
 
 

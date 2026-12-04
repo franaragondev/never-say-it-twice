@@ -181,11 +181,12 @@ def deny_message(rule, data, what, project=None):
     from nsit import notify, written
     if rule.get("origin"):
         n = written.number_of(project, rule) if project else None
-        return ("nsit: blocked, this %s. Your %s line%s says: \"%s\" (written by %s on %s). It has been broken %d "
+        return ("nsit: blocked, this %s. Your %s line%s says: \"%s\" (why: %s; %s on %s). It has been broken %d "
                 "time(s) already. Don't work around it: tell the person what you couldn't do and why. Only they "
                 "can lift it: by changing that line in %s, or by typing /nsit:forget %s."
                 % (what, rule["origin"]["file"], " %d" % n if n else "", rule["origin"]["line"].lstrip("-*+ "),
-                   rule.get("by") or "user", rule.get("date"), rule.get("violations", 0), rule["origin"]["file"],
+                   rule.get("why") or "not stated", render.source_text(rule), rule.get("date"),
+                   rule.get("violations", 0), rule["origin"]["file"],
                    rule["id"]))
     where = notify.place(rule, data)
     return ("nsit: blocked, this %s. Rule %s: \"%s\" (why: %s; said by %s on %s; until: %s; kept in %s). "

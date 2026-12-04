@@ -1,6 +1,7 @@
 """Tests for watching the person's own CLAUDE.md rules. Run: python3 -m unittest discover -s tests/unit"""
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -76,11 +77,22 @@ class WrittenTest(unittest.TestCase):
         out = self.hook()
         self.assertIn('nsit: watching your CLAUDE.md line "Never edit files in generated/', out["systemMessage"])
         rule = store.load(self.p)["rules"][0]
-        self.assertEqual((rule["by"], rule["level"], rule["why"]), ("Lena", "advise", "written in CLAUDE.md"))
-        self.assertEqual(rule["origin"], {"file": "CLAUDE.md", "line": LINE})
+        self.assertEqual((rule["by"], rule["level"], rule["why"]), ("Lena", "advise", "not stated"))
+        self.assertEqual(rule["origin"]["line"], LINE)
+        self.assertRegex(rule["origin"]["commit"], r"^[0-9a-f]{7}$")
         self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
         self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
+
+    def test_a_why_is_kept_only_when_their_line_states_it(self):
+        for stated, kept in (("they are built from src/", "they are built from src/"),
+                             ("the CDN caches them for a week", "not stated"), ("", "not stated")):
+            self.answer_with({"lines": [dict(ANSWER["lines"][0], why=stated)]})
+            for folder in (os.path.join(self.p, ".claude"), self.cache):  # a fresh look each time
+                shutil.rmtree(folder, ignore_errors=True)
+            os.makedirs(self.cache)
+            self.hook()
+            self.assertEqual(store.load(self.p)["rules"][0]["why"], kept, stated)
 
     def test_lines_are_looked_at_once_until_they_change(self):
         self.hook()
@@ -98,7 +110,7 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("-> now deny", self.edit()["systemMessage"])         # remind -> deny
         reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn('Your CLAUDE.md line 2 says: "Never edit files in generated/: they are built from src/."', reason)
-        self.assertIn("written by Lena", reason)
+        self.assertIn("why: not stated; from CLAUDE.md, written by Lena in ", reason)
         self.assertIn("broken 2 time(s)", reason)
 
     def test_nothing_checkable_writes_nothing_in_the_project_and_isnt_asked_twice(self):

@@ -25,7 +25,8 @@ SYSTEM = untrusted.NOTE + """You read the person's CLAUDE.md lines (numbered L1,
 code can check: editing certain files or folders, or running certain commands. For each, return its L number,
 block_paths (project globs, like "generated/**" or "pages/pricing.html") and block_commands (regexes, like
 "^npm publish"), and when it ends (until_kind: never, branch-merged, tag, file-exists, file-absent, date; until_value;
-until_text in words, "" if never). Skip advice, style and anything a path or a command can't check.
+until_text in words, "" if never), and why: the reason the line or its section states, in their words, or "" when
+none is stated (never make one up). Skip advice, style and anything a path or a command can't check.
 Return {"lines": []} when there are none."""
 SCHEMA = {
     "type": "object",
@@ -35,8 +36,9 @@ SCHEMA = {
                        "block_paths": {"type": "array", "items": {"type": "string"}},
                        "block_commands": {"type": "array", "items": {"type": "string"}},
                        "until_kind": {"enum": list(capture.UNTIL)},
-                       "until_value": {"type": "string"}, "until_text": {"type": "string"}},
-        "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text"]}}},
+                       "until_value": {"type": "string"}, "until_text": {"type": "string"},
+                       "why": {"type": "string"}},
+        "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text", "why"]}}},
     "required": ["lines"],
 }
 
@@ -86,17 +88,37 @@ def due(project, data):
 
 
 def _blame(project, number):
-    """(author, YYYY-MM-DD) of a CLAUDE.md line from git blame, or ("", "")."""
+    """(author, YYYY-MM-DD, short commit) of a CLAUDE.md line from git blame, or ("", "", "")."""
     try:
         out = subprocess.run(["git", "-C", project, "blame", "-L", "%d,%d" % (number, number), "--porcelain",
                               "--", "CLAUDE.md"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        return "", ""
+        return "", "", ""
     author = re.search(r"^author (.+)$", out, re.M)
     when = re.search(r"^author-time (\d+)$", out, re.M)
     if not author or author.group(1) == "Not Committed Yet":
-        return "", ""
-    return author.group(1), time.strftime("%Y-%m-%d", time.gmtime(int(when.group(1)))) if when else ""
+        return "", "", ""
+    return (author.group(1), time.strftime("%Y-%m-%d", time.gmtime(int(when.group(1)))) if when else "",
+            out.split(" ", 1)[0][:7])
+
+
+def section(project, number):
+    """The line's section: its heading and the lines under it, where a reason may be stated."""
+    lines = claudemd.user_lines(project)
+    i = next((k for k, (n, _) in enumerate(lines) if n == number), None)
+    if i is None:
+        return ""
+    start = max([k for k in range(i + 1) if lines[k][1].lstrip().startswith("#")] or [0])
+    end = next((k for k in range(i + 1, len(lines)) if lines[k][1].lstrip().startswith("#")), len(lines))
+    return "\n".join(t for _, t in lines[start:end])
+
+
+def stated_why(project, number, answer):
+    """The model's reason for a line only if it is in the line's own section; else "not stated"."""
+    why = " ".join(str(answer or "").split())
+    if not why or untrusted.foreign(why, section(project, number)) > 1:  # their words, at most one changed
+        return "not stated"
+    return why
 
 
 def number_of(project, rule):
@@ -121,7 +143,7 @@ def reconcile(project, data, answer, seen, session="", date=None):
                                                             seen[n]):
             continue  # a pattern the line itself doesn't name
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
-            want[seen[n].strip()] = (n, spec)
+            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why")))
     events = []
     for r in tracked(data):
         if r["origin"]["line"] not in want:
@@ -132,14 +154,16 @@ def reconcile(project, data, answer, seen, session="", date=None):
     user = capture._run(["git", "config", "user.name"], project).strip()
     for line, (n, spec) in want.items():
         r = have.get(line)
+        why = stated_why(project, n, spec.get("stated"))
         if r is not None:
             r["block"], r["until"], r["where"]["paths"] = spec["block"], spec["until"], spec["block"]["paths"]
+            r["why"] = why
             continue
-        by, when = _blame(project, n)
-        r = store.add(data, dict(spec, why="written in CLAUDE.md", by=by or user or "user", date=when or date,
+        by, when, commit = _blame(project, n)
+        r = store.add(data, dict(spec, why=why, by=by or user or "user", date=when or date,
                                  level="advise", source="claude-md", session=session,
                                  where={"paths": spec["block"]["paths"]}), date, project)
-        r["origin"] = {"file": "CLAUDE.md", "line": line}
+        r["origin"] = dict({"file": "CLAUDE.md", "line": line}, **({"commit": commit} if commit else {}))
         events.append(("tracked", r))
     data["claude_md"] = {"hash": digest(project)}
     return events

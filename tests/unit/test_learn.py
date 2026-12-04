@@ -60,10 +60,38 @@ class PartsTest(unittest.TestCase):
                        ("./tools/check | tail", True, "Ran 2 tests\nOK")])
         seq, _ = learn.calls(t)
         self.assertEqual([ok for _, ok, _ in seq], [None, None, True, True])
-        self.assertEqual([p[0] for p in learn.pairs(seq)], ["./run-tests.sh 2>&1 | tail -60", "python3 -m pytest -q | tail"])
+        self.assertEqual([p[0] for p in learn.pairs(seq)], ["./run-tests.sh", "python3 -m pytest -q"])
         self.assertEqual(learn.pairs(seq)[0][3], ["./tools/check"])
         for _ in range(3):
             self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
+
+    def test_commands_are_kept_as_a_person_would_type_them(self):
+        self.assertEqual(learn.clean_command("cd /tmp/x && ./tools/check 2>&1 | tail -40; echo done"), "./tools/check")
+        self.assertEqual(learn.clean_command("python3 -m unittest discover -s tests | head -5"),
+                         "python3 -m unittest discover -s tests")
+        for bad in ("cat run-tests.sh; echo ---; cat tests/test_report.py; ls -R ...", "x" * 120, "a\nb"):
+            self.assertIsNone(learn.clean_command(bad))
+
+    def test_a_why_that_restates_the_rule_is_no_why(self):
+        self.assertTrue(learn.restates("Use pnpm test instead of npm test.", "Run tests with `pnpm test`, not `npm test`."))
+        self.assertFalse(learn.restates("there is no npm lockfile; the project uses pnpm", "Run tests with `pnpm test`."))
+        self.assertIsNone(learn.lesson_rule(dict(LESSON, why="Run tests with pnpm test"), "npm test", "e", ["pnpm test"]))
+
+    def test_a_restating_why_is_asked_once_more_then_dropped(self):
+        answers = iter([[dict(LESSON, why="run tests with pnpm test, not npm test")], [LESSON]])
+        with mock.patch.object(learn.capture, "ask_model", side_effect=lambda *a, **k: next(answers)) as ask:
+            rules = learn.look(self.tmp.name, self.turn([("npm test", False, "Exit code 1\nerr"), ("pnpm test", True, "")]))
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn("there is no npm lockfile", rules[0]["why"])
+        answers = iter([[dict(LESSON, why="run tests with pnpm test")]] * 2)
+        with mock.patch.object(learn.capture, "ask_model", side_effect=lambda *a, **k: next(answers)):
+            self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "x"), ("pnpm test", True, "")],
+                                                                 "s2")), [])
+
+    def turn(self, calls, session="s1"):
+        t = os.path.join(self.tmp.name, "t-%s.jsonl" % session)
+        transcript(t, calls)
+        return {"session_id": session, "transcript_path": t}
 
     def test_a_call_our_own_hook_refused_is_not_a_failure(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
