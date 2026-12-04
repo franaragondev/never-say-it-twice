@@ -73,3 +73,8 @@ ends, changed words → rule updated, new line → new rule "by hand edit". Line
 The extractor answers a line number; code checks it's still the line shown and the rule shares its subject. It goes to
 RULES.md history with why and the replacing rule; the rest stays byte for byte. **Why:** `pnpm test` beside their `npm
 test` is the contradiction scored against. **Considered:** not touching their lines; matching a quote (fails on a comma).
+
+## 2026-12-04 · Stale means proven gone: git for paths, package.json for scripts
+At SessionStart, no model: a path counts as gone only if git shows it deleted or renamed (that names the commit and day);
+a script only if package.json has scripts and not that one. All of a line gone: removed; only renamed: rewritten; partly
+gone or in a code block: flagged. **Why:** a guess would delete good lines. **Considered:** "file missing" alone (build output).

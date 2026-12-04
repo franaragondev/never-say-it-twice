@@ -1,0 +1,210 @@
+"""Stale because the code moved: lines and rules that point at things that are gone.
+
+Run at SessionStart, with no model. It looks at two things:
+  - the person's own CLAUDE.md lines (outside our block);
+  - the paths our own rules apply to.
+And at two kinds of reference:
+  - a path, `scripts/deploy.sh` or docs/setup/: gone only if git shows it was deleted or
+    renamed (that is the proof, and it gives the why: which commit, which day). A path git
+    never had (a build output, "and/or") is never called stale. Without git, paths are left alone;
+  - a package.json script, `npm run lint`, `pnpm run e2e`, `npm test`: gone if the project's
+    package.json has scripts and this one isn't among them.
+
+What happens (each change goes to RULES.md history with why, and is announced in the session):
+  - every reference in a line is gone      -> the line is removed;
+  - every gone reference was only renamed  -> the line is rewritten to the new path;
+  - only some are gone, or the line is inside a code block -> the line is flagged, left as is;
+  - our rule's path was renamed -> the rule follows it; deleted -> the rule ends.
+"""
+import json
+import os
+import re
+import subprocess
+
+from nsit import claudemd, store
+
+EXTENSIONS = set("""md mdx txt json jsonc yml yaml toml ini cfg conf env lock js mjs cjs jsx ts tsx vue svelte
+py rb go rs java kt swift c h cc cpp hpp cs php sh bash zsh ps1 sql html htm css scss sass less xml
+csv graphql gql proto tf ipynb""".split())
+GLOB = set("*?[]{}")
+SCRIPT_RUN = re.compile(r"\b(npm|pnpm|yarn|bun)\s+run(?:-script)?\s+([\w:.@/-]+)")
+SCRIPT_BARE = re.compile(r"\b(npm|pnpm|yarn|bun)\s+(test|start)\b")
+
+
+def _git(project, *args):
+    try:
+        out = subprocess.run(["git", "-c", "core.quotepath=off", "-C", project] + list(args),
+                             capture_output=True, text=True, timeout=5,
+                             env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def history(project, depth=500):
+    """{old path: (commit, date, new path or None)} for paths deleted or renamed in the last
+    `depth` commits, newest first wins. None when this is not a git repo."""
+    out = _git(project, "log", "--relative", "-M", "--diff-filter=DR", "--name-status",
+               "--format=@%h %as", "-n", str(depth))
+    if out is None:
+        return None
+    gone, sha, date = {}, "", ""
+    for l in out.splitlines():
+        if l.startswith("@"):
+            sha, date = l[1:].split(" ", 1)
+        elif l[:1] in "DR" and "\t" in l:
+            parts = l.split("\t")
+            gone.setdefault(parts[1], (sha, date, parts[2] if l[0] == "R" and len(parts) > 2 else None))
+    return gone
+
+
+def paths_in(line):
+    """The tokens of a line that look like project paths."""
+    found = []
+    spans = re.findall(r"`([^`]+)`", line)
+    bare = re.sub(r"`[^`]*`", " ", line)
+    for tok in [t for s in spans for t in s.split()] + bare.split():
+        tok = tok.lstrip("('\"").rstrip(".,:;!?)'\"")
+        if tok.startswith("./"):
+            tok = tok[2:]
+        if (not tok or "://" in tok or tok[0] in "/~@$-" or GLOB & set(tok) or "<" in tok
+                or tok in (".", "..") or tok.startswith("../")):
+            continue
+        ext = tok.rsplit(".", 1)[1].lower() if "." in tok.rsplit("/", 1)[-1] else ""
+        if ("/" in tok.rstrip("/") or tok.endswith("/") or ext in EXTENSIONS) and tok not in found:
+            found.append(tok)
+    return found
+
+
+def scripts_in(line):
+    """(as written, script name) for each package.json script the line runs."""
+    out = [(m.group(0), m.group(2)) for m in SCRIPT_RUN.finditer(line)]
+    return out + [(m.group(0), m.group(2)) for m in SCRIPT_BARE.finditer(line)]
+
+
+def _scripts(project):
+    try:
+        with open(os.path.join(project, "package.json"), encoding="utf-8") as f:
+            scripts = json.load(f).get("scripts")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return scripts if isinstance(scripts, dict) else None
+
+
+def path_state(project, path, gone):
+    """None if the path is there (or we can't prove it went); else (why, new path or None)."""
+    core = path.rstrip("/")
+    if gone is None or os.path.exists(os.path.join(project, core)):
+        return None
+    if core in gone:
+        sha, date, new = gone[core]
+        seen = {core}
+        while new and new not in seen and not os.path.exists(os.path.join(project, new)) and new in gone:
+            seen.add(new)
+            new = gone[new][2]  # renamed again, or deleted after the rename
+        if new and os.path.exists(os.path.join(project, new)):
+            return "`%s` was renamed to `%s` in %s (%s)" % (core, new, sha, date), new
+        return "`%s` was deleted in %s (%s)" % (core, sha, date), None
+    under = {k: v for k, v in gone.items() if k.startswith(core + "/")}
+    if not under:
+        return None
+    sha, date, _ = max(under.values(), key=lambda v: v[1])
+    dirs = {v[2][: -len(k) + len(core)] for k, v in under.items() if v[2] and v[2].endswith(k[len(core):])}
+    if len(dirs) == 1 and all(v[2] for v in under.values()):
+        new = dirs.pop()
+        return "`%s` was moved to `%s` in %s (%s)" % (core, new, sha, date), new
+    return "`%s` was removed in %s (%s)" % (core, sha, date), None
+
+
+def script_state(project, written, name, scripts):
+    if scripts is None or name in scripts:
+        return None
+    if name == "start" and os.path.exists(os.path.join(project, "server.js")):
+        return None  # npm start falls back to node server.js
+    when = (_git(project, "log", "-1", "--format=%h %as", "-S", '"%s"' % name, "--", "package.json") or "").split()
+    return "`%s` is no longer a script in package.json%s" % (
+        written, " (removed in %s, %s)" % tuple(when) if len(when) == 2 else ""), None
+
+
+def _fenced(lines):
+    """Line numbers inside ``` code blocks (the fences themselves included)."""
+    inside, out = False, set()
+    for n, text in lines:
+        if text.strip().startswith("```"):
+            inside = not inside
+            out.add(n)
+        elif inside:
+            out.add(n)
+    return out
+
+
+def check_lines(project, gone, rel="CLAUDE.md"):
+    """What to do with each of the person's lines that points at something gone:
+    [(action, number, text, reasons, new text or None)], action = remove | rewrite | flag."""
+    lines = claudemd.user_lines(project, rel)
+    scripts = _scripts(project)
+    fenced = _fenced(lines)
+    plan = []
+    for n, text in lines:
+        refs = [(p, path_state(project, p, gone)) for p in paths_in(text)]
+        refs += [(w, script_state(project, w, s, scripts)) for w, s in scripts_in(text)]
+        dead = [(r, st) for r, st in refs if st]
+        if not dead:
+            continue
+        reasons = "; ".join(st[0] for _, st in dead)
+        if n in fenced or len(dead) < len(refs):
+            plan.append(("flag", n, text, reasons, None))
+        elif all(st[1] for _, st in dead):
+            now = text
+            for r, st in dead:
+                now = now.replace(r.rstrip("/"), st[1])
+            plan.append(("rewrite", n, text, reasons, now))
+        else:
+            plan.append(("remove", n, text, reasons, None))
+    return plan
+
+
+def check_rules(project, data, gone):
+    """[(rule, why, new path or None, old path)] for our active rules whose literal path is gone."""
+    plan = []
+    for r in store.active(data):
+        for p in dict.fromkeys(r["where"]["paths"] + r["block"]["paths"]):
+            if GLOB & set(p):
+                continue
+            st = path_state(project, p, gone)
+            if st:
+                plan.append((r, st[0], st[1], p.rstrip("/")))
+                break
+    return plan
+
+
+def findings(project, data):
+    """Everything stale, without changing anything: (line plan, rule plan, git history)."""
+    gone = history(project)
+    return check_lines(project, gone), check_rules(project, data, gone), gone
+
+
+def apply(project, data, date=None):
+    """Fix what findings() found. Returns events for notify."""
+    lines, rules, _ = findings(project, data)
+    events = []
+    for action, n, text, reasons, now in lines:
+        if action == "remove":
+            rec = claudemd.retire_line(project, data, n, text, "points at nothing: " + reasons, date=date)
+            if rec:
+                events.append(("retired", rec))
+        elif action == "rewrite":
+            rec = claudemd.rewrite_line(project, data, n, text, now, reasons, date=date)
+            if rec:
+                events.append(("rewrote", rec))
+        else:
+            events.append(("flagged", {"file": "CLAUDE.md", "number": n, "line": text.strip(), "reason": reasons}))
+    for r, why, new, old in rules:
+        if new:
+            for field in ("where", "block"):
+                r[field]["paths"] = [new if p.rstrip("/") == old else p for p in r[field]["paths"]]
+            r["text"] = r["text"].replace(old, new)
+            events.append(("moved", r, why))
+        elif store.end(data, r["id"], why, date):
+            events.append(("ended", r, why))
+    return events
