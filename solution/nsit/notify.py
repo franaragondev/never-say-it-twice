@@ -38,12 +38,12 @@ def line(event, data):
     if kind == "retired":
         rec = event[1]
         return 'nsit: removed your %s line "%s" (%s) -> kept in %s' % (
-            rec["file"], _short(rec["line"].lstrip("-*+ ")), _short(rec["reason"], 50), INDEX)
+            rec["file"], _short(rec["line"].lstrip("-*+ ")), _short(rec["reason"], 110), INDEX)
     if kind == "rewrote":
         rec = event[1]
         return 'nsit: updated your %s line "%s" -> "%s" (%s) -> old line kept in %s' % (
             rec["file"], _short(rec["line"].lstrip("-*+ "), 50), _short(rec["now"].lstrip("-*+ "), 50),
-            _short(rec["reason"], 60), INDEX)
+            _short(rec["reason"], 110), INDEX)
     if kind == "flagged":
         rec = event[1]
         return "nsit: your %s line %d points at something gone: %s (left as is)" % (

@@ -32,6 +32,8 @@ class SessionStartHookTest(unittest.TestCase):
                 json.dump({"scripts": {"test": "x"}}, f)
             out = self.run_hook(p)
             self.assertIn('nsit: removed your CLAUDE.md line "Lint with `npm run lint`."', out["systemMessage"])
+            self.assertIn("(points at nothing: `npm run lint` is no longer a script in package.json)",
+                          out["systemMessage"])  # the whole reason, not cut
             self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
             with open(os.path.join(p, ".claude", "nsit", "rules.json")) as f:
                 self.assertEqual(json.load(f)["retired_lines"][0]["line"], "- Lint with `npm run lint`.")
