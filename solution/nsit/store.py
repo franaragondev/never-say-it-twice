@@ -25,13 +25,14 @@ import contextlib
 import json
 import os
 import re
-import tempfile
 import time
 
 try:
     import fcntl
 except ImportError:  # not on Windows; we don't support it, but don't crash
     fcntl = None
+
+from nsit import fsutil
 
 LEDGER = os.path.join(".claude", "nsit", "rules.json")
 LEVELS = ("advise", "remind", "deny")
@@ -79,11 +80,7 @@ def save(project, data):
     if not os.path.exists(ignore):
         with open(ignore, "w", encoding="utf-8") as f:
             f.write(".lock\n*.tmp\n*.broken-*\n")
-    fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, path)
+    fsutil.write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 @contextlib.contextmanager
