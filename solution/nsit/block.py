@@ -183,14 +183,14 @@ def deny_message(rule, data, what, project=None):
         n = written.number_of(project, rule) if project else None
         return ("nsit: blocked, this %s. Your %s line%s says: \"%s\" (written by %s on %s). It has been broken %d "
                 "time(s) already. Don't work around it: tell the person what you couldn't do and why. Only they "
-                "can lift it: change that line in %s, or /nsit:forget %s."
+                "can lift it: by changing that line in %s, or by typing /nsit:forget %s."
                 % (what, rule["origin"]["file"], " %d" % n if n else "", rule["origin"]["line"].lstrip("-*+ "),
                    rule.get("by") or "user", rule.get("date"), rule.get("violations", 0), rule["origin"]["file"],
                    rule["id"]))
     where = notify.place(rule, data)
     return ("nsit: blocked, this %s. Rule %s: \"%s\" (why: %s; said by %s on %s; until: %s; kept in %s). "
             "Don't work around it: tell the person what you couldn't do and why. Only they can lift it: "
-            "/nsit:forget %s, or delete its line in %s."
+            "by typing /nsit:forget %s, or by deleting its line in %s."
             % (what, rule["id"], rule["text"], rule.get("why") or "-", rule.get("by") or "user", rule.get("date"),
                render.until_text(rule), where, rule["id"], where))
 
@@ -200,7 +200,7 @@ def guard(project, files, command):
     hit = [f for f in files if matches(f, OURS)] if files is not None else touched(project, command, OURS)
     if hit:
         return ("nsit: blocked, this changes %s, which holds the rules the person set. To end a rule they run "
-                "/nsit:forget <id>; ask them." % ", ".join(hit))
+                "by typing /nsit:forget <id>; ask them." % ", ".join(hit))
     return None
 
 

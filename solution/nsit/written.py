@@ -117,7 +117,7 @@ def reconcile(project, data, answer, seen, session="", date=None):
         spec = capture.checked(dict(item, text=seen[n].strip().lstrip("-*+ ").strip(), why="", by="",
                                     paths=item.get("block_paths"), commands=[], prohibits=True,
                                     replaces_rule="", replaces_line=0), data)
-        if spec and any(spec["block"].values()):
+        if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
             want[seen[n].strip()] = (n, spec)
     events = []
     for r in tracked(data):

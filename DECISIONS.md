@@ -113,3 +113,7 @@ ladder. A remark that repeats a rule already blocking the same thing isn't kept 
 A failed Bash call and related calls that worked after it go to haiku; a lesson becomes a CLAUDE.md rule with the failing
 form as an advise pattern. No fix after 3 failures in 2 sessions: kept as an instruction (the extension). Only a scrubbed
 error line is kept. **Considered:** PostToolUse hooks on every call (cost per call); keeping stderr.
+
+## 2026-12-04 · Only the person lifts a rule: /nsit:forget, /nsit:review
+Claude can't edit our files, so the commands run our script directly (`!` in the command file), not through Claude. A
+forgotten CLAUDE.md line of theirs stays; we stop enforcing it. **Considered:** letting Claude edit the ledger.
