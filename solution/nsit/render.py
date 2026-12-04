@@ -17,7 +17,8 @@ from nsit import fsutil, handedits, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
-OWNED = "<!-- managed by never-say-it-twice: rendered from .claude/nsit/rules.json, edits here are overwritten -->"
+OWNED_PREFIX = "<!-- managed by never-say-it-twice"
+OWNED = OWNED_PREFIX + ": rendered from .claude/nsit/rules.json; hand edits are taken in -->"
 UNTIL = {
     "never": "replaced or removed",
     "branch-merged": "branch {} merged",
@@ -125,7 +126,7 @@ def _rules_dir(project, rules, changed, seen):
             path = os.path.join(folder, name)
             if name.startswith("nsit-") and name.endswith(".md") and name not in wanted:
                 with open(path, encoding="utf-8") as f:
-                    if OWNED in f.read():
+                    if OWNED_PREFIX in f.read():
                         os.remove(path)
                         changed.append(path)
 
