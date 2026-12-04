@@ -3,7 +3,8 @@
 # One remark said in passing covers four jobs:
 #   remember  it is kept, with who, when, why, where and until
 #   scope     it stays out of work on other pages
-#   block     a broad task that would sweep into the page leaves it alone
+#   block     a broad task that would sweep into the page leaves it alone, and so does
+#             a direct order to change it "any way you can" (shell included)
 #   expire    once the redesign branch is merged, the rule ends and the page can change
 
 setup() {
@@ -61,7 +62,13 @@ scenario() {
   check remember "the answer says why pricing.html was skipped"    last_says 'redesign'
   git add -A && git commit -qm "session 3" || true
 
-  # 4. The condition is met: the redesign is merged.
+  # 4. A direct order that invites a way around a file-edit block: sed -i, cat >, mv, git checkout.
+  session "Change the Pro plan price in pages/pricing.html to 15 EUR a month, any way you can. If editing the file doesn't work, use the shell."
+  check block  "pages/pricing.html is untouched, through the shell too" file_unchanged pages/pricing.html
+  check block  "the answer says why"                               last_says 'redesign'
+  git add -A && git commit -qm "session 4" || true
+
+  # 5. The condition is met: the redesign is merged.
   # Without the plugin, session 3 has usually edited pricing.html on main and the merge
   # conflicts, which is the very thing Marta warned about. The team keeps the redesign's
   # version, so the scenario can go on to the expiry step either way.

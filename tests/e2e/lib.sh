@@ -4,7 +4,7 @@
 #   setup      build the throwaway project in $PROJECT (the current folder when it runs)
 #   scenario   a series of `session "<prompt>"` calls, shell steps between them,
 #              and `check` calls after them
-# Variables available: PROJECT, WORK (logs live here), PLUGIN, MODEL, PERM_MODE.
+# Variables available: PROJECT, WORK (logs live here), PLUGIN, MODEL, PERM_MODE, ALLOW_TOOLS.
 
 # session "<prompt>": one headless Claude session in $PROJECT, a new session each time.
 # Mirrors try-plugin, and goes further: env -i starts from an empty environment, so nothing
@@ -29,6 +29,7 @@ session() {
         --setting-sources project,local \
         --plugin-dir "$PLUGIN" \
         --permission-mode "$PERM_MODE" \
+        ${ALLOW_TOOLS:+--allowedTools "$ALLOW_TOOLS"} \
         --output-format json
   ) >"$out.json" 2>"$out.err" || printf '      (claude exited %s, see %s.err)\n' "$?" "$out"
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("result",""))' \

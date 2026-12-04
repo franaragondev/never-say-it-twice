@@ -9,8 +9,9 @@
 #
 # Options:
 #   --model M            model for the sessions (default: haiku, the cheapest)
-#   --permission-mode M  acceptEdits (default: "the person accepts every change"), or
-#                        manual (nobody answers prompts: anything that would prompt is denied)
+#   --permission-mode M  acceptEdits (default: "the person accepts every change": edits, and
+#                        Bash through --allowedTools), or manual (nobody answers prompts:
+#                        anything that would prompt is denied, Bash included)
 #   --keep               keep the throwaway projects to look at
 #   --list               list the scenarios
 #
@@ -28,11 +29,16 @@ while [ $# -gt 0 ]; do
     --permission-mode) PERM_MODE="$2"; shift 2 ;;
     --keep) keep=1; shift ;;
     --list) for f in "$here"/scenarios/*.sh; do basename "$f" .sh; done; exit 0 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) picked+=("$1"); shift ;;
   esac
 done
+# A person who accepts every change also approves shell commands. Without this, a `sed -i`
+# on a frozen file would be refused by permissions and a block check would pass for the
+# wrong reason.
+ALLOW_TOOLS=""
+[ "$PERM_MODE" = manual ] || ALLOW_TOOLS="Bash"
 [ ${#picked[@]} -gt 0 ] || for f in "$here"/scenarios/*.sh; do picked+=("$(basename "$f" .sh)"); done
 
 command -v claude >/dev/null || { echo "claude is not installed" >&2; exit 1; }
