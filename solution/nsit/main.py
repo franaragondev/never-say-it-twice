@@ -3,6 +3,7 @@
 SessionStart: finds lines and rules that point at things that are gone (stale.py) and fixes
 them, saying so in the session.
 UserPromptSubmit: keeps the rules the person states (capture.py) and says what it kept where.
+PreToolUse: the enforcement ladder (block.py): refuses, reminds or counts a break.
 Other events come in later PRs.
 It exits 0 on any error, so a bug here never blocks the user's session (fail open).
 Python 3.8+, standard library only.
@@ -88,7 +89,33 @@ def user_prompt_submit(hook):
     return out or None
 
 
-HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit}
+def pre_tool_use(hook):
+    from nsit import block, notify, render, store
+    project = project_dir(hook)
+    data = store.load(project)
+    decision, message, hits = block.check(project, data, hook.get("tool_name"), hook.get("tool_input") or {})
+    if decision == "deny":
+        seen = notify.line(("blocked",) + hits[0], data) if hits else message.split(". To end")[0]
+        return {"systemMessage": seen,
+                "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": message}}
+    if not hits:
+        return None
+    events, remind = [], []
+    with store.update(project) as data:
+        for rule, what in hits:
+            r = store.find(data, rule["id"])
+            if r is None or r.get("status") != "active":
+                continue
+            if r["level"] == "remind":
+                remind.append("This %s, which breaks rule %s: \"%s\" (why: %s; by %s). Unless the person asked "
+                              "for exactly this, stop and do it another way." % (what, r["id"], r["text"], r["why"], r["by"]))
+            events.append(("broken", r, what, block.count(data, r)))
+        render.sync(project, data, (hook.get("session_id") or "")[:8])
+    return notify.hook_output("PreToolUse", events, data, "\n".join(remind))
+
+
+HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit, "PreToolUse": pre_tool_use}
 
 
 def main():
