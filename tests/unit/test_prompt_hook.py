@@ -30,13 +30,13 @@ class PromptHookTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def hook(self, prompt, claude=None):
+    def hook(self, prompt, claude=None, env=None):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "abc12345xyz",
                                                "prompt": prompt}),
                              capture_output=True, text=True,
                              env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub,
-                                      TMPDIR=self.tmp.name))
+                                      TMPDIR=self.tmp.name, **(env or {})))
         return json.loads(out.stdout) if out.stdout else None
 
     def test_a_trivial_prompt_costs_nothing_and_writes_nothing(self):
@@ -82,13 +82,42 @@ class PromptHookTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.p, "CLAUDE.md")))
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
 
-    def test_a_pending_remark_is_kept_by_the_next_call_that_works(self):
+    def test_a_pending_remark_is_kept_at_stop_not_stacked_on_the_next_prompt(self):
         self.hook("Marina says leave that page alone", claude=os.path.join(self.tmp.name, "missing"))
-        out = self.hook("Fix the typo in pages/about.html")  # no rule of its own, but the model is back
+        none = os.path.join(self.tmp.name, "none")
+        with open(none, "w") as f:
+            f.write("#!%s\nimport json\nopen(%r, 'a').write('n')\nprint(json.dumps({'structured_output': {'rules': []}}))\n"
+                    % (sys.executable, self.calls))
+        os.chmod(none, 0o755)
+        self.hook("Fix the typo in pages/about.html", claude=none)  # the model is back: only this prompt is read
+        self.assertEqual(len(self.ledger()["pending"]), 1)
+        with open(self.calls) as f:
+            self.assertEqual(f.read(), "n")
+        out = self.event("Stop")
         self.assertIn('nsit: kept "Leave pages/pricing.html alone."', out["systemMessage"])
         data = self.ledger()
         self.assertNotIn("pending", data)
         self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("Marina", "abc12345"))
+
+    def test_a_slow_model_never_takes_the_prompt_past_its_budget(self):
+        import time
+        slow = os.path.join(self.tmp.name, "slow")
+        with open(slow, "w") as f:
+            f.write("#!%s\nimport time\ntime.sleep(60)\n" % sys.executable)
+        os.chmod(slow, 0o755)
+        start = time.time()
+        out = self.hook("Marina says leave that page alone until the redesign ships", claude=slow,
+                        env={"NSIT_BUDGET": "3"})
+        self.assertLess(time.time() - start, 8)
+        self.assertIn("kept this message", out["systemMessage"])
+        self.assertEqual(len(self.ledger()["pending"]), 1)
+
+    def event(self, name, **extra):
+        out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
+                             input=json.dumps(dict({"hook_event_name": name, "session_id": "abc12345xyz"}, **extra)),
+                             capture_output=True, text=True,
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=self.stub, TMPDIR=self.tmp.name))
+        return json.loads(out.stdout) if out.stdout else None
 
     def test_pending_remarks_older_than_a_week_are_dropped(self):
         self.hook("always use pnpm here", claude=os.path.join(self.tmp.name, "missing"))
