@@ -173,6 +173,24 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(learn.pairs(seq), [])
         self.assertEqual(learn.keeps_failing(self.tmp.name, seq, "s1"), [])
 
+    def test_a_refused_permission_is_no_failure_and_never_keeps_failing(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        refusals = [
+            "This Bash command contains multiple operations. The following part requires approval: "
+            "python3 -m unittest discover -s tests 2>&1",
+            "This Bash command contains multiple operations. The following parts require approval: "
+            "python3 -m unittest discover -s tests, echo \"done\"",
+            "This command requires approval",
+            "Claude requested permissions to write to /tmp/x/calc.py, but you haven't granted it yet.",
+            "The user doesn't want to proceed with this tool use. The tool use was rejected."]
+        transcript(t, [("python3 -m unittest discover -s tests 2>&1", False, r) for r in refusals])
+        seq, _ = learn.calls(t)
+        self.assertEqual(seq, [])
+        for s in ("s1", "s2", "s3"):
+            self.assertEqual(learn.keeps_failing(self.tmp.name, seq, s), [])
+        transcript(t, [("python3 -m unittest discover -s tests", False, "Exit code 1\nFAILED (failures=1)")])
+        self.assertEqual(len(learn.calls(t)[0]), 1)  # a real failure still counts
+
     def test_a_failure_offers_every_command_that_worked_after_it_and_what_its_error_names(self):
         seq = [("./run-tests.sh", False, "Exit code 1\nerror: this runner was removed. Use ./tools/check instead."),
                ("ls tools", True, "check"), ("./tools/check", True, "ok"), ("./tools/check", True, "ok")]

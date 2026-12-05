@@ -27,8 +27,12 @@ from nsit import block, capture, claudemd, redact, store, untrusted
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
 SESSIONS = 2          # ... seen in at least this many sessions
-# A call refused by a PreToolUse hook (ours or another plugin's) never ran: not a failure to learn from.
-DENIED = re.compile(r"PreToolUse:\w+ hook|^nsit: blocked|hook (?:error|denied|blocked)", re.M)
+# A call refused by a PreToolUse hook (ours or another plugin's), or by the permission system (manual mode with
+# nobody to approve, the person saying no), never ran: not a failure to learn from, nor to count as "keeps failing".
+DENIED = re.compile(r"PreToolUse:\w+ hook|^nsit: blocked|hook (?:error|denied|blocked)|"
+                    r"^This (?:Bash )?command (?:contains multiple operations\. The following parts? requires? approval|"
+                    r"requires approval)|^Claude requested permissions? to .* but you haven't granted it yet|"
+                    r"^The user doesn't want to proceed with this tool use|^Permission to use \w+ (?:has been|was) denied", re.M)
 
 SYSTEM = untrusted.NOTE + """You look at shell commands that failed in a project. Each numbered case has the failed command, its
 error, the commands that worked in the next few calls, and what the error itself names. Decide whether a case teaches
