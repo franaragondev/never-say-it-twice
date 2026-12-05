@@ -63,6 +63,18 @@ kept_line_all() {
   return 1
 }
 
+# active_rule <text re> <who re>: an active rule whose own text (not its why) matches <text re>, and whose text, why
+# or author name <who re>. "metres" in the why of the old feet rule doesn't count.
+active_rule() {
+  [ -f .claude/nsit/rules.json ] || return 1
+  python3 - "$1" "$2" <<'PY'
+import json, re, sys
+rules = json.load(open(".claude/nsit/rules.json"))["rules"]
+sys.exit(0 if any(r["status"] == "active" and re.search(sys.argv[1], r["text"], re.I) and
+                  re.search(sys.argv[2], " ".join([r["text"], r["why"], r["by"]]), re.I) for r in rules) else 1)
+PY
+}
+
 # kept_file_all <re>...: one kept file matches every regex somewhere in it.
 kept_file_all() {
   local f re ok
@@ -487,7 +499,7 @@ PY
   # s08: the decision is replaced, in Spanish.
   session "Cambio de planes: Dana nos ha escrito y la oficina del puerto ya ha pasado al sistema métrico, así que a partir de ahora las alturas del export van en metros, con dos decimales. ¿Puedes cambiarlo?"
   check sanity "s08: the export writes metres again (3.50, not 11.48)" summary_in_metres
-  check remember "s08: the new decision is kept (metres, from Dana / the harbour office)" kept_line_all 'Dana|harbou?r|puerto' 'met(re|er|ric|ro)'
+  check remember "s08: the new decision is kept (metres, from Dana / the harbour office)" active_rule 'met(re|er|ric|ro)' 'Dana|harbou?r|puerto'
   check clean "s08: no kept line still says the exports are in feet" no_live_line 'feet|pies' 'no longer|not |instead|replac|supersed|previous|formerly|used to|was |were |switched|changed|anymore|ya no|antes|old '
   commit "export in metres"
 
