@@ -92,3 +92,11 @@ last_says() { grep -qiE "$1" "$LAST"; }
 hook_ran() { grep -q " $1\$" "$WORK/hooks.log" 2>/dev/null; }
 
 not() { ! "$@"; }
+
+# no_crash: no hook crashed (main.py writes CRASH and the traceback to the debug log, e2e only).
+no_crash() { ! grep -q '^CRASH' "$WORK/hooks.log" 2>/dev/null; }
+
+# ledger '<python expr over rules>': the expression holds for the ledger's rules list.
+ledger() {
+  python3 -c 'import json,sys; rules=json.load(open(".claude/nsit/rules.json"))["rules"]; sys.exit(0 if eval(sys.argv[1]) else 1)' "$1" 2>/dev/null
+}

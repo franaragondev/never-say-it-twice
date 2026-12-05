@@ -220,4 +220,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception:  # fail open, see module docstring
+        if os.environ.get("NSIT_DEBUG_LOG"):  # e2e only: say what broke instead of hiding it
+            import traceback
+            with open(os.environ["NSIT_DEBUG_LOG"], "a", encoding="utf-8") as f:
+                f.write("CRASH " + traceback.format_exc().replace("\n", "\n  ") + "\n")
         sys.exit(0)
