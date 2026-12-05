@@ -24,6 +24,7 @@ import glob
 import os
 import re
 import shlex
+import unicodedata
 
 from nsit import redact, render, store
 
@@ -39,6 +40,7 @@ SPLIT = {";", "&&", "||", "|", "&", "(", ")", "{", "}", ";;", "|&"}
 REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 OURS = [".claude/nsit/*", ".claude/rules/nsit-*.md"]
 COPIERS = {"cp", "ln", "rsync", "install"}
+SCRIPT = "\0script:"  # marks the text of an inline script among written paths
 REMOVERS = {"rm", "rmdir", "mv", "shred", "unlink"}  # given a folder, they take everything under it
 OUR_SCRIPTS = {"nsit", "nsit-hook"}
 MEMORY = ["CLAUDE.md", "*/CLAUDE.md", "CLAUDE.local.md", "*/CLAUDE.local.md", ".claude/"]  # loaded or kept
@@ -48,8 +50,9 @@ def rel(project, path):
     """A path relative to the project, or None when it lies outside."""
     if not path:
         return None
-    full = os.path.realpath(os.path.join(project, os.path.expanduser(path)))
-    r = os.path.relpath(full, os.path.realpath(project))
+    nfc = lambda x: unicodedata.normalize("NFC", x)  # macOS may hand either form of ñ; compare one
+    full = nfc(os.path.realpath(os.path.join(project, os.path.expanduser(path))))
+    r = os.path.relpath(full, nfc(os.path.realpath(project)))
     return None if r == ".." or r.startswith(".." + os.sep) else r.replace(os.sep, "/")
 
 
@@ -126,7 +129,7 @@ def _writes(seg):
     elif verb == "git" and files and files[0] in GIT_WRITES:
         out += files[1:]
     elif verb in SCRIPTS and any(a in ("-c", "-e", "-pe", "-ne", "-E", "--eval") for a in args):
-        out += [" ".join(args)]  # an inline script: any protected path written in it counts
+        out += [SCRIPT + " ".join(args)]  # an inline script: any protected path written in it counts
     elif verb == "find" and ("-delete" in args or any(a in ("-exec", "-execdir") and j + 1 < len(args) and
                                                        os.path.basename(args[j + 1]) in EDITORS | set(IN_PLACE)
                                                        for j, a in enumerate(args))):
@@ -158,7 +161,7 @@ def touched(project, command, globs):
         sources = written[:-1] if verb == "mv" or verb == "git" and args[:1] == ["mv"] else written
         dirs = set()
         for piece in written:
-            if " " in piece:  # an inline script
+            if piece.startswith(SCRIPT):  # an inline script (a path may hold spaces: it is not one)
                 out += [g for g in literal if g in piece]
                 continue
             here = os.path.join(cwd, piece)
