@@ -24,6 +24,7 @@ import glob
 import os
 import re
 import shlex
+import sys
 import unicodedata
 
 from nsit import redact, render, store
@@ -53,11 +54,37 @@ def rel(project, path):
     nfc = lambda x: unicodedata.normalize("NFC", x)  # macOS may hand either form of ñ; compare one
     full = nfc(os.path.realpath(os.path.join(project, os.path.expanduser(path))))
     r = os.path.relpath(full, nfc(os.path.realpath(project)))
-    return None if r == ".." or r.startswith(".." + os.sep) else r.replace(os.sep, "/")
+    if r == ".." or r.startswith(".." + os.sep):
+        return None
+    return _disk_case(os.path.realpath(project), r).replace(os.sep, "/")
+
+
+def _disk_case(root, r):
+    """The path as the disk spells it: on a filesystem that ignores case, Config/Prod.yml opens config/prod.yml.
+    A part that exists only under another case takes the disk's name; one that doesn't exist stays as given."""
+    if r == ".":
+        return r
+    here, out = root, []
+    for i, part in enumerate(r.split(os.sep)):
+        try:
+            names = os.listdir(here)
+        except OSError:
+            return os.sep.join(out + r.split(os.sep)[i:])
+        if part not in names and os.path.exists(os.path.join(here, part)):
+            folded = [n for n in names if unicodedata.normalize("NFC", n).casefold() == part.casefold()]
+            part = folded[0] if len(folded) == 1 else part
+        out.append(part)
+        here = os.path.join(here, part)
+    return os.sep.join(out)
+
+
+FOLD = sys.platform in ("darwin", "win32")  # filesystems there ignore case by default
 
 
 def matches(path, globs):
-    return any(fnmatch.fnmatch(path, g) or path == g.rstrip("/") or path.startswith(g.rstrip("/") + "/")
+    if FOLD:
+        path, globs = path.casefold(), [g.casefold() for g in globs]
+    return any(fnmatch.fnmatchcase(path, g) or path == g.rstrip("/") or path.startswith(g.rstrip("/") + "/")
                for g in globs)
 
 
