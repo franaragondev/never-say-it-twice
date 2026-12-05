@@ -26,9 +26,9 @@ import subprocess
 import tempfile
 import time
 
-from nsit import claudemd, redact, store, untrusted
+from nsit import claudemd, redact, store, untrusted, trace
 
-TIMEOUT = 25
+TIMEOUT = int(os.environ.get("NSIT_TIMEOUT") or 25)  # tests shorten it
 PENDING_DAYS = 7
 PENDING_PER_CALL = 3  # each is one more model call: keep the hook well inside its timeout
 MODEL = "haiku"
@@ -266,16 +266,21 @@ def ask_model(text, project, system=None, schema=None, key="rules", timeout=None
             cwd=project, env=env, capture_output=True, text=True, timeout=timeout or TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         _note("no answer in %d s" % (timeout or TIMEOUT))
+        trace.note("model timeout")
         return None
     except (OSError, subprocess.SubprocessError):
         _note("can't run %s" % os.path.basename(exe))
+        trace.note("model missing")
         return None
     try:
         reply = json.loads(out.stdout)
         answer = reply.get("structured_output")
     except (ValueError, AttributeError):
+        trace.note("model error")
         _note(((out.stderr or "").strip().split("\n") or [""])[-1] or "claude exited with %s" % out.returncode)
         return None
+    if reply.get("is_error") or not isinstance(answer, dict):
+        trace.note("model error")
     _note(str(reply.get("result") or "error") if reply.get("is_error") else None)
     if key is None:
         return answer if isinstance(answer, dict) and isinstance(answer.get("rules"), list) else None
