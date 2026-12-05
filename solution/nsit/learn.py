@@ -117,7 +117,7 @@ def summary(output, project=None):
         r"(?i)error|not found|no such|cannot|can't|denied|missing|fail|unknown|invalid|refus|abort|unauthori", l)]
     pick = " / ".join(picked[:3]) or (lines[0] if lines else "")  # a few lines: "401" alone reads as a one-off
     code = re.match(r"Exit code (\d+)", str(output or ""))
-    text = redact.scrub(" ".join(pick.split()), project)[:240]
+    text = safe_command(" ".join(pick.split()), project)[:240]  # an error may echo the URL or the command
     return ("exit %s: %s" % (code.group(1), text) if code else text).strip(": ")
 
 
@@ -167,7 +167,7 @@ def named(output, project=None):
         if not HINT.search(line):
             continue
         for m in NAMED.finditer(line):
-            n = redact.scrub(next(g for g in m.groups() if g).rstrip(".,;:"), project)
+            n = safe_command(next(g for g in m.groups() if g).rstrip(".,;:"), project)
             if n and n not in out:
                 out.append(n)
     return out[:5]
@@ -176,12 +176,38 @@ def named(output, project=None):
 NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&)]*", r"\s*(?:;|&&|\|\|)\s*echo\b[^;&|)]*$"]
 
 
+SECRETISH = r"[A-Za-z_]*(?:PASS|PW|PWD|SECRET|KEY|TOKEN|CRED|AUTH)[A-Za-z0-9_]*"
+SAFE = [  # (pattern, replacement): a command is never kept as typed
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"]*@(?=[\w.-]+(?:[:/'\"\s]|$))"), r"\1"),  # user:pass@ (/ or @ in it too)
+    (re.compile(r"(?i)\b((?:https?|wss?)://[^\s'\"?#]+)[?#][^\s'\"]*"), r"\1"),           # query string, fragment
+    (re.compile(r"(?i)((?:authorization|proxy-authorization|cookie|x-[\w-]*(?:key|token|secret|auth)[\w-]*)\s*:\s*)"
+                r"[^'\"\n]+"), r"\1<secret>"),                                               # credential headers
+    (re.compile(r"(?i)(\s--(?:password|passwd|pass|token|with-token|api-key|apikey|key|secret|user|auth|access-key|"
+                r"secret-key|client-secret|private-key|credentials?)(?:=|\s+))(?!-)(?:'[^']*'|\"[^\"]*\"|\S+)"),
+     r"\1<secret>"),                                                                       # --token X, --password=X
+    (re.compile(r"(\s-[up]\s+)(?!-)(?!\d+(?:\s|$))(?:'[^']*'|\"[^\"]*\"|\S+)"), r"\1<secret>"),  # -u X (not -p 22)
+    (re.compile(r"(\s-[up])(?=[^\s-])(?!\d+(?:\s|$))\S+"), r"\1<secret>"),                   # -uroot, -pX
+    (re.compile(r"(?:(?<=^)|(?<=[\s;&|(]))(%s)=(?:'[^']*'|\"[^\"]*\"|\S+)" % SECRETISH), r"\1=<secret>"),  # TOKEN=x cmd
+]
+
+
+def safe_command(command, project=None):
+    """The command with what it was typed with taken out: program, subcommands, flags and paths stay; the values of
+    -u, -p, --password, --token, --key..., user:password@ and query strings in URLs, credential headers and secret
+    env assignments become <secret> (or go), then the usual scrub. `curl -u deploy:pw https://x/y?key=k` ->
+    `curl -u <secret> https://x/y`."""
+    c = command or ""
+    for pattern, repl in SAFE:
+        c = pattern.sub(repl, " " + c)[1:]  # a leading space: a flag at the start matches like any other
+    return redact.scrub(c, project)
+
+
 def command_parts(command):
     """The parts of a call that do something, each as a person would type it: no `| tail`, `| head`, `2>&1`,
     subshell parentheses, and none of the parts that only read (`cd x`, `cat y`, `echo ----`):
     `cat a && (./run.sh 2>&1 | tail); ./b` -> [`./run.sh`, `./b`]. None when it can't be shown whole (cut off,
     several lines, a part too long)."""
-    c = command or ""
+    c = safe_command(command or "")
     if "…" in c or "..." in c or "\n" in c.strip():
         return None
     for pattern in NOISE:
@@ -254,7 +280,7 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     command and the lesson talks about what the line does (as for a remark); the line goes to history."""
     if not isinstance(raw, dict):
         return None
-    fix = " ".join(str(raw.get("fix") or "").split())
+    fix = safe_command(" ".join(str(raw.get("fix") or "").split()))
     pattern = str(raw.get("failed_pattern") or "")
     if not fix:
         return None
