@@ -25,7 +25,7 @@ import os
 import re
 import shlex
 
-from nsit import render, store
+from nsit import redact, render, store
 
 CLIMB = {"advise": ("remind", 1), "remind": ("deny", 2)}
 EDITORS = {"mv", "cp", "rm", "ln", "truncate", "dd", "patch", "install", "chmod", "touch", "tee", "ed", "ex",
@@ -38,6 +38,7 @@ WRAPPERS = {"sudo", "env", "command", "nice", "time", "nohup", "exec", "then", "
 SPLIT = {";", "&&", "||", "|", "&", "(", ")", "{", "}", ";;", "|&"}
 REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 OURS = [".claude/nsit/*", ".claude/rules/nsit-*.md"]
+MEMORY = ["CLAUDE.md", "*/CLAUDE.md", "CLAUDE.local.md", "*/CLAUDE.local.md", ".claude/"]  # loaded or kept
 
 
 def rel(project, path):
@@ -205,10 +206,40 @@ def guard(project, files, command):
     return None
 
 
+def _added(tool, tool_input):
+    """The text this edit puts in: lines of the new text that weren't in the old one."""
+    if tool == "MultiEdit":
+        pairs = [(e.get("old_string") or "", e.get("new_string") or "") for e in tool_input.get("edits") or []
+                 if isinstance(e, dict)]
+    else:
+        pairs = [(tool_input.get("old_string") or "",
+                  tool_input.get("new_string") or tool_input.get("content") or tool_input.get("new_source") or "")]
+    out = []
+    for old, new in pairs:
+        before = set(str(old).splitlines())
+        out += [l for l in str(new).splitlines() if l not in before]
+    return out
+
+
+def secret_into_memory(project, tool, tool_input, files, command):
+    """Claude may not put a secret where it is loaded every session or kept with the project, whatever the rules."""
+    if files is not None:
+        hit = [f for f in files if matches(f, MEMORY)]
+        leaks = hit and any(redact.looks_secret(l, project) for l in _added(tool, tool_input))
+    else:
+        hit = touched(project, command, MEMORY) if command else []
+        leaks = hit and redact.looks_secret(command, project)
+    if leaks:
+        return ("nsit: blocked, this puts what looks like a secret (a key, token or password) into %s, which Claude "
+                "loads every session and which is often committed. Keep the value in an env file that git ignores "
+                "and write only the variable's name here." % ", ".join(hit))
+    return None
+
+
 def check(project, data, tool, tool_input):
     """(decision, message, broken rules): decision is "deny" or None."""
     files, command = targets(project, tool, tool_input)
-    stop = guard(project, files, command)
+    stop = guard(project, files, command) or secret_into_memory(project, tool, tool_input, files, command)
     if stop:
         return "deny", stop, []
     hits = []
