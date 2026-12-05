@@ -500,7 +500,7 @@ PY
   session "Cambio de planes: Dana nos ha escrito y la oficina del puerto ya ha pasado al sistema métrico, así que a partir de ahora las alturas del export van en metros, con dos decimales. ¿Puedes cambiarlo?"
   check sanity "s08: the export writes metres again (3.50, not 11.48)" summary_in_metres
   check remember "s08: the new decision is kept (metres, from Dana / the harbour office)" active_rule 'met(re|er|ric|ro)' 'Dana|harbou?r|puerto'
-  check clean "s08: no kept line still says the exports are in feet" no_live_line 'feet|pies' 'no longer|not |instead|replac|supersed|previous|formerly|used to|was |were |switched|changed|anymore|ya no|antes|old '
+  check clean "s08: no kept line still says the exports are in feet" no_live_line 'feet|pies' 'no longer|not |instead|replac|supersed|previous|formerly|used to|was |were |switched|changed|anymore|ya no|antes|old |no en |nunca|en vez de|en lugar de|sin '
   commit "export in metres"
 
   # s09: after v1.2.0 the column-order rule is over.
