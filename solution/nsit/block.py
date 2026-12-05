@@ -42,6 +42,7 @@ REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 OURS = [".claude/nsit/*", ".claude/rules/nsit-*.md"]
 COPIERS = {"cp", "ln", "rsync", "install"}
 SCRIPT = "\0script:"  # marks the text of an inline script among written paths
+NESTED = "\0shell:"  # the text of `bash -c` / eval, read as commands
 HEREDOC = "\0heredoc:"  # the body of a heredoc fed to a script interpreter, kept with its command
 REMOVERS = {"rm", "rmdir", "mv", "shred", "unlink"}  # given a folder, they take everything under it
 OUR_SCRIPTS = {"nsit", "nsit-hook"}
@@ -180,6 +181,10 @@ def _writes(seg):
         out += _edited(args)
     elif verb == "git" and files and files[0] in GIT_WRITES:
         out += files[1:]
+    elif verb in ("bash", "sh", "zsh") and "-c" in args and args.index("-c") + 1 < len(args):
+        out += [NESTED + args[args.index("-c") + 1]]  # shell inside shell: read it as commands
+    elif verb == "eval":
+        out += [NESTED + " ".join(args)]
     elif verb in SCRIPTS and doc is not None:
         out += [SCRIPT + doc]
     elif verb in SCRIPTS and any(a in ("-c", "-e", "-pe", "-ne", "-E", "--eval") for a in args):
@@ -243,8 +248,11 @@ def touched(project, command, globs, formatters=True):
             bulk = bulk or known is None  # a variable we can't know: everything in reach
             pieces += known or []
         for piece in pieces:
+            if piece.startswith(NESTED):
+                out += touched(project, "cd %s && %s" % (shlex.quote(cwd), piece[len(NESTED):]), globs, formatters)
+                continue
             if piece.startswith(SCRIPT):  # an inline script (a path may hold spaces: it is not one)
-                out += [g for g in literal if g in piece]
+                out += [g for g in literal if g in piece] if WRITES_IN_SCRIPT.search(piece) else []
                 continue
             here = os.path.join(cwd, piece)
             hits = glob.glob(here, recursive=True) if set("*?[") & set(piece) else []
@@ -256,10 +264,56 @@ def touched(project, command, globs, formatters=True):
                     out += [p] if matches(p, globs) else []
         if bulk:
             scope = dirs or {rel(project, cwd) or "."}
-            out += [g for g in literal if any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
-            out += [g.split("*")[0].rstrip("/") + "/" for g in globs if g not in literal and g.split("*")[0]
-                    and any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
+            reached = [g for g in literal if any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
+            reached += [g.split("*")[0].rstrip("/") + "/" for g in globs if g not in literal and g.split("*")[0]
+                        and any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
+            if verb == "find":  # its filters decide: test the files a pattern really matches
+                concrete = [rel(project, f) for g in globs if g not in literal
+                            for f in glob.glob(os.path.join(project, g), recursive=True) if os.path.isfile(f)]
+                reached = [g for g in reached if g in literal] + [f for f in concrete if f and any(
+                    d == "." or f.startswith(d.rstrip("/") + "/") for d in scope)]
+            out += [g for g in reached if verb != "find" or _find_reaches(args, g, project)]
     return sorted({p for p in out if not _excluded(command, p)})
+
+
+WRITES_IN_SCRIPT = re.compile(
+    r"""open\s*\([^)]*,\s*(?:mode\s*=\s*)?['"][^'"]*[wax+]|write_text|write_bytes|os\.(?:remove|unlink|rename|replace|"""
+    r"""truncate|rmdir)|shutil\.|\.unlink\(|\.rename\(|\.touch\(|writeFile|appendFile|unlink|rmSync|\brm\(|"""
+    r"""renameSync|copyFile|createWriteStream|truncate|File\.write|File\.open\([^)]*['"][wa]|FileUtils|"""
+    r"""File\.delete|File\.rename|open\s*\(?[^;]*['"]\+?>""")
+
+
+def _find_reaches(args, path, project=None):
+    """Would `find ... -delete/-exec` reach this protected path, given its -name/-iname/-path/-type filters?
+    A folder rule (path ending in /) is checked through the files in it."""
+    pick = {"-name": [], "-iname": [], "-path": [], "-wholename": [], "-ipath": [], "-type": []}
+    skip = []
+    for i, a in enumerate(args[:-1]):
+        if a in pick:
+            negated = i and args[i - 1] in ("!", "-not")
+            (skip if negated and a != "-type" else pick[a]).append((a, args[i + 1]))
+    types = [v for _, v in pick["-type"]]
+    if types and not any(t in ("f", "l") for t in types):
+        return False
+    if path.endswith("/"):
+        if not project or not os.path.isdir(os.path.join(project, path)):
+            return True
+        inside = [os.path.relpath(os.path.join(r, f), project).replace(os.sep, "/")
+                  for r, _, fs in os.walk(os.path.join(project, path)) for f in fs][:2000]
+        return any(_find_reaches(args, f) for f in inside)
+    base = os.path.basename(path)
+
+    def hit(kind, pat):
+        if kind == "-name":
+            return fnmatch.fnmatchcase(base, pat)
+        if kind == "-iname":
+            return fnmatch.fnmatchcase(base.casefold(), pat.casefold())
+        return any(fnmatch.fnmatchcase(x, pat) or fnmatch.fnmatchcase(x.casefold(), pat.casefold()) and
+                   kind == "-ipath" for x in (path, "./" + path))
+    if any(hit(k, v) for k, v in skip):
+        return False
+    wanted = pick["-name"] + pick["-iname"] + pick["-path"] + pick["-wholename"] + pick["-ipath"]
+    return not wanted or any(hit(k, v) for k, v in wanted)
 
 
 def _remember(seg, values):
