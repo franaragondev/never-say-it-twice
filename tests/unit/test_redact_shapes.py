@@ -89,6 +89,9 @@ PLAIN = [
     "The API key is read from process.env.API_KEY, never hardcoded.",
     "Auth tokens live in httpOnly cookies; the session token is rotated hourly.",
     "Pass is optional for guests.",
+    "The password field is type=password in LoginForm.tsx",  # code after a password name, not a password
+    "The password is read from config.auth.password, never logged.",
+    "The secret is passed as getSecret() from lib/vault.ts.",
 ]
 
 
