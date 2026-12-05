@@ -45,13 +45,13 @@ SHAPES = [
 ]
 SHAPE = re.compile(r"(?:%s)(?:(?:\\n|\n)[A-Za-z0-9_+/=.-]{6,}(?=\s|$))*" % "|".join("(?:%s)" % s for s in SHAPES))
 BEARER = re.compile(r"\b([Bb]earer\s+)[A-Za-z0-9._~+/=-]{20,}")
-AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*[:=]\s*)(?:(?:basic|bearer|token|digest|negotiate)\s+)?[^\s'\"]+")
+AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*[:=]\s*)(?:(?:basic|bearer|token|digest|negotiate)\s+)?(?!<\w+>)[^\s'\"]+")
 # user:password@host, the password may hold / or @: up to the last @ before a host
 URL_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"/@:]*:[^\s'\"]*@(?=[\w.-]+(?:[:/\s'\"]|$))")
 QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret|"
                    r"client[_-]?secret|code)=)[^&\s'\"#]+")
-CLI = re.compile(r"(?i)\b((?:curl|wget|http)\b[^\n]*?\s(?:-u|--user)[\s=]+)(['\"]?)[^\s'\"]+\2|"
-                 r"\b((?:mysql\w*|mariadb\w*)\b[^\n]*?\s-p)(?=\S)\S+")
+CLI = re.compile(r"(?i)\b((?:curl|wget|http)\b[^\n]*?\s(?:-u|--user)[\s=]+)(['\"]?)(?!<\w+>)[^\s'\"]+\2|"
+                 r"\b((?:mysql\w*|mariadb\w*)\b[^\n]*?\s-p)(?=\S)(?!<\w+>)\S+")
 SECRET_NAME = (r"[\w.-]*(?:passw(?:or)?d|passphrase|pass|pwd|pw|secret|token|api[_-]?key|apikey|access[_-]?key|"
                r"private[_-]?key|accountkey|key|credentials?|creds?|auth(?!or)|authorization)[\w.-]*")
 QUOTED = re.compile(r"(?i)\b(%s)([\"']?\s*[:=]\s*)([\"'])((?:(?!\3)[^\n]){1,200})\3" % SECRET_NAME)
@@ -65,10 +65,41 @@ STRONG = re.compile(r"(?<![\w/.-])(?=[^\s]*[A-Z])(?=[^\s]*[a-z])(?=[^\s]*\d)[A-Z
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 HOME = re.compile(r"(^|[\s\"'`(=])(?:/Users/|/home/|/mnt/[a-z]/Users/)[^/\\\s]+|(^|[\s\"'`(=])[A-Za-z]:\\Users\\[^\\\s]+")
 NOT_A_VALUE = re.compile(r"^(?:\$.*|<[^>]*>|\[redacted.*|(.)\1*|true|false|null|none)$", re.I)
-WORDS = re.compile(r"(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}(?![a-z])|\d{1,4}|[_-])+")
+WORDS = re.compile(r"(?:[A-Z][a-z]+|[a-z]{2,}|[A-Z]{2,}(?![a-z])|\d{1,4}|[_-])+")  # two-letter words too: By, To
+PIECES = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
+PASSWORDISH = re.compile(r"(?i)^[\w.-]*(?:passw(?:or)?d|passphrase|pass|pwd|pw)[\w.-]*$")
+ENGLISH_END = re.compile(r"(?:tion|sion|able|ible|ment|ness|ing|ed|ly|ive|ous|ful|less|ary|ory|ence|ance)$")
 ENV_SECRET = re.compile(r"(?i)(PASS|PW|SECRET|KEY|TOKEN|CRED|AUTH(?!OR))")
 ENV_NOT_SECRET = {"PWD", "OLDPWD"}  # shell state, not a secret: replacing the folder name everywhere helps nobody
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".next", ".venv", "venv", "__pycache__", "target"}
+
+
+def _wordmade(token):
+    """An identifier made of words: base64ToUint8Array, i18nKey2Value, sumPointsScoredByTeam, createdAt.
+    Most of its letters sit in pieces of 2+ letters with a vowel (or short acronyms); a password or a random
+    run breaks into one-letter and vowel-less bits (Tr0ub4dor3x: Tr, ub, dor, x)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", token or "") or re.fullmatch(r"[A-Za-z]{0,4}[0-9a-fA-F]{16,}", token):
+        return False  # a hex run (ids, keys) is never made of words
+    letters = good = 0
+    for part in re.split(r"[_-]+", token):
+        for p in PIECES.findall(part):
+            if p.isdigit():
+                continue
+            letters += len(p)
+            if (len(p) >= 2 and re.search("[aeiouyAEIOUY]", p)) or (p.isupper() and 2 <= len(p) <= 5):
+                good += len(p)
+    return letters >= 4 and good >= 0.8 * letters
+
+
+def _prose_value_ok(name, value):
+    """`name is value` in a sentence: a word or a word-made identifier is prose, not a secret. A password name
+    with one long run of lowercase letters (db pass is correcthorsebattery) is still taken as a secret."""
+    value = value.rstrip(".!?:)")  # the end of the sentence is not part of it
+    if _wordmade(value) or _plain(value):
+        if PASSWORDISH.match(name) and re.fullmatch(r"[a-z]{12,}", value) and not ENGLISH_END.search(value):
+            return False
+        return _plain(value) or _wordmade(value)
+    return False
 
 
 def _alternations(token):
@@ -179,13 +210,16 @@ def scrub(text, project=None):
                    m.group(3) + "[redacted]", text)
     text = QUOTED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) else
                       "%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(3)), text)
-    text = ASSIGNED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(5)) else
+    text = ASSIGNED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(5)) or
+                        (not re.search("[:=]", m.group(3)) or m.group(3).strip() == "=" and " " in m.group(3))
+                        and _prose_value_ok(m.group(1), m.group(5)) else
                         "%s%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(4), m.group(4)), text)
-    text = SAID.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) or _plain(m.group(4)) else
+    text = SAID.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) or _prose_value_ok(m.group(1), m.group(4)) else
                     "%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(3)), text)
-    text = BLOB.sub(lambda m: m.group(0) if WORDS.fullmatch(m.group(0)) or not re.search("[A-Z]", m.group(0))
+    text = BLOB.sub(lambda m: m.group(0) if _wordmade(m.group(0)) or not re.search("[A-Z]", m.group(0))
                     or not re.search("[a-z]", m.group(0)) else "[redacted]", text)
-    text = STRONG.sub(lambda m: "[redacted]" if _alternations(m.group(0)) >= 4 else m.group(0), text)
+    text = STRONG.sub(lambda m: "[redacted]" if _alternations(m.group(0)) >= 4 and not _wordmade(m.group(0))
+                      else m.group(0), text)
     text = EMAIL.sub("[email]", text)
     text = HOME.sub(lambda m: (m.group(1) or m.group(2) or "") + "~", text)
     return text
