@@ -64,5 +64,15 @@ class SecretIntoMemoryTest(unittest.TestCase):
             self.assertIsNone(self.decide(tool, tool_input)[0], (tool, tool_input))
 
 
+    def test_writing_normal_project_notes_into_claude_md_goes_ahead(self):
+        with open(os.path.join(ROOT, "tests", "unit", "fixtures", "claude-md-lines.md"), encoding="utf-8") as f:
+            notes = f.read()
+        self.assertIsNone(self.decide("Write", {"file_path": "CLAUDE.md", "content": notes})[0])
+        self.assertIsNone(self.decide("Edit", {"file_path": "AGENTS.md", "old_string": "x", "new_string": notes})[0])
+        self.assertIsNone(self.decide("Edit", {"file_path": "CLAUDE.md", "old_string": "x",
+                                               "new_string": "- Auth is handled by NextAuth in src/auth.ts.\n"
+                                                             "- The sort key is createdAt, not id."})[0])
+
+
 if __name__ == "__main__":
     unittest.main()
