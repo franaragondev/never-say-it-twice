@@ -424,7 +424,9 @@ def _grounded(answer, data, user, seen, said, data_text):
         r = checked(a, data, user)
         if not r or _same_block(r, data):
             continue
-        why = untrusted.ungrounded(r["text"], said, data_text, seen.get(r.get("replaces_line"), ""),
+        old = store.find(data, r["replaces"]) if r.get("replaces") else None  # the rule or line it replaces may
+        why = untrusted.ungrounded(r["text"], said, data_text,           # lend its words; nothing else may
+                                   seen.get(r.get("replaces_line"), "") + "\n" + (old["text"] if old else ""),
                                    r["why"] + " " + r["by"])
         if why:
             refused.append(why)  # its words come from project text, not from what the person said
