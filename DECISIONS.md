@@ -40,8 +40,9 @@ blocked 2×, last 2026-12-06`. A why is the person's or the error's, else "not s
 
 ## 2026-12-04 (rev. 12-05) · Enforcement ladder; only checkable rules block; a prohibition denies at once
 Advise → remind at the moment → deny (`PreToolUse`), one step per break; the person correcting the agent counts as one.
-A plain "don't" with a path or command pattern starts at deny, whoever wrote it; preferences climb. **Why:** a deny must
-be predictable; CLAUDE.md advises, hooks enforce. **Considered:** `permissions.deny` (absolute, never expires).
+A plain "don't" whose pattern is all it forbids starts at deny, whoever wrote it; preferences climb; part of a file
+("the column order of export.py") only reminds, never denies. **Why:** a deny must be predictable; an over-block looks
+worse than a miss. **Considered:** `permissions.deny` (absolute, never expires).
 
 ## 2026-12-04 · Blocking reads shell commands for the files they change; only the person lifts a rule
 sed -i, redirects, mv/cp/rm, `git checkout --`, find -exec, xargs count, unless excluded. Our files are denied to Claude;

@@ -216,7 +216,7 @@ def check(project, data, tool, tool_input):
         if any(rule.get("block", {}).values()):
             what = broken(project, rule, files, command)
             if what:
-                if rule["level"] == "deny":
+                if rule["level"] == "deny" and not rule.get("part"):
                     return "deny", deny_message(rule, data, what, project), [(rule, what)]
                 hits.append((rule, what))
     return None, "", hits
@@ -225,7 +225,7 @@ def check(project, data, tool, tool_input):
 def count(data, rule, date=None):
     """One more break; climb the ladder when it is due. Returns the new level if it changed."""
     rule["violations"] = rule.get("violations", 0) + 1
-    up = CLIMB.get(rule["level"])
+    up = None if rule.get("part") else CLIMB.get(rule["level"])
     if up and rule["violations"] >= up[1]:
         rule["level"] = up[0]
         if up[0] == "deny":  # said in our block when the rule is a line of theirs (render.pointer)

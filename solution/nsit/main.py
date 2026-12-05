@@ -159,6 +159,11 @@ def pre_tool_use(hook):
             r = store.find(data, rule["id"])
             if r is None or r.get("status") != "active":
                 continue
+            if r.get("part"):  # the rule forbids part of this file: touching it is no break, only the moment
+                r["reminded"] = r.get("reminded", 0) + 1
+                remind.append("This %s. Rule %s covers part of it: \"%s\" (why: %s; by %s). Leave that part as it "
+                              "is." % (what, r["id"], r["text"], r["why"], r["by"]))
+                continue
             if r["level"] == "remind":
                 r["reminded"] = r.get("reminded", 0) + 1
                 remind.append("This %s, which breaks rule %s: \"%s\" (why: %s; by %s). Unless the person asked "
