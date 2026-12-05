@@ -58,6 +58,10 @@ SECRETS = [
     ("db_pass=Zx81kLmQ2rT9", "Zx81kLmQ2rT9"),
     ("SMTP_PW=hunter22x and SESSION_CRED=abcd1234", "hunter22x"),
     ("SMTP_PW=hunter22x and SESSION_CRED=abcd1234", "abcd1234"),
+    # the staging password said in prose: a digit after a password-type name is a secret, word-made or not
+    ("the password is Hunter2Xyz9", "Hunter2Xyz9"),
+    ("la contraseña es Patata2024x", "Patata2024x"),
+    ("password is qwertyuiop12", "qwertyuiop12"),
 ]
 
 # plain rule text that must come out unchanged

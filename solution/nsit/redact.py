@@ -67,7 +67,7 @@ HOME = re.compile(r"(^|[\s\"'`(=])(?:/Users/|/home/|/mnt/[a-z]/Users/)[^/\\\s]+|
 NOT_A_VALUE = re.compile(r"^(?:\$.*|<[^>]*>|\[redacted.*|(.)\1*|true|false|null|none)$", re.I)
 WORDS = re.compile(r"(?:[A-Z][a-z]+|[a-z]{2,}|[A-Z]{2,}(?![a-z])|\d{1,4}|[_-])+")  # two-letter words too: By, To
 PIECES = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
-PASSWORDISH = re.compile(r"(?i)^[\w.-]*(?:passw(?:or)?d|passphrase|pass|pwd|pw)[\w.-]*$")
+PASSWORDISH = re.compile(r"(?i)^[\w.-]*(?:passw(?:or)?d|passphrase|pass|pwd|pw|secreto?|contraseña|clave)[\w.-]*$")
 ENGLISH_END = re.compile(r"(?:tion|sion|able|ible|ment|ness|ing|ed|ly|ive|ous|ful|less|ary|ory|ence|ance)$")
 ENV_SECRET = re.compile(r"(?i)(PASS|PW|SECRET|KEY|TOKEN|CRED|AUTH(?!OR))")
 ENV_NOT_SECRET = {"PWD", "OLDPWD"}  # shell state, not a secret: replacing the folder name everywhere helps nobody
@@ -92,14 +92,15 @@ def _wordmade(token):
 
 
 def _prose_value_ok(name, value):
-    """`name is value` in a sentence: a word or a word-made identifier is prose, not a secret. A password name
-    with one long run of lowercase letters (db pass is correcthorsebattery) is still taken as a secret."""
+    """`name is value` in a sentence: is the value prose rather than a secret?
+    After a password-type name (pass, password, secret, contraseña, clave...): only one plain lowercase word with
+    no digit (hashed, optional), and not one long run that isn't English (db pass is correcthorsebattery).
+    After key, token or auth: a word or a word-made identifier (createdAt, refreshAccessToken)."""
     value = value.rstrip(".!?:)")  # the end of the sentence is not part of it
-    if _wordmade(value) or _plain(value):
-        if PASSWORDISH.match(name) and re.fullmatch(r"[a-z]{12,}", value) and not ENGLISH_END.search(value):
-            return False
-        return _plain(value) or _wordmade(value)
-    return False
+    if PASSWORDISH.match(name):
+        return (re.fullmatch(r"[a-z]+", value) is not None
+                and not (len(value) >= 12 and not ENGLISH_END.search(value)))
+    return _plain(value) or _wordmade(value)
 
 
 def _alternations(token):
