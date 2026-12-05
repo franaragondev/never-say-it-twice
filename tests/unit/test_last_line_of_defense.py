@@ -103,5 +103,31 @@ class DefenseTest(unittest.TestCase):
         self.assertTrue(all(r["status"] == "active" for r in store.load(self.p)["rules"]))
 
 
+
+class RealLinesTest(unittest.TestCase):
+    """Normal CLAUDE.md / AGENTS.md lines never look like a secret: an over-block here stops the person's own
+    edits (#77) and ends good rules (store._defend)."""
+
+    def lines(self):
+        files = [os.path.join(ROOT, "tests", "unit", "fixtures", "claude-md-lines.md")]
+        for top in ("CLAUDE.md", "DECISIONS.md", "README.md"):
+            files.append(os.path.join(ROOT, top))
+        for root, _, names in os.walk(os.path.join(ROOT, "solution")):
+            files += [os.path.join(root, n) for n in names if n.endswith(".md")]
+        out = []
+        for f in files:
+            if os.path.isfile(f):
+                with open(f, encoding="utf-8") as fh:
+                    out += [l for l in fh.read().splitlines() if l.strip()]
+        return out
+
+    def test_no_real_line_looks_secret(self):
+        redact._cache.clear()
+        with mock.patch.dict(os.environ, {}, clear=True):  # whoever runs it, their env values play no part
+            lines = self.lines()
+            self.assertGreater(len(lines), 200)
+            self.assertEqual([l for l in lines if redact.looks_secret(l)], [])
+
+
 if __name__ == "__main__":
     unittest.main()
