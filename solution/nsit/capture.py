@@ -85,7 +85,9 @@ For each rule:
   of a command, so blocking every edit of that path would also stop changes the person allows.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "".
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
-Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it.
+Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it, never
+translated ("Ojo: a partir de ahora los tests se pasan con `./tareas test`, `make test` ya no existe" -> text "Pasa los
+tests con `./tareas test`, no con `make test`.", why "`make test` ya no existe").
 
 Don't return a rule that one of our rules already says: if the message corrects the agent for breaking one of them
 ("I told you not to", "again?", "no, don't touch that"), put it in broken instead: {"rule": its id, "how": what the agent
