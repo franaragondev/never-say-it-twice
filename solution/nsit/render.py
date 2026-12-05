@@ -23,6 +23,7 @@ START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
 OWNED_PREFIX = "<!-- managed by never-say-it-twice"
 OWNED = OWNED_PREFIX + ": rendered from .claude/nsit/rules.json; hand edits are taken in -->"
+POINTER = "Enforces CLAUDE.md"
 UNTIL = {
     "never": "replaced or removed",
     "branch-merged": "branch {} merged",
@@ -83,6 +84,14 @@ def line(rule):
         rule["id"])
 
 
+def pointer(project, rule):
+    """A line of theirs that climbed to deny: their words stay untouched, so our block says it now blocks
+    ("- Enforces CLAUDE.md L7, blocks since 2026-12-05 after 2 breaks · id: r3"), without repeating it."""
+    n = next((i for i, t in claudemd.user_lines(project) if t.strip() == rule["origin"]["line"]), None)
+    return "- %s%s, blocks since %s after %d breaks · id: %s" % (
+        POINTER, " L%d" % n if n else "", rule["deny_since"], rule.get("deny_after") or 2, rule["id"])
+
+
 def _slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "rules"
 
@@ -98,7 +107,7 @@ def _write(path, content, changed):
     changed.append(path)
 
 
-def _claude_md(project, rules, changed, seen, old, folders=False):
+def _claude_md(project, rules, changed, seen, old, folders=False, pointers=()):
     path = os.path.join(project, "CLAUDE.md")
     try:
         with open(path, encoding="utf-8") as f:
@@ -112,7 +121,7 @@ def _claude_md(project, rules, changed, seen, old, folders=False):
         return  # someone broke our markers by hand: never guess where their text starts
     after = rest.partition(END)[2] if rest else ""
     outside = (before.rstrip("\n") + "\n" + after.lstrip("\n")).strip("\n")
-    if not rules:
+    if not rules and not pointers:
         if START not in text:
             return
         if outside.strip():
@@ -124,7 +133,7 @@ def _claude_md(project, rules, changed, seen, old, folders=False):
     block = "\n".join([START, "## Learned rules",
                        "Kept by never-say-it-twice. %s in .claude/nsit/RULES.md." % (
                            "Folder rules load from .claude/rules/; history" if folders else "History"), ""] +
-                      [line(r) for r in rules] + [END])
+                      [line(r) for r in rules] + [pointer(project, r) for r in pointers] + [END])
     seen["CLAUDE.md"] = {"hash": handedits.digest(block), "ids": [r["id"] for r in rules], "paths": []}
     if START in text:
         new = before + block + after
@@ -212,8 +221,9 @@ def render(project, data):
     changed, seen = [], {}
     act = [r for r in store.active(data) if not r.get("origin")]  # their own lines stay where they wrote them
     folder = [r for r in act if r["where"]["paths"]]
+    climbed = [r for r in store.active(data) if r.get("origin") and r["level"] == "deny" and r.get("deny_since")]
     _claude_md(project, [r for r in act if not r["where"]["paths"]], changed, seen,
-               data.get("rendered") or {}, bool(folder))
+               data.get("rendered") or {}, bool(folder), climbed)
     _rules_dir(project, folder, changed, seen)
     files = {i: f for f, rec in seen.items() for i in rec["ids"]}
     _index(project, data, changed, files)

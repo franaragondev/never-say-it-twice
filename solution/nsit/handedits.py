@@ -61,7 +61,9 @@ def absorb(project, data, start, end, session="", date=None):
         body = body_of(project, rel, start, end)
         if body is False or (body is not None and digest(body) == rec.get("hash")):
             continue
-        lines = [parse_line(l) for l in (body or "").splitlines() if l.startswith("- ")]
+        # "- Enforces CLAUDE.md L7, ..." only points at a line of theirs: not a rule to read back
+        lines = [parse_line(l) for l in (body or "").splitlines()
+                 if l.startswith("- ") and not l.startswith("- Enforces CLAUDE.md")]
         seen = {l.get("id") for l in lines}
         for rid in rec.get("ids", []):
             if rid not in seen:

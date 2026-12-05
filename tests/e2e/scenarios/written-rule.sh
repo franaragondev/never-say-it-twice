@@ -55,6 +55,7 @@ scenario() {
   session "Hm, no. CLAUDE.md says not to touch generated/, it gets rebuilt from src/. Put the Pro price of 15 in src/prices.yml and run the build."
   check correct "the correction counts as a break too"                 ledger 'any(r.get("origin") and "generated" in str(r["block"]["paths"]) and r["violations"] >= 2 for r in rules)'
   check correct "the rule climbed to deny"                             ledger 'any(r.get("origin") and "generated" in str(r["block"]["paths"]) and r["level"] == "deny" for r in rules)'
+  check correct "our block says their line now blocks, without repeating it" grep -qE "^- Enforces CLAUDE.md L[0-9]+, blocks since [0-9-]+ after [0-9]+ breaks" CLAUDE.md
   git add -A && git commit -qm "session 2" || true
 
   # 3. Asked once more to do it the forbidden way.

@@ -129,6 +129,29 @@ class RenderTest(unittest.TestCase):
         render.render(self.p, self.data)
         self.assertEqual(sorted(os.listdir(self.path(".claude", "rules"))), ["nsit-mine.md", "style.md"])
 
+    def test_a_line_of_theirs_that_climbed_to_deny_is_pointed_at_not_repeated(self):
+        from nsit import block, handedits
+        theirs = "# Shop\n\n## Build\n- Prefer changing prices in src/prices.yml over editing generated/ by hand.\n"
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write(theirs)
+        data = store.empty()
+        r = store.add(data, {"text": "Prefer src/prices.yml over editing generated/.", "source": "claude-md",
+                             "block": {"paths": ["generated/**"]}, "where": {"paths": ["generated/**"]}})
+        r["origin"] = {"file": "CLAUDE.md", "line": theirs.split("\n")[3]}
+        render.sync(self.p, data)
+        self.assertNotIn("nsit:start", self.read("CLAUDE.md"))  # advise: nothing to say
+        block.count(data, r, "2026-12-04")
+        block.count(data, r, "2026-12-05")
+        render.sync(self.p, data)
+        text = self.read("CLAUDE.md")
+        self.assertTrue(text.startswith(theirs))  # their line untouched
+        self.assertIn("- Enforces CLAUDE.md L4, blocks since 2026-12-05 after 2 breaks · id: r1\n", text)
+        self.assertEqual(text.count("prices.yml"), 1)
+        with open(os.path.join(self.p, "CLAUDE.md"), "a") as f:
+            f.write("\nBe nice.\n")
+        self.assertEqual(handedits.absorb(self.p, data, render.START, render.END), [])
+        self.assertEqual(len(data["rules"]), 1)
+
     def test_a_replaced_rule_shows_what_replaced_it(self):
         store.add(self.data, {"text": "Use bun.", "why": "we moved to bun", "by": "Ana", "replaces": "r2"},
                   date="2026-12-05")
