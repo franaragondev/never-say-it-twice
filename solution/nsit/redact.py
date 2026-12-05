@@ -93,11 +93,14 @@ def _wordmade(token):
 
 def _prose_value_ok(name, value):
     """`name is value` in a sentence: is the value prose rather than a secret?
-    After a password-type name (pass, password, secret, contraseña, clave...): only one plain lowercase word with
-    no digit (hashed, optional), and not one long run that isn't English (db pass is correcthorsebattery).
+    After a password-type name (pass, password, secret, contraseña, clave...): code (words joined by = . ( or a backtick),
+    or one plain lowercase word with no digit (hashed, optional), not one long non-English run (correcthorsebattery).
     After key, token or auth: a word or a word-made identifier (createdAt, refreshAccessToken)."""
     value = value.rstrip(".!?:)")  # the end of the sentence is not part of it
     if PASSWORDISH.match(name):
+        parts = [p for p in re.split(r"[=./()`]+", value) if p]
+        if re.search(r"[=.(`]", value) and parts and all(_plain(p) or _wordmade(p) for p in parts):
+            return True  # type=password, config.auth.password, getSecret(): code made of words, not a password
         return (re.fullmatch(r"[a-z]+", value) is not None
                 and not (len(value) >= 12 and not ENGLISH_END.search(value)))
     return _plain(value) or _wordmade(value)
