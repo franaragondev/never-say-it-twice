@@ -71,6 +71,7 @@ PLAIN = [
     "Use the author: Marina, and the primary key id.",
     "ssh -p 22 deploy and run npm run build:prod",
     "curl -fsS -u <secret> https://staging.example.com/healthz",  # a placeholder is not a value
+    "curl -H 'Authorization: <secret>' https://api.x.com/v1/items",
 ]
 
 

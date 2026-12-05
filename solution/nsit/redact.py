@@ -44,7 +44,7 @@ SHAPES = [
 ]
 SHAPE = re.compile(r"(?:%s)(?:(?:\\n|\n)[A-Za-z0-9_+/=.-]{6,}(?=\s|$))*" % "|".join("(?:%s)" % s for s in SHAPES))
 BEARER = re.compile(r"\b([Bb]earer\s+)[A-Za-z0-9._~+/=-]{20,}")
-AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*[:=]\s*)(?:(?:basic|bearer|token|digest|negotiate)\s+)?[^\s'\"]+")
+AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*[:=]\s*)(?:(?:basic|bearer|token|digest|negotiate)\s+)?(?!<\w+>)[^\s'\"]+")
 # user:password@host, the password may hold / or @: up to the last @ before a host
 URL_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"/@:]*:[^\s'\"]*@(?=[\w.-]+(?:[:/\s'\"]|$))")
 QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret|"
