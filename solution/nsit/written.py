@@ -159,7 +159,12 @@ def reconcile(project, data, answer, seen, session="", date=None):
             want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part,
                                              level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []
+    here = {line.strip() for line in seen.values()}
     for r in tracked(data):
+        # A line of theirs ends only when it is gone from the file (or the person stopped it with /nsit:forget).
+        # The model not returning it on a re-read ends nothing: the rule keeps what it had.
+        if r["origin"]["line"] not in want and r["origin"]["line"] in here:
+            continue
         if r["origin"]["line"] not in want:
             why = "your CLAUDE.md line changed or was removed"
             if store.end(data, r["id"], why, date):
