@@ -5,8 +5,10 @@ Run at SessionStart, with no model. It looks at two things:
   - the paths our own rules apply to.
 And at two kinds of reference:
   - a path, `scripts/deploy.sh` or docs/setup/: gone only if git shows it was deleted or
-    renamed (that is the proof, and it gives the why: which commit, which day). A path git
-    never had (a build output, "and/or") is never called stale. Without git, paths are left alone;
+    renamed (that is the proof, and it gives the why: which commit, which day), committed or
+    not: an uncommitted git mv / rm, a plain rm of a tracked file, a plain mv (same content under
+    a new untracked name). A path git never had (a build output, "and/or") is never called
+    stale. Without git, paths are left alone. A glob rule follows the folder it lives in;
   - a package.json script, `npm run lint`, `pnpm run e2e`, `npm test`: gone if the project's
     package.json has scripts and this one isn't among them.
 
@@ -50,13 +52,42 @@ def history(project, depth=500):
                "--format=@%h %as", "-n", str(depth))
     if out is None:
         return None
-    gone, sha, date = {}, "", ""
+    gone, sha, date = _uncommitted(project), "", ""
     for l in out.splitlines():
         if l.startswith("@"):
             sha, date = l[1:].split(" ", 1)
         elif l[:1] in "DR" and "\t" in l:
             parts = l.split("\t")
             gone.setdefault(parts[1], (sha, date, parts[2] if l[0] == "R" and len(parts) > 2 else None))
+    return gone
+
+
+UNCOMMITTED = "your uncommitted changes"
+
+
+def _uncommitted(project):
+    """{old path: (UNCOMMITTED, today, new path or None)} for files git tracks that are gone from the working tree
+    now: a `git mv` or `git rm` not yet committed, a plain `rm`, or a plain `mv` (the new file is untracked but has
+    the same content). A path git never had is still never ours to call gone."""
+    out = _git(project, "diff", "HEAD", "--relative", "-M", "--diff-filter=DR", "--name-status")
+    if not out:
+        return {}
+    today = store.today()
+    gone, deleted = {}, []
+    for l in out.splitlines():
+        parts = l.split("\t")
+        if l[:1] == "R" and len(parts) > 2:
+            gone[parts[1]] = (UNCOMMITTED, today, parts[2])
+        elif l[:1] == "D" and len(parts) > 1:
+            deleted.append(parts[1])
+    if deleted:  # a plain mv: same content under a new, untracked name
+        new = (_git(project, "ls-files", "--others", "--exclude-standard") or "").splitlines()[:200]
+        blobs = {}
+        if new:
+            hashed = _git(project, "hash-object", "--", *new) or ""
+            blobs = dict(zip(hashed.splitlines(), new))
+        for d in deleted:
+            gone[d] = (UNCOMMITTED, today, blobs.get((_git(project, "rev-parse", "HEAD:" + d) or "").strip()))
     return gone
 
 
@@ -173,8 +204,10 @@ def check_rules(project, data, gone):
     plan = []
     for r in store.active(data):
         for p in dict.fromkeys(r["where"]["paths"] + r["block"]["paths"]):
-            if GLOB & set(p):
-                continue
+            if GLOB & set(p):  # a glob follows the folder it lives in: generated/** -> generated
+                p = p[:min(p.index(c) for c in GLOB if c in p)].rsplit("/", 1)[0] if "/" in p else ""
+                if not p or GLOB & set(p):
+                    continue
             st = path_state(project, p, gone)
             if st:
                 plan.append((r, st[0], st[1], p.rstrip("/")))
@@ -206,7 +239,8 @@ def apply(project, data, date=None):
     for r, why, new, old in rules:
         if new:
             for field in ("where", "block"):
-                r[field]["paths"] = [new if p.rstrip("/") == old else p for p in r[field]["paths"]]
+                r[field]["paths"] = [new if p.rstrip("/") == old else new.rstrip("/") + p[len(old):]
+                                     if p.startswith(old + "/") else p for p in r[field]["paths"]]
             r["text"] = r["text"].replace(old, new)
             events.append(("moved", r, why))
         elif store.end(data, r["id"], why, date):

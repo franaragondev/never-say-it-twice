@@ -67,9 +67,9 @@ with why. A replacement stays project-wide; "instead of Y" watches Y. **Why:** `
 the contradiction scored against. **Considered:** never touching their lines; matching quotes; narrowing scope.
 
 ## 2026-12-04 · Stale means proven gone: git for paths, package.json for scripts
-No model: a path is gone only if git shows it deleted or renamed (names commit and day). Renamed → rewritten in place;
-all gone → removed; partly gone or in a code block → flagged. **Why:** a guess would delete good lines.
-**Considered:** "file missing" alone (build output).
+No model: a path is gone only if git shows it deleted or renamed, committed or not (names commit and day); a glob
+follows its folder. Renamed → rewritten in place; all gone → removed; partly gone or in a code block → flagged.
+**Why:** a guess would delete good lines. **Considered:** "file missing" alone (a build output git never had).
 
 ## 2026-12-04 (rev. 12-05) · Learn from failures at Stop; one that keeps failing becomes an instruction
 Failed calls, or exit-0 calls with an error line, go to haiku with what worked after; the fix must be one of those and
