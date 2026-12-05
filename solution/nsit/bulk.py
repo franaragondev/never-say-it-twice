@@ -1,11 +1,41 @@
 """Bulk operations: commands that change many files at once without naming them. Each answers the question
 "which files would this really change?", so a protected file is denied only when it is reached:
   git checkout/restore . , stash, reset --hard, clean, apply: git says which files (dirty, untracked, the diff
-    against a named commit, the files in a patch); switching branch doesn't count.
+    against a named commit, the files in a patch); switching branch doesn't count;
+  formatters (prettier, eslint --fix, black, ruff, isort, gofmt, rustfmt, biome...), run directly, through
+    npx/pnpm/yarn/bunx/uvx/python -m, or as an npm script: the files under the paths given, of the types the tool
+    rewrites, minus what the command or an ignore file leaves out.
 """
+import fnmatch
+import glob
+import json
 import os
 import re
+import shlex
 import subprocess
+
+RUNNERS = {"npx", "bunx", "uvx", "pipx"}
+JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"}
+WEB = JS | {".json", ".css", ".scss", ".less", ".html", ".md", ".mdx", ".yaml", ".yml", ".graphql", ".hbs"}
+PY = {".py", ".pyi"}
+# tool: (extensions it rewrites, does it write? given its arguments, paths when none are given)
+FORMATTERS = {
+    "prettier": (WEB, lambda a: "--write" in a or "-w" in a, []),
+    "eslint": (JS, lambda a: "--fix" in a, ["."]),
+    "biome": (JS | {".json", ".css"}, lambda a: "--write" in a or "--apply" in a or "--fix" in a, ["."]),
+    "black": (PY, lambda a: not {"--check", "--diff"} & set(a), []),
+    "ruff": (PY, lambda a: a[:1] == ["format"] and not {"--check", "--diff"} & set(a) or "--fix" in a, ["."]),
+    "isort": (PY, lambda a: not {"--check", "--check-only", "-c", "--diff"} & set(a), []),
+    "autopep8": (PY, lambda a: "-i" in a or "--in-place" in a, []),
+    "gofmt": ({".go"}, lambda a: "-w" in a, []),
+    "rustfmt": ({".rs"}, lambda a: "--check" not in a, []),
+    "stylelint": ({".css", ".scss", ".less"}, lambda a: "--fix" in a, []),
+}
+TAKES_VALUE = {"--ignore-path", "--config", "-c", "--ignore-pattern", "--exclude", "--extend-exclude", "--ext",
+               "--line-length", "-l", "--parser", "--plugin", "--cache-location", "--target-version", "-t",
+               "--stdin-filename", "--rule", "--log-level", "--config-path"}
+IGNORE_FILES = {"prettier": ".prettierignore", "eslint": ".eslintignore"}
+
 
 _seen = {}
 
@@ -98,4 +128,109 @@ def _expand(paths):
                 out += [os.path.join(root, f) for f in files]
         else:
             out.append(p)
+    return out
+
+
+def _tool(verb, args):
+    """(formatter name, its arguments) behind runners: npx prettier, pnpm exec prettier, python -m black..."""
+    while True:
+        if verb in RUNNERS or verb in ("pnpm", "yarn", "bun") and args[:1] in (["exec"], ["dlx"], ["x"]):
+            args = args[1:] if verb not in RUNNERS else args
+            args = [a for a in args if a not in ("--yes", "-y")]
+        elif verb in ("python", "python3") and args[:1] == ["-m"]:
+            args = args[1:]
+        elif verb in ("poetry", "uv", "pipenv") and args[:1] == ["run"]:
+            args = args[1:]
+        else:
+            return verb, args
+        if not args:
+            return "", []
+        verb, args = os.path.basename(args[0]), args[1:]
+        verb = verb.split("@")[0] if not verb.startswith("@") else verb.split("/")[-1].split("@")[0]
+
+
+def _script(cwd, verb, args):
+    """The command line of `npm run x`, `pnpm x`, `yarn x`, or None."""
+    if verb not in ("npm", "pnpm", "yarn", "bun"):
+        return None
+    if args[:1] in (["run"], ["run-script"]):
+        args = args[1:]
+    elif verb == "npm" or not args:
+        return None
+    here = cwd
+    while True:
+        try:
+            with open(os.path.join(here, "package.json"), encoding="utf-8") as f:
+                return (json.load(f).get("scripts") or {}).get(args[0]) if args else None
+        except (OSError, ValueError):
+            pass
+        up = os.path.dirname(here)
+        if up == here:
+            return None
+        here = up
+
+
+def _files_under(cwd, path):
+    full = os.path.join(cwd, path)
+    if os.path.isfile(full):
+        return [full]
+    out = _git(cwd, "ls-files", "-z", "-co", "--exclude-standard", "--", path)
+    if out is not None:
+        return [os.path.join(cwd, f) for f in out.split("\0") if f]
+    found = []
+    for root, dirs, files in os.walk(full):
+        dirs[:] = [d for d in dirs if d not in {".git", "node_modules", "dist", "build", ".next", ".venv"}]
+        found += [os.path.join(root, f) for f in files]
+    return found
+
+
+def formatter_reach(cwd, verb, args, depth=0):
+    """Absolute paths a formatter would rewrite, or None when this isn't one."""
+    line = _script(cwd, verb, args)
+    if line is not None:
+        if depth:
+            return None
+        out = []
+        for part in re.split(r"&&|\|\||;", line):
+            try:
+                words = shlex.split(part)
+            except ValueError:
+                continue
+            if words:
+                out += formatter_reach(cwd, os.path.basename(words[0]), words[1:], depth + 1) or []
+        return out
+    tool, args = _tool(verb, args)
+    if tool not in FORMATTERS:
+        return None
+    exts, writes, default = FORMATTERS[tool]
+    if not writes(args):
+        return []
+    paths, negated, skip = [], [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in TAKES_VALUE:
+            skip = True
+        elif a.startswith("!"):
+            negated.append(a[1:])
+        elif not a.startswith("-") and not (tool == "ruff" and a in ("format", "check")) and \
+                not (tool == "biome" and a in ("format", "check", "lint")):
+            paths.append(a)
+    ignore = []
+    name = IGNORE_FILES.get(tool)
+    if name:
+        try:
+            with open(os.path.join(cwd, name), encoding="utf-8") as f:
+                ignore = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+        except OSError:
+            pass
+    out = []
+    for path in paths or default:
+        for p in (glob.glob(os.path.join(cwd, path), recursive=True) if set("*?[") & set(path) else [path]):
+            for f in _files_under(cwd, p):
+                r = os.path.relpath(f, cwd)
+                if os.path.splitext(f)[1] in exts and not any(
+                        fnmatch.fnmatch(r, g) or r.startswith(g.rstrip("/") + "/") for g in negated + ignore):
+                    out.append(f)
     return out

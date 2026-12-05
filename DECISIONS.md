@@ -46,7 +46,8 @@ worse than a miss. **Considered:** `permissions.deny` (absolute, never expires).
 
 ## 2026-12-04 · Blocking reads shell commands for the files they change; only the person lifts a rule
 sed -i, redirects, mv/rm (of a folder too), `git checkout --`, find -exec, xargs count, unless excluded; cp only for its
-destination. Claude can't lift a rule: our files, our block in CLAUDE.md, their tracked lines, our scripts and
+destination. Bulk git commands and formatters count only for the files they would really change (git says which;
+a formatter's paths, file types and ignores). Claude can't lift a rule: our files, our block in CLAUDE.md, their tracked lines, our scripts and
 `/nsit:forget` (no model invocation) are denied to it; the person's `/nsit:forget` runs our script directly. **Why:**
 "any way you can", and the agent can't argue a rule away. **Considered:** only Edit/Write; a full shell parser.
 

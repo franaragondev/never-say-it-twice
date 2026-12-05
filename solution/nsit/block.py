@@ -200,7 +200,7 @@ def _excluded(command, path):
                      command) is not None
 
 
-def touched(project, command, globs):
+def touched(project, command, globs, formatters=True):
     """The protected files (matching globs) that this shell command may change.
     Each simple command is read on its own: `sh build.sh && cat generated/x.json` writes nothing we know of."""
     literal = [g for g in globs if not set("*?[") & set(g)]
@@ -211,7 +211,8 @@ def touched(project, command, globs):
             cwd = os.path.join(cwd, cd)
             continue
         verb, args = _program(seg)
-        reach = reach_of.git_reach(cwd, args) if verb == "git" else None
+        reach = reach_of.git_reach(cwd, args) if verb == "git" else \
+            reach_of.formatter_reach(cwd, verb, args) if formatters else None
         for f in reach or []:
             p = rel(project, f)
             out += [p] if p and matches(p, globs) else []
@@ -350,8 +351,8 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
         return LIFT % "it runs the forget command"
     if files is None and any(_runs_ours(seg) for seg in _segments(command)):
         return LIFT % "it runs never-say-it-twice itself"
-    # deleting or restoring our files in bulk (git clean, stash -u, checkout .) lifts rules too
-    hit = [f for f in files if matches(f, OURS)] if files is not None else touched(project, command, OURS)
+    # reformatting our files lifts nothing; deleting or restoring them (git clean, stash -u, checkout) does
+    hit = [f for f in files if matches(f, OURS)] if files is not None else touched(project, command, OURS, False)
     if hit:
         named = files is not None or all(os.path.basename(f) in command for f in hit)
         return LIFT % ("it changes " + ", ".join(hit) + ("" if named else
@@ -359,7 +360,7 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
     kept = _kept_files(project, data or store.empty())
     if files is None:
         appends = re.sub(r">>\s*\S+", "", command)  # adding lines at the end changes nothing we hold
-        hit = [f for f in touched(project, appends, list(kept)) if _holds(project, f, kept[f])]
+        hit = [f for f in touched(project, appends, list(kept), False) if _holds(project, f, kept[f])]
         return LIFT % ("it rewrites %s from the shell" % ", ".join(hit)) if hit else None
     for f in files:
         if f not in kept:
