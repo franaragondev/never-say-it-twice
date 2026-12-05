@@ -196,6 +196,18 @@ class ExtractTest(unittest.TestCase):
         self.assertIn("Always use token [redacted: API_TOKEN] for staging", sent)
         self.assertNotIn("Zq81-Mw2-kk", sent)
 
+    def test_a_translated_replacement_may_reuse_the_words_of_the_rule_it_replaces(self):
+        data = store.empty()
+        feet = store.add(data, {"text": "Export tide heights in feet, rounded to two decimals, for the harbour office.",
+                                "where": {"paths": ["pages/pricing.html"]}})
+        self.model_says([dict(FREEZE, text="Export tide heights in metres for the harbour office.", why="", by="Dana",
+                              paths=["pages/pricing.html"], prohibits=False, block_paths=[], until_kind="never",
+                              until_value="", until_text="", replaces_rule=feet["id"])])
+        rules = capture.extract(self.p, {"prompt": "Cambio de planes: la oficina del puerto ya ha pasado al sistema "
+                                                   "métrico, las alturas van en metros."}, data)[0]
+        self.assertEqual([(r["text"], r["replaces"]) for r in rules],
+                         [("Export tide heights in metres for the harbour office.", feet["id"])])
+
     def test_recent_turns_are_read_from_the_transcript(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
         with open(t, "w") as f:
