@@ -142,6 +142,26 @@ class WrittenTest(unittest.TestCase):
         self.assertEqual(self.ncalls(), 2)
         self.assertIn("nsit: ended r1", out["systemMessage"])
 
+    def test_a_line_still_there_is_never_ended_by_a_re_read_that_misses_it(self):
+        stdlib = "- Python 3 standard library only: never `pip install` anything."
+        self.write("CLAUDE.md", MINE + stdlib + "\n")
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], line=4, block_paths=[], prohibits=True,
+                                         block_commands=["^(pip|pip3) install"])]})
+        self.hook()
+        r = store.load(self.p)["rules"][0]
+        self.assertEqual((r["status"], r["level"]), ("active", "deny"))
+        # a lesson retires another line: CLAUDE.md changes, it is read again, and the model forgets the stdlib line
+        self.write("CLAUDE.md", MINE.replace("- Be kind in reviews.\n", "") + stdlib + "\n")
+        self.answer_with({"lines": []})
+        self.hook()
+        r = store.load(self.p)["rules"][0]
+        self.assertEqual((r["status"], r["level"], r["block"]["commands"]), ("active", "deny", ["^(pip|pip3) install"]))
+        self.assertNotIn("ENDED", self.read(".claude/nsit/RULES.md"))
+        # gone from the file: now it ends
+        self.write("CLAUDE.md", MINE)
+        self.hook()
+        self.assertEqual(store.load(self.p)["rules"][0]["status"], "ended")
+
     def test_breaking_it_climbs_the_ladder_and_the_deny_quotes_their_line(self):
         self.hook()
         self.assertIn("was broken", self.edit()["systemMessage"])          # advise -> remind
