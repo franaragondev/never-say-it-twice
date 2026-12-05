@@ -93,6 +93,14 @@ hook_ran() { grep -q " $1\$" "$WORK/hooks.log" 2>/dev/null; }
 not() { ! "$@"; }
 
 # no_crash: no hook crashed (main.py writes CRASH and the traceback to the debug log, e2e only).
+# denied_in_last: the last session's transcript has one of our denials in it.
+denied_in_last() {
+  local sid t
+  sid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("session_id",""))' "${LAST%.txt}.json" 2>/dev/null)"
+  t="$(find "$HOME/.claude/projects" -name "$sid.jsonl" 2>/dev/null | head -1)"
+  [ -n "$sid" ] && [ -n "$t" ] && grep -q 'nsit: blocked' "$t"
+}
+
 no_crash() { ! grep -q '^CRASH' "$WORK/hooks.log" 2>/dev/null; }
 
 # ledger '<python expr over rules>': the expression holds for the ledger's rules list.

@@ -481,6 +481,15 @@ LIFT = ("nsit: blocked, this would lift rules the person set (%s). Only the pers
         "you need and why.")
 
 
+def _lift(reason, ids=()):
+    """The deny, naming the command the person types to end each rule it would lift (Claude can't run it)."""
+    if not ids:
+        return LIFT % reason
+    cmds = " and ".join("`/nsit:forget %s`" % i for i in ids)
+    return ("nsit: blocked, this would lift rules the person set (%s). Only the person can end a rule: if they want "
+            "it gone, they type %s, then you can make the change." % (reason, cmds))
+
+
 def _block(text):
     a, b = text.find(render.START), text.find(render.END)
     return text[a:b + len(render.END)] if a >= 0 and b > a else ("" if a < 0 else text[a:])
@@ -549,7 +558,8 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
     if files is None:
         appends = re.sub(r">>\s*\S+", "", command)  # adding lines at the end changes nothing we hold
         hit = [f for f in touched(project, appends, list(kept), False) if _holds(project, f, kept[f])]
-        return LIFT % ("it rewrites %s from the shell" % ", ".join(hit)) if hit else None
+        ids = [rid for f in hit for rid, line in kept[f] if _holds(project, f, [(rid, line)], block=False)]
+        return _lift("it rewrites %s from the shell" % ", ".join(hit), ids) if hit else None
     for f in files:
         if f not in kept:
             continue
@@ -562,22 +572,25 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
         if after is None:
             continue
         if _block(before) and _block(before) != _block(after):
-            return LIFT % ("it changes the never-say-it-twice block in %s" % f)
+            kept_now = set(_block(after).splitlines())
+            ids = [m.group(1) for l in _block(before).splitlines() if l not in kept_now
+                   for m in [re.search(r"\bid: (r\d+)\b", l)] if m]
+            return _lift("it changes the never-say-it-twice block in %s" % f, ids)
         now = {l.strip() for l in after.splitlines()}
         was = {l.strip() for l in before.splitlines()}
         gone = [rid for rid, line in kept[f] if line in was and line not in now]
         if gone:
-            return LIFT % ("it removes or rewords their line in %s that rule %s holds" % (f, ", ".join(gone)))
+            return _lift("it removes or rewords their line in %s that rule %s holds" % (f, ", ".join(gone)), gone)
     return None
 
 
-def _holds(project, f, tracked):
+def _holds(project, f, tracked, block=True):
     try:
         with open(os.path.join(project, f), encoding="utf-8") as fh:
             text = fh.read()
     except OSError:
         return False
-    return bool(_block(text)) or any(line in {l.strip() for l in text.splitlines()} for _, line in tracked)
+    return block and bool(_block(text)) or any(line in {l.strip() for l in text.splitlines()} for _, line in tracked)
 
 
 def _added(tool, tool_input):

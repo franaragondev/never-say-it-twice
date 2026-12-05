@@ -62,6 +62,21 @@ class CannotLiftTest(unittest.TestCase):
             self.assertEqual(self.decide("Edit", {"file_path": "CLAUDE.md", "old_string": THEIRS + "\n",
                                                   "new_string": new})[0], "deny", new)
 
+    def test_the_deny_gives_the_person_the_exact_command_to_end_the_rule(self):
+        tracked = self.data["rules"][2]["id"]
+        cases = [
+            (("Edit", {"file_path": "CLAUDE.md", "old_string": THEIRS, "new_string": "- Any dependency is fine."}),
+             [tracked]),
+            (("Bash", {"command": "sed -i '' '/standard library/d' CLAUDE.md"}), [tracked]),
+            (("Edit", {"file_path": "CLAUDE.md", "old_string": self.block_line() + "\n", "new_string": ""}), [self.rid]),
+        ]
+        for (tool, ti), ids in cases:
+            decision, message = self.decide(tool, ti)
+            self.assertEqual(decision, "deny", ti)
+            for rid in ids:
+                self.assertIn("`/nsit:forget %s`" % rid, message, ti)
+            self.assertNotIn("/nsit:forget %s`" % self.data["rules"][1]["id"], message, ti)  # only the rules it ends
+
     def test_their_other_lines_and_new_lines_can_still_be_edited(self):
         for tool, ti in [
             ("Edit", {"file_path": "CLAUDE.md", "old_string": "- Use tabs.", "new_string": "- Use tabs, width 4."}),
