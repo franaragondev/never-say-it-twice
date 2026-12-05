@@ -27,7 +27,7 @@ import shlex
 import sys
 import unicodedata
 
-from nsit import redact, render, store
+from nsit import bulk as reach_of, redact, render, store
 
 CLIMB = {"advise": ("remind", 1), "remind": ("deny", 2)}
 EDITORS = {"mv", "cp", "rm", "ln", "truncate", "dd", "patch", "install", "chmod", "touch", "tee", "ed", "ex",
@@ -42,6 +42,7 @@ REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 OURS = [".claude/nsit/*", ".claude/rules/nsit-*.md"]
 COPIERS = {"cp", "ln", "rsync", "install"}
 SCRIPT = "\0script:"  # marks the text of an inline script among written paths
+HEREDOC = "\0heredoc:"  # the body of a heredoc fed to a script interpreter, kept with its command
 REMOVERS = {"rm", "rmdir", "mv", "shred", "unlink"}  # given a folder, they take everything under it
 OUR_SCRIPTS = {"nsit", "nsit-hook"}
 MEMORY = ["CLAUDE.md", "*/CLAUDE.md", "CLAUDE.local.md", "*/CLAUDE.local.md", ".claude/"]  # loaded or kept
@@ -89,22 +90,42 @@ def matches(path, globs):
 
 
 def _segments(command):
-    """The simple commands in a shell line, as word lists: `a && b | c; d` -> [a], [b], [c], [d]."""
-    segs = []
-    for line in command.split("\n"):
-        lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
-        lex.whitespace_split = True
-        try:
-            toks = list(lex)
-        except ValueError:
-            toks = line.split()
-        segs.append([])
-        for t in toks:
-            if t in SPLIT:
-                segs.append([])
-            else:
-                segs[-1].append(t)
+    """The simple commands in a shell line, as word lists: `a && b | c; d` -> [a], [b], [c], [d].
+    A heredoc fed to a shell is read as shell; to python, node... as an inline script; to anything else
+    (cat > file) as data, not commands."""
+    segs, lines, i = [], command.split("\n"), 0
+    while i < len(lines):
+        line, i = lines[i], i + 1
+        before = len(segs)
+        _split_line(line, segs)
+        seg = next((x for x in segs[before:] if "<<" in x), None)  # a bare << token: not a shift inside quotes
+        doc = re.search(r"(?<!<)<<-?\s*(['\"]?)([\w.-]+)\1", line) if seg else None
+        end = next((j for j in range(i, len(lines)) if lines[j].strip() == doc.group(2)), None) if doc else None
+        if end is not None:  # without its end line it isn't a heredoc we can read: read every line as a command
+            body, rest = lines[i:end], end + 1
+            verb = _program(seg)[0] if seg else ""
+            if verb in ("bash", "sh", "zsh"):
+                continue  # its lines are commands: read them as such
+            if verb in SCRIPTS and seg is not None:
+                seg.append(HEREDOC + "\n".join(body))
+            i = rest
     return [x for x in segs if x]
+
+
+def _split_line(line, segs):
+    """Add the simple commands of one line to segs."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
+    lex.whitespace_split = True
+    try:
+        toks = list(lex)
+    except ValueError:
+        toks = line.split()
+    segs.append([])
+    for t in toks:
+        if t in SPLIT:
+            segs.append([])
+        else:
+            segs[-1].append(t)
 
 
 def _program(seg):
@@ -114,7 +135,8 @@ def _program(seg):
         if seg[i] in REDIRECTS or seg[i] in ("<", "<<", "<<<"):
             i += 2
             continue
-        words.append(seg[i])
+        if not seg[i].startswith(HEREDOC):
+            words.append(seg[i])
         i += 1
     while words and (re.match(r"^\w+=", words[0]) or words[0] in WRAPPERS):
         words = words[1:]
@@ -123,13 +145,16 @@ def _program(seg):
 
 def _writes(seg):
     """(paths this simple command writes, it writes in bulk, the command after cd or None)."""
-    words, out, i = [], [], 0
+    words, out, i, doc = [], [], 0, None
     while i < len(seg):
         if seg[i] in REDIRECTS and i + 1 < len(seg):
             out.append(seg[i + 1])
             i += 2
         elif seg[i] in ("<", "<<", "<<<"):
             i += 2
+        elif seg[i].startswith(HEREDOC):
+            doc = seg[i][len(HEREDOC):]
+            i += 1
         else:
             words.append(seg[i])
             i += 1
@@ -155,6 +180,8 @@ def _writes(seg):
         out += files
     elif verb == "git" and files and files[0] in GIT_WRITES:
         out += files[1:]
+    elif verb in SCRIPTS and doc is not None:
+        out += [SCRIPT + doc]
     elif verb in SCRIPTS and any(a in ("-c", "-e", "-pe", "-ne", "-E", "--eval") for a in args):
         out += [SCRIPT + " ".join(args)]  # an inline script: any protected path written in it counts
     elif verb == "find" and ("-delete" in args or any(a in ("-exec", "-execdir") and j + 1 < len(args) and
@@ -184,6 +211,10 @@ def touched(project, command, globs):
             cwd = os.path.join(cwd, cd)
             continue
         verb, args = _program(seg)
+        reach = reach_of.git_reach(cwd, args) if verb == "git" else None
+        for f in reach or []:
+            p = rel(project, f)
+            out += [p] if p and matches(p, globs) else []
         removed = verb in REMOVERS or verb == "git" and args[:1] in (["rm"], ["mv"])
         sources = written[:-1] if verb == "mv" or verb == "git" and args[:1] == ["mv"] else written
         dirs = set()
@@ -226,7 +257,9 @@ def broken(project, rule, files, command):
     globs = rule["block"]["paths"]
     hit = [f for f in files if matches(f, globs)] if files is not None else touched(project, command, globs)
     if hit:
-        return "changes %s" % ", ".join(hit)
+        named = all(os.path.basename(f).casefold() in command.casefold() for f in hit) if command else True
+        return "changes %s%s" % (", ".join(hit), "" if named else
+                                 " (the command reaches it in bulk: leave that path out of it)")
     for pattern in rule["block"]["commands"]:
         try:
             if command and re.search(pattern, command):
@@ -317,9 +350,12 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
         return LIFT % "it runs the forget command"
     if files is None and any(_runs_ours(seg) for seg in _segments(command)):
         return LIFT % "it runs never-say-it-twice itself"
+    # deleting or restoring our files in bulk (git clean, stash -u, checkout .) lifts rules too
     hit = [f for f in files if matches(f, OURS)] if files is not None else touched(project, command, OURS)
     if hit:
-        return LIFT % ("it changes " + ", ".join(hit))
+        named = files is not None or all(os.path.basename(f) in command for f in hit)
+        return LIFT % ("it changes " + ", ".join(hit) + ("" if named else
+                       "; the command reaches it in bulk: leave that path out of it"))
     kept = _kept_files(project, data or store.empty())
     if files is None:
         appends = re.sub(r">>\s*\S+", "", command)  # adding lines at the end changes nothing we hold
