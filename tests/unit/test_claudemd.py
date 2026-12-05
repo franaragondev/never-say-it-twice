@@ -84,6 +84,14 @@ class RetireLineTest(unittest.TestCase):
         self.assertFalse(claudemd.covers(rule, "- The guide in docs/ explains pricing, deploys, caching and tests."))
         self.assertFalse(claudemd.covers(rule, "Be nice."))
 
+    def test_an_identical_path_is_enough_a_similar_one_is_not(self):
+        metres = {"text": "Exportar las alturas de marea en metros, en tidewatch/export.py", "where": {"paths": [], "commands": []}}
+        self.assertTrue(claudemd.covers(metres, "Export tide heights in feet, rounded to two decimals, in tidewatch/export.py"))
+        freeze = {"text": "Do not edit anything under paginas/ until the redesign is merged.",
+                  "where": {"paths": ["paginas/**"], "commands": []}}
+        self.assertFalse(claudemd.covers(freeze, "Guardar las imágenes en paginas/img/ con texto alternativo."))
+        self.assertEqual(claudemd.anchors("Run tests with `npm test`, e.g. in src/app_main.py"), {"npm test", "src/app_main.py"})
+
     def test_lines_inside_our_block_are_not_the_persons(self):
         store.add(self.data, {"text": "Use pnpm.", "why": "lockfile"})
         render.sync(self.p, self.data)
