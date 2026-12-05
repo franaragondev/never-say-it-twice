@@ -72,6 +72,19 @@ PLAIN = [
     "ssh -p 22 deploy and run npm run build:prod",
     "curl -fsS -u <secret> https://staging.example.com/healthz",  # a placeholder is not a value
     "curl -H 'Authorization: <secret>' https://api.x.com/v1/items",
+    # prose that names auth, key, token or pass and identifiers made of words (reported on #77)
+    "Auth is handled by NextAuth in src/auth.ts.",
+    "The sort key is createdAt, not id.",
+    "Use base64ToUint8Array from lib/encoding.ts.",
+    "Token is refreshed by refreshAccessToken in lib/session.ts.",
+    "Call useQueryClient2Provider3Hook only once.",
+    "Look up labels with i18nKey2Value, never by hand.",
+    "Points are summed in sumPointsScoredByTeam in lib/standings.ts.",
+    "The primary key is id and the cache key is userId2Locale.",
+    "Password is hashed with bcrypt in src/auth/hash.ts.",
+    "The API key is read from process.env.API_KEY, never hardcoded.",
+    "Auth tokens live in httpOnly cookies; the session token is rotated hourly.",
+    "Pass is optional for guests.",
 ]
 
 
