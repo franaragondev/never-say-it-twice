@@ -49,8 +49,8 @@ AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*[:=]\s*)(?:(?:basic|bearer|tok
 URL_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"/@:]*:[^\s'\"]*@(?=[\w.-]+(?:[:/\s'\"]|$))")
 QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret|"
                    r"client[_-]?secret|code)=)[^&\s'\"#]+")
-CLI = re.compile(r"(?i)\b((?:curl|wget|http)\b[^\n]*?\s(?:-u|--user)[\s=]+)(['\"]?)[^\s'\"]+\2|"
-                 r"\b((?:mysql\w*|mariadb\w*)\b[^\n]*?\s-p)(?=\S)\S+")
+CLI = re.compile(r"(?i)\b((?:curl|wget|http)\b[^\n]*?\s(?:-u|--user)[\s=]+)(['\"]?)(?!<\w+>)[^\s'\"]+\2|"
+                 r"\b((?:mysql\w*|mariadb\w*)\b[^\n]*?\s-p)(?=\S)(?!<\w+>)\S+")
 SECRET_NAME = (r"[\w.-]*(?:passw(?:or)?d|passphrase|pass|pwd|pw|secret|token|api[_-]?key|apikey|access[_-]?key|"
                r"private[_-]?key|accountkey|key|credentials?|creds?|auth(?!or)|authorization)[\w.-]*")
 QUOTED = re.compile(r"(?i)\b(%s)([\"']?\s*[:=]\s*)([\"'])((?:(?!\3)[^\n]){1,200})\3" % SECRET_NAME)

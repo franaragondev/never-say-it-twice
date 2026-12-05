@@ -70,6 +70,7 @@ PLAIN = [
     "The UTF8Decoder in lib/Vue3Router.ts handles it; commit 8f3a9b2c1d4e5f60718293a4b5c6d7e8f9a0b1c2.",
     "Use the author: Marina, and the primary key id.",
     "ssh -p 22 deploy and run npm run build:prod",
+    "curl -fsS -u <secret> https://staging.example.com/healthz",  # a placeholder is not a value
 ]
 
 
