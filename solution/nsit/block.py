@@ -228,6 +228,8 @@ def count(data, rule, date=None):
     up = CLIMB.get(rule["level"])
     if up and rule["violations"] >= up[1]:
         rule["level"] = up[0]
+        if up[0] == "deny":  # said in our block when the rule is a line of theirs (render.pointer)
+            rule["deny_since"], rule["deny_after"] = date or store.today(), rule["violations"]
         return up[0]
     return None
 
