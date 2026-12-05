@@ -29,7 +29,8 @@ block_paths (project globs, like "generated/**" or "pages/pricing.html") and blo
 "^npm publish"), and when it ends (until_kind: never, branch-merged, tag, file-exists, file-absent, date; until_value;
 until_text in words, "" if never), and why: the reason the line or its section states, in their words, or "" when
 none is stated (never make one up), and prohibits: true when the line plainly forbids it ("never", "don't", "do not",
-"no"), false for a preference ("prefer", "use X"). Skip advice, style and anything a path or a command can't check.
+"no"), false for a preference ("prefer", "use X"), and covers_all: true only when block_paths/block_commands are
+exactly what it forbids, false when it forbids only part of a file (a section, a function, some lines). Skip advice, style and anything a path or a command can't check.
 Return {"lines": []} when there are none."""
 SCHEMA = {
     "type": "object",
@@ -40,9 +41,10 @@ SCHEMA = {
                        "block_commands": {"type": "array", "items": {"type": "string"}},
                        "until_kind": {"enum": list(capture.UNTIL)},
                        "until_value": {"type": "string"}, "until_text": {"type": "string"},
-                       "why": {"type": "string"}, "prohibits": {"type": "boolean"}},
+                       "why": {"type": "string"}, "prohibits": {"type": "boolean"},
+                       "covers_all": {"type": "boolean"}},
         "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text", "why",
-                     "prohibits"]}}},
+                     "prohibits", "covers_all"]}}},
     "required": ["lines"],
 }
 
@@ -152,7 +154,10 @@ def reconcile(project, data, answer, seen, session="", date=None):
             continue  # a pattern the line itself doesn't name
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
             forbids = item.get("prohibits") is True and bool(NEGATION.search(seen[n]))
-            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), level="deny" if forbids else "advise"))
+            # a prohibition of part of a file: remind when it's edited, never deny (preferences climb as before)
+            part = forbids and item.get("covers_all") is not True
+            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part,
+                                             level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []
     for r in tracked(data):
         if r["origin"]["line"] not in want:

@@ -11,7 +11,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RULE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
         "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
-        "until_text": "the redesign branch is merged", "prohibits": True, "block_paths": ["pages/pricing.html"],
+        "until_text": "the redesign branch is merged", "prohibits": True, "covers_all": True, "block_paths": ["pages/pricing.html"],
         "block_commands": [], "replaces_rule": "", "replaces_line": 0}
 
 

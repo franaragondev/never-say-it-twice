@@ -16,7 +16,7 @@ from nsit import block, store  # noqa: E402
 MINE = "# Tiny Shop\n- Never edit files in generated/: they are built from src/.\n- Be kind in reviews.\n"
 LINE = "- Never edit files in generated/: they are built from src/."
 ANSWER = {"lines": [{"line": 2, "block_paths": ["generated/**"], "block_commands": [], "until_kind": "never",
-                     "until_value": "", "until_text": ""}]}
+                     "until_value": "", "until_text": "", "covers_all": True}]}
 
 
 class WrittenTest(unittest.TestCase):
@@ -93,6 +93,21 @@ class WrittenTest(unittest.TestCase):
                                                                                                "prices.json")})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_a_prohibition_of_part_of_a_file_reminds_and_never_denies(self):
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True, covers_all=False)]})
+        self.hook()
+        r = store.load(self.p)["rules"][0]
+        self.assertEqual((r["level"], r.get("part")), ("remind", True))
+        out = self.hook("PreToolUse", tool_name="Edit", tool_input={"file_path": os.path.join(self.p, "generated",
+                                                                                               "prices.json")})
+        self.assertNotIn("permissionDecision", (out or {}).get("hookSpecificOutput", {}))
+
+    def test_a_preference_still_climbs_whatever_it_covers(self):
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=False, covers_all=False)]})
+        self.hook()
+        r = store.load(self.p)["rules"][0]
+        self.assertEqual((r["level"], r.get("part")), ("advise", None))
+
     def test_a_line_that_doesnt_say_no_is_never_a_block_from_the_start(self):
         self.write("CLAUDE.md", MINE.replace(LINE, "- Generated files live in generated/; prefer changing src/."))
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})
@@ -146,7 +161,7 @@ class WrittenTest(unittest.TestCase):
 
     def test_a_line_that_cant_be_checked_is_not_watched(self):
         self.answer_with({"lines": [{"line": 3, "block_paths": [], "block_commands": [], "until_kind": "never",
-                                     "until_value": "", "until_text": ""}]})
+                                     "until_value": "", "until_text": "", "covers_all": True}]})
         self.assertIsNone(self.hook())
         self.assertEqual(block.check(self.p, store.load(self.p), "Edit", {"file_path": "x"}), (None, "", []))
 

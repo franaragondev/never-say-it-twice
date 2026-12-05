@@ -15,7 +15,7 @@ from nsit import block, capture, redact, render, store  # noqa: E402
 
 FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
           "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
-          "until_text": "the redesign branch is merged", "prohibits": True, "block_paths": ["pages/pricing.html"],
+          "until_text": "the redesign branch is merged", "prohibits": True, "covers_all": True, "block_paths": ["pages/pricing.html"],
           "block_commands": [], "replaces_rule": "", "replaces_line": 0}
 
 
@@ -53,6 +53,25 @@ class CheckedTest(unittest.TestCase):
                                       "text": "the redesign branch is merged"})
         self.assertEqual(r["block"], {"paths": ["pages/pricing.html"], "commands": []})
         self.assertEqual((r["level"], r["by"]), ("deny", "Marina"))
+
+    def test_part_of_a_file_is_a_reminder_when_it_is_edited_never_a_deny(self):
+        cols = dict(FREEZE, text="Leave the column order of the summary export alone until v1.2.0.",
+                    why="the harbour office's importer reads columns by position", by="",
+                    paths=["tidewatch/export.py"], block_paths=["tidewatch/export.py"], until_kind="tag",
+                    until_value="v1.2.0", until_text="v1.2.0 is tagged", covers_all=False)
+        r = store.add(self.data, capture.checked(cols, self.data))
+        self.assertEqual((r["level"], r["part"]), ("remind", True))
+        self.assertEqual(capture.checked(dict(cols, covers_all=None), self.data)["level"], "remind")  # unsure = part
+        only_where = capture.checked(dict(cols, block_paths=[]), self.data)  # the file given only as where
+        self.assertEqual((only_where["level"], only_where["block"]["paths"]), ("remind", ["tidewatch/export.py"]))
+        self.assertEqual(capture.checked(dict(cols, block_paths=[], paths=[]), self.data)["level"], "advise")
+        for _ in range(3):  # editing the file never climbs it to deny
+            block.count(self.data, r)
+        self.assertEqual(r["level"], "remind")
+        r["level"] = "deny"  # even a hand-set deny doesn't block a partial rule
+        with tempfile.TemporaryDirectory() as p:
+            decision, _, hits = block.check(p, self.data, "Edit", {"file_path": os.path.join(p, "tidewatch/export.py")})
+        self.assertEqual((decision, [h[0]["id"] for h in hits]), (None, [r["id"]]))
 
     def test_nothing_checkable_means_advice_only(self):
         r = capture.checked(dict(FREEZE, block_paths=[], text="Be careful with pricing."), self.data)

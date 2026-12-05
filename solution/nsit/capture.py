@@ -49,13 +49,14 @@ SCHEMA = {
             "until_value": {"type": "string"},
             "until_text": {"type": "string"},
             "prohibits": {"type": "boolean"},
+            "covers_all": {"type": "boolean"},
             "block_paths": {"type": "array", "items": {"type": "string"}},
             "block_commands": {"type": "array", "items": {"type": "string"}},
             "replaces_rule": {"type": "string"},
             "replaces_line": {"type": "integer"},
         },
         "required": ["text", "why", "by", "paths", "commands", "until_kind", "until_value", "until_text",
-                     "prohibits", "block_paths", "block_commands", "replaces_rule", "replaces_line"],
+                     "prohibits", "covers_all", "block_paths", "block_commands", "replaces_rule", "replaces_line"],
     }},
         "broken": {"type": "array", "items": {
             "type": "object",
@@ -79,6 +80,9 @@ For each rule:
   block_paths: the globs that must not be edited; block_commands: regexes for commands that must not run,
   also Y in "use X instead of Y" (never X), even when prohibits is false.
   Empty when it can't be checked by a path or a command.
+  covers_all: true only when those paths or commands are exactly what it forbids (the whole file, folder or command);
+  false when it forbids only part of a file (a section, a function, the column order, some lines) or only some uses
+  of a command, so blocking every edit of that path would also stop changes the person allows.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "".
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
 Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it.
@@ -314,7 +318,14 @@ def checked(raw, data, git_user=""):
         value = _inside(value) or ""
     if kind != "never" and not value:
         kind = "never"
+    # Deny only when the pattern is the whole prohibition: "leave the column order of export.py alone" forbids
+    # part of a file, so editing the file is the moment to remind, never a block (an over-block is worse
+    # than a miss). Unsure counts as part. The file may come only as where it applies: still the moment.
+    part = raw.get("prohibits") is True and raw.get("covers_all") is not True
+    if part and not (block_paths or block_cmds):
+        block_paths = paths
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds)
+    part = part and prohibits
     instead = [] if prohibits else _old_commands(block_cmds, text)
     old = store.find(data, str(raw.get("replaces_rule") or ""))
     return {
@@ -329,7 +340,8 @@ def checked(raw, data, git_user=""):
         # A prohibition the person stated, that code can check, is enforced from the start. Running the
         # old command of "use X instead of Y" is the moment to say so: reminded at once, then denied.
         # Everything else starts as advice and climbs the ladder when broken.
-        "level": "deny" if prohibits else "remind" if instead else "advise",
+        "level": "remind" if part or instead else "deny" if prohibits else "advise",
+        "part": part,
         # Same safeguard as for the person's lines: the new rule must talk about what the old one did.
         "replaces": old["id"] if old is not None and old.get("status") == "active" and claudemd.covers(
             {"text": text, "where": {"paths": paths, "commands": []}}, old["text"]) else "",
