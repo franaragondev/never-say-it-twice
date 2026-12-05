@@ -129,13 +129,13 @@ def pre_tool_use(hook):
     session = (hook.get("session_id") or "")[:8]
     data = store.load(project)
     tool, tool_input = hook.get("tool_name"), hook.get("tool_input") or {}
-    decision, message, hits = block.check(project, data, tool, tool_input)
+    decision, message, hits = block.check(project, data, tool, tool_input, hook.get("cwd"))
     ended = []
     if any(expire.check(project, r)[0] for r, _ in hits):  # its condition was met mid-session
         with store.update(project) as data:
             ended = expire.apply(project, data)
             render.sync(project, data, session)
-        decision, message, hits = block.check(project, data, tool, tool_input)
+        decision, message, hits = block.check(project, data, tool, tool_input, hook.get("cwd"))
     if ended and decision != "deny" and not hits:
         return notify.hook_output("PreToolUse", ended, data)
     if decision == "deny":
