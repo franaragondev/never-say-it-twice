@@ -16,30 +16,64 @@ What is taken out:
 A secret becomes "[redacted]" (or "[redacted: STRIPE_KEY]" when we know its name), so the
 rule still reads ("use [redacted: STRIPE_KEY] for staging") and the judge sees nothing kept.
 """
-import glob
 import os
 import re
+import subprocess
 
+# Strong prefixes: short bodies count too. A key split over lines keeps going on the next line.
 SHAPES = [
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
-    r"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}",
-    r"\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}",
-    r"\bgithub_pat_[A-Za-z0-9_]{30,}",
-    r"\bnpm_[A-Za-z0-9]{30,}",
+    r"\bsk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{6,}",
+    r"\bsk-[A-Za-z0-9_-]{20,}",
+    r"\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}",
+    r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+    r"\bglpat-[A-Za-z0-9_-]{16,}",
+    r"\bnpm_[A-Za-z0-9]{20,}",
     r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
     r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
-    r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}",
+    r"\bxapp-\d-[A-Za-z0-9-]{10,}",
+    r"\b[srp]k_(?:live|test)_[A-Za-z0-9]{8,}",
+    r"\bwhsec_[A-Za-z0-9]{16,}",
+    r"\bhf_[A-Za-z0-9]{20,}",
+    r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}",
     r"\bAIza[0-9A-Za-z_-]{35}",
-    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    r"\b(?:AC|SK)[0-9a-f]{32}\b",
+    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{2,}",
+    r"hooks\.slack\.com/services/[A-Za-z0-9/]+",
+    r"\b[Aa]ccount[Kk]ey=[A-Za-z0-9+/=]{8,}",
 ]
-SHAPE = re.compile("|".join("(?:%s)" % s for s in SHAPES))
+SHAPE = re.compile(r"(?:%s)(?:(?:\\n|\n)[A-Za-z0-9_+/=.-]{6,}(?=\s|$))*" % "|".join("(?:%s)" % s for s in SHAPES))
 BEARER = re.compile(r"\b([Bb]earer\s+)[A-Za-z0-9._~+/=-]{20,}")
-URL_PASSWORD = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+(@)")
-SECRET_NAME = r"[\w.-]*(?:passw(?:or)?d|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|authorization)[\w.-]*"
-ASSIGNED = re.compile(r"(?i)\b(%s)(\s*[:=]\s*|\s+(?:is|=)\s+)(['\"]?)([^\s'\"`,;]{4,})\3" % SECRET_NAME)
+AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*[:=]\s*)(?:(?:basic|bearer|token|digest|negotiate)\s+)?[^\s'\"]+")
+# user:password@host, the password may hold / or @: up to the last @ before a host
+URL_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"/@:]*:[^\s'\"]*@(?=[\w.-]+(?:[:/\s'\"]|$))")
+QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret|"
+                   r"client[_-]?secret|code)=)[^&\s'\"#]+")
+CLI = re.compile(r"(?i)\b((?:curl|wget|http)\b[^\n]*?\s(?:-u|--user)[\s=]+)(['\"]?)[^\s'\"]+\2|"
+                 r"\b((?:mysql\w*|mariadb\w*)\b[^\n]*?\s-p)(?=\S)\S+")
+SECRET_NAME = (r"[\w.-]*(?:passw(?:or)?d|passphrase|pass|pwd|pw|secret|token|api[_-]?key|apikey|access[_-]?key|"
+               r"private[_-]?key|accountkey|key|credentials?|creds?|auth(?!or)|authorization)[\w.-]*")
+QUOTED = re.compile(r"(?i)\b(%s)([\"']?\s*[:=]\s*)([\"'])((?:(?!\3)[^\n]){1,200})\3" % SECRET_NAME)
+ASSIGNED = re.compile(r"(?i)\b(%s)([\"']?)(\s*[:=]\s*|\s+(?:is|es|=)\s+)(['\"]?)([^\s'\"`,;]{4,})\4" % SECRET_NAME)
+SAID = re.compile(r"(?i)\b(contraseña|clave|password|passwd|secreto|secret|token)\b((?:\s+[\w-]{1,12}){0,4}?\s+"
+                  r"(?:is|es|=|:)\s+)(['\"]?)([^\s'\"`,;]{4,})\3")
+# a long base64-looking run (both cases, not words): a blob of key material
+BLOB = re.compile(r"(?<![\w/.+=-])[A-Za-z0-9+_=-]{32,}(?![\w/.])")
+# a password typed in prose: mixed case and digits, switching back and forth (Tr0ub4dor3x), not UTF8Decoder
+STRONG = re.compile(r"(?<![\w/.-])(?=[^\s]*[A-Z])(?=[^\s]*[a-z])(?=[^\s]*\d)[A-Za-z0-9!@#$%^&*]{10,64}(?![\w/.-])")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 HOME = re.compile(r"(^|[\s\"'`(=])(?:/Users/|/home/|/mnt/[a-z]/Users/)[^/\\\s]+|(^|[\s\"'`(=])[A-Za-z]:\\Users\\[^\\\s]+")
 NOT_A_VALUE = re.compile(r"^(?:\$.*|<[^>]*>|\[redacted.*|(.)\1*|true|false|null|none)$", re.I)
+WORDS = re.compile(r"(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}(?![a-z])|\d{1,4}|[_-])+")
+ENV_SECRET = re.compile(r"(?i)(PASS|PW|SECRET|KEY|TOKEN|CRED|AUTH(?!OR))")
+ENV_NOT_SECRET = {"PWD", "OLDPWD"}  # shell state, not a secret: replacing the folder name everywhere helps nobody
+SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".next", ".venv", "venv", "__pycache__", "target"}
+
+
+def _alternations(token):
+    kinds = ["d" if c.isdigit() else "a" for c in token if c.isalnum()]
+    return sum(1 for a, b in zip(kinds, kinds[1:]) if a != b)
+
 
 _cache = {}
 
@@ -52,35 +86,77 @@ def _plain(value):
             or re.fullmatch(r"[\w.-]*/[\w./-]*", value) is not None and not re.search(r"\d.*[A-Z]|[A-Z].*\d", value))
 
 
+def _env_files(project):
+    """The project's .env files, in subfolders too (not .env.example and the like): a walk that skips dependency
+    and build folders, plus what git tracks."""
+    found = set()
+    if not project or not os.path.isdir(project):
+        return []
+    root_depth = project.rstrip(os.sep).count(os.sep)
+    for root, dirs, files in os.walk(project):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not os.path.islink(os.path.join(root, d))]
+        if root.count(os.sep) - root_depth >= 5:
+            dirs[:] = []
+        found.update(os.path.join(root, f) for f in files if f.startswith(".env"))
+    try:
+        out = subprocess.run(["git", "ls-files", "-z", "--", ":(glob)**/.env*"], cwd=project, capture_output=True,
+                             text=True, timeout=5).stdout
+        found.update(os.path.join(project, f) for f in out.split("\0") if f)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return sorted(f for f in found if os.path.isfile(f) and not re.search(r"\.(example|sample|template|dist)$", f))
+
+
+def _env_pairs(text):
+    """(name, value) pairs of a .env file; a quoted value may run over several lines."""
+    lines, i = text.splitlines(), 0
+    while i < len(lines):
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=\s*(.*)$", lines[i])
+        i += 1
+        if not m:
+            continue
+        name, value = m.group(1), m.group(2).strip()
+        q = value[:1]
+        if q in "\"'" and not (len(value) > 1 and value.endswith(q)):
+            parts = [value[1:]]
+            while i < len(lines) and not lines[i].rstrip().endswith(q):
+                parts.append(lines[i])
+                i += 1
+            if i < len(lines):
+                parts.append(lines[i].rstrip()[:-1])
+                i += 1
+            for part in parts:  # each line of a multi-line value is a secret on its own
+                if len(part.strip()) >= 8:
+                    yield name, part.strip()
+            continue
+        if q in "\"'" and len(value) > 1:
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].strip()
+        yield name, value
+
+
 def known_values(project):
     """{secret value: its name} from the project's .env files and the secret-looking environment."""
     key = (project, os.environ.get("NSIT_NO_ENV", ""))
     if key in _cache:
         return _cache[key]
     found = {}
-    for path in sorted(glob.glob(os.path.join(project, ".env*"))) if project else []:
-        if re.search(r"\.(example|sample|template|dist)$", path) or not os.path.isfile(path):
-            continue
+    for path in _env_files(project):
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
-                lines = f.read().splitlines()
+                text = f.read()
         except OSError:
             continue
-        for l in lines:
-            m = re.match(r"\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=\s*(.*)$", l)
-            if not m:
-                continue
-            name, value = m.group(1), m.group(2).strip()
-            if value[:1] in "\"'" and value[-1:] == value[:1] and len(value) > 1:
-                value = value[1:-1]
-            elif " #" in value:
-                value = value.split(" #", 1)[0].strip()
-            secretish = re.fullmatch(SECRET_NAME, name, re.I) is not None
+        for name, value in _env_pairs(text):
+            secretish = re.fullmatch(SECRET_NAME, name, re.I) is not None or ENV_SECRET.search(name) is not None
             if len(value) >= (4 if secretish else 8) and not NOT_A_VALUE.match(value) and (secretish or not _plain(value)):
                 found[value] = name
-    for name, value in os.environ.items():
-        if (re.fullmatch(r"(?i)[\w]*(token|secret|key|passw(?:or)?d|credential)[\w]*", name)
-                and len(value) >= 8 and not NOT_A_VALUE.match(value) and not _plain(value)):
+            m = re.search(r"://[^\s/@:]*:([^\s]+)@[\w.-]+", value)  # the password inside a URL, on its own too
+            if m and len(m.group(1)) >= 4:
+                found.setdefault(m.group(1), name)
+    for name, value in os.environ.items():  # a secret name counts whatever the value looks like
+        if name not in ENV_NOT_SECRET and ENV_SECRET.search(name) and len(value) >= 4 and not NOT_A_VALUE.match(value):
             found.setdefault(value, name)
     _cache[key] = found
     return found
@@ -94,10 +170,21 @@ def scrub(text, project=None):
         if value in text:
             text = text.replace(value, "[redacted: %s]" % name)
     text = SHAPE.sub("[redacted]", text)
+    text = URL_PASSWORD.sub(r"\1[redacted]@", text)
+    text = QUERY.sub(r"\1[redacted]", text)
+    text = AUTH_HEADER.sub(r"\1[redacted]", text)
     text = BEARER.sub(r"\1[redacted]", text)
-    text = URL_PASSWORD.sub(r"\1[redacted]\2", text)
-    text = ASSIGNED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) else
-                        "%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(3)), text)
+    text = CLI.sub(lambda m: (m.group(1) + m.group(2) + "[redacted]" + m.group(2)) if m.group(1) else
+                   m.group(3) + "[redacted]", text)
+    text = QUOTED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) else
+                      "%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(3)), text)
+    text = ASSIGNED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(5)) else
+                        "%s%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(4), m.group(4)), text)
+    text = SAID.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) or _plain(m.group(4)) else
+                    "%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(3)), text)
+    text = BLOB.sub(lambda m: m.group(0) if WORDS.fullmatch(m.group(0)) or not re.search("[A-Z]", m.group(0))
+                    or not re.search("[a-z]", m.group(0)) else "[redacted]", text)
+    text = STRONG.sub(lambda m: "[redacted]" if _alternations(m.group(0)) >= 4 else m.group(0), text)
     text = EMAIL.sub("[email]", text)
     text = HOME.sub(lambda m: (m.group(1) or m.group(2) or "") + "~", text)
     return text
