@@ -69,6 +69,58 @@ def _session_start(hook):
     return notify.hook_output("SessionStart", events + more, data)
 
 
+def take_in(project, session, found, done, corrected, park=None):
+    """Keep what capture found, drop the parked messages it read, park this one if the model was out of reach.
+    (events, data, the lines of new rules)."""
+    from nsit import block, capture, expire, render, store
+    events = []
+    with store.update(project) as data:
+        data["pending"] = [p for p in capture.fresh_pending(data) if p not in done]
+        if park is not None:
+            capture.park(project, data, park, session)
+        if not data["pending"]:
+            del data["pending"]
+        for rules, seen, s, d in found:
+            events += capture.keep(project, data, rules, seen, s, d)
+        if found:
+            events += expire.apply(project, data)  # remembers a branch as unmerged; ends one already merged
+        for rule, how in corrected:  # the person had to say it again: that counts as a break
+            r = store.find(data, rule["id"])
+            if r is not None and r.get("status") == "active":
+                events.append(("broken", r, "you corrected it: " + how, block.count(data, r)))
+        if events:
+            _, more = render.sync(project, data, session)
+            events += more
+        new = [render.line(e[1]) for e in events if e[0] == "added"]
+    return events, data, new
+
+
+CATCH_UP = 15  # seconds a lift deny may spend reading this session's parked messages
+
+
+def catch_up(project, session):
+    """Before a deny that would lift a rule: read this session's parked messages once (the model was slow when
+    they were said; the person may have just changed their mind). The events, or [] when nothing was read."""
+    import time
+    from nsit import capture, store
+    data = store.load(project)
+    mine = [p for p in capture.fresh_pending(data) if p.get("session") == session]
+    if not session or not mine:
+        return []
+    deadline, found, done, corrected = time.time() + CATCH_UP, [], [], []
+    for p in mine[-capture.PENDING_PER_CALL:]:
+        rules, seen, late = capture.extract_all(project, p, data, deadline)
+        if rules is None:
+            break
+        done.append(p)
+        corrected += late
+        if rules:
+            found.append((rules, seen, session, p.get("date")))
+    if not done:
+        return []
+    return take_in(project, session, found, done, corrected)[0] or [("read",)]
+
+
 def user_prompt_submit(hook):
     from nsit import block, capture, expire, notify, render, store
     project = project_dir(hook)
@@ -95,25 +147,7 @@ def user_prompt_submit(hook):
     stale = len(current.get("pending") or []) != len(pending)
     if not (found or failed or done or stale or corrected):
         return None
-    events = []
-    with store.update(project) as data:
-        data["pending"] = [p for p in capture.fresh_pending(data) if p not in done]
-        if failed:
-            capture.park(project, data, hook, session)
-        if not data["pending"]:
-            del data["pending"]
-        for rules, seen, s, d in found:
-            events += capture.keep(project, data, rules, seen, s, d)
-        if found:
-            events += expire.apply(project, data)  # remembers a branch as unmerged; ends one already merged
-        for rule, how in corrected:  # the person had to say it again: that counts as a break
-            r = store.find(data, rule["id"])
-            if r is not None and r.get("status") == "active":
-                events.append(("broken", r, "you corrected it: " + how, block.count(data, r)))
-        if events:
-            _, more = render.sync(project, data, session)
-            events += more
-        new = [render.line(e[1]) for e in events if e[0] == "added"]
+    events, data, new = take_in(project, session, found, done, corrected, hook if failed else None)
     context = "Rules the person set (they apply now, in this turn too):\n" + "\n".join(new) if new else ""
     out = notify.hook_output("UserPromptSubmit", events, data, context) or {}
     if failed:
@@ -131,6 +165,12 @@ def pre_tool_use(hook):
     tool, tool_input = hook.get("tool_name"), hook.get("tool_input") or {}
     decision, message, hits = block.check(project, data, tool, tool_input, hook.get("cwd"))
     ended = []
+    if decision == "deny" and message.startswith(block.LIFTING):
+        caught = catch_up(project, session)
+        if caught:  # what they said may have ended the rule: look again, and say what was kept
+            data = store.load(project)
+            decision, message, hits = block.check(project, data, tool, tool_input, hook.get("cwd"))
+            ended = [e for e in caught if e[0] != "read"]
     if any(expire.check(project, r)[0] for r, _ in hits):  # its condition was met mid-session
         with store.update(project) as data:
             ended = expire.apply(project, data)
