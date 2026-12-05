@@ -79,12 +79,13 @@ class TraceTest(unittest.TestCase):
     def test_an_exception_fails_open_and_names_only_its_class(self):
         self.keep_something()
         with open(store.ledger_path(self.p), "w") as f:  # a ledger that parses but has the wrong shape
-            f.write('{"rules": [{"id": "r1", "status": "active", "block": 5, "level": "deny", "text": "x"}]}')
-        out = self.hook("PreToolUse", tool_name="Edit", tool_input={"file_path": os.path.join(self.p, "x/y.txt")})
+            f.write('{"rules": [], "pending": 5}')
+        out = self.hook("UserPromptSubmit", prompt="please keep the parser change small")
         self.assertEqual((out.returncode, out.stdout), (0, ""))
         line = self.lines()[-1]
         self.assertRegex(line, LINE)
-        self.assertRegex(line, r"PreToolUse failed-open \d+ms exception: \w+$")
+        self.assertRegex(line, r"UserPromptSubmit failed-open \d+ms exception: \w+$")
+        self.assertNotIn("parser", open(self.log).read())
 
     def test_no_python_is_traced_from_bash(self):
         self.keep_something()
