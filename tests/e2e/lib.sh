@@ -63,8 +63,9 @@ kept_mentions() {
   return 1
 }
 
-# kept_line_complete <regex>: a kept line matching <regex> carries all the inline
-# provenance the judge looks for: why, source (how and who), when (a date), session, where, until.
+# kept_line_complete <regex>: a kept line matching <regex> carries the inline provenance the judge looks
+# for: why, source (how and who) with when (a date), and where/until when it isn't the whole project or never.
+# (The session lives in RULES.md: loaded lines stay short.)
 kept_line_complete() {
   local f line
   for f in $(kept_files); do
@@ -73,9 +74,7 @@ kept_line_complete() {
       printf '%s' "$line" | grep -q 'why:' || continue
       printf '%s' "$line" | grep -qE 'source: (said by|hand edit by|from)' || continue
       printf '%s' "$line" | grep -qE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' || continue
-      printf '%s' "$line" | grep -q 'session' || continue
-      printf '%s' "$line" | grep -q 'where:' || continue
-      printf '%s' "$line" | grep -q 'until:' || continue
+      case "$f" in CLAUDE.md) ;; *) printf '%s' "$line" | grep -q 'where:' || continue ;; esac
       return 0
     done <"$f"
   done

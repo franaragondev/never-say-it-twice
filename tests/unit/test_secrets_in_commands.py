@@ -55,6 +55,7 @@ class RedTeamF1Test(unittest.TestCase):
                     kept.append(f.read())
         self.assertTrue(kept, "the lesson is still kept, without the password")
         self.assertIn("/healthz", "".join(kept))
+        self.assertRegex("".join(kept), r"Use `curl [^`]*healthz`, not `curl [^`]*` \(`curl[^`]*` fails here: ")
         self.assertNotIn(PASS, "".join(kept))
         self.assertNotIn("deploy:", "".join(kept))
 

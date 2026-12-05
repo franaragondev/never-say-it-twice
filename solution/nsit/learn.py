@@ -43,7 +43,7 @@ the error says what replaces it, a command their CLAUDE.md gives that fails for 
 fixed by editing code. For each lesson:
 - case: its number
 - fix: the command that works instead, copied from that case's "worked" or "named" list
-- text: one short imperative line that stands alone ("Run tests with `pnpm test`, not `npm test`.")
+- text: one short imperative line that stands alone, under 90 characters ("Run tests with `pnpm test`, not `npm test`.")
 - why: why the failing form fails here, short, from the error
 - failed_pattern: a regex that matches the failing command form and not the fix
 - replaces_line: the L number of the person's CLAUDE.md line that tells to use the failing form (that line is what
@@ -280,11 +280,12 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     command and the lesson talks about what the line does (as for a remark); the line goes to history."""
     if not isinstance(raw, dict):
         return None
-    text = " ".join(str(raw.get("text") or "").split())
     fix = safe_command(" ".join(str(raw.get("fix") or "").split()))
     pattern = str(raw.get("failed_pattern") or "")
-    if not text or len(text) > 200 or not fix:
+    if not fix:
         return None
+    # Code writes the text, always the same shape: it reads right at every level, a deny on Y included.
+    text = lesson_text(fix, failed, error)
     ran = fix in worked
     if not ran and not any(fix == n or fix in n or n in fix for n in names):
         return None
@@ -293,13 +294,21 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     except re.error:
         ok = False
     why = " ".join(str(raw.get("why") or "").split())
-    if restates(why, text):
+    if restates(why, "%s %s" % (raw.get("text") or "", text.split(" (`")[0])):  # the error may be the why
         return None  # "use X, not Y" is no reason: look() asks once more
     return {"text": text, "session": session, "source": "failure", "by": "learned from a failure",
-            "why": "%s (learned: `%s` failed, %s; `%s` %s)" % (why, failed, error, fix,
-                                                             "worked" if ran else "named in the error"),
+            "why": why,  # short: it is loaded every session; what happened goes to RULES.md
+            "learned": "`%s` failed, %s; `%s` %s" % (failed, error, fix, "worked" if ran else "named in the error"),
             "block": {"commands": [pattern]} if ok else {}, "level": "advise",
             **_replaced(raw, failed, text, (seen or {}))}
+
+
+def lesson_text(fix, failed, error):
+    """"Use `X`, not `Y` (`Y` fails here: 401 Unauthorized)." with the first error line, short."""
+    first = re.sub(r"^exit \d+: ", "", error or "").split(" / ")[0].strip()
+    if len(first) > 60:
+        first = first[:59].rsplit(" ", 1)[0].rstrip(" ,;:(") + "…"
+    return "Use `%s`, not `%s` (`%s` fails here%s)." % (fix, failed, failed, ": " + first if first else "")
 
 
 def _replaced(raw, failed, text, seen):
@@ -339,8 +348,9 @@ def keeps_failing(project, seq, session, date=None):
 
 
 def instruction(sig, error, n, sessions, session=""):
-    return {"text": "`%s` keeps failing here (%s): find out why before running it again." % (sig, error[:80]),
+    return {"text": "`%s` keeps failing here: find out why before running it again." % sig,
             "why": "it failed %d times in %d sessions, with no fix found" % (n, sessions),
+            "learned": "`%s` failed: %s" % (sig, error),
             "by": "learned from a failure", "source": "failure", "session": session,
             "block": {"commands": ["^" + re.escape(sig)]}, "level": "advise"}
 

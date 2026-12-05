@@ -21,6 +21,19 @@ rule rules said says asked wants agreed decided person team their they them it i
 siempre nunca solo debe deben usar usa uso en vez antes después cuando hasta cada todo todos este esta estos esas
 con sin desde para por que como los las del una uno unos unas aquí archivo archivos carpeta comando comandos
 ejecutar ejecuta cambiar cambia dejar deja hacer hace nuevo nueva viejo vieja también otra otro ya no se lo la el""".split())
+# Generic verbs and nouns that say how, not what: a rule may phrase "write the heights" where the person said
+# "the heights should be". Only content words (and paths, commands, identifiers, compared word by word) must be
+# grounded: "PINEAPPLE" or a planted path still is refused.
+COMMON |= set("""write writes written writing read reads reading report reports add adds added adding remove removes
+removed create creates created delete deletes deleted update updates updated fix fixes fixed check checks checked
+call calls called set sets get gets put puts show shows shown give gives given take takes keep keeps kept tell tells
+ask asks try tries tried start starts stop stops open opens close closes move moves moved copy copies save saves
+send sends follow follows apply applies prefer prefers avoid avoids allow allows allowed require requires required
+note notes mind careful sure okay instead rather into onto over under within whole part some more most less least
+time times thing things way ways case cases value values place places today now from-now
+escribe escribir escriben lee leer añade añadir quita quitar crea crear borra borrar actualiza actualizar arregla
+arreglar comprueba comprobar pon poner muestra mostrar mantén mantener evita evitar sigue seguir prefiere preferir
+ahora partir cosa cosas forma manera vez veces caso casos parte""".split())
 
 
 def fence(label, text):
