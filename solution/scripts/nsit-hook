@@ -14,7 +14,14 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=find-python.sh
 . "$root/scripts/find-python.sh"
 input="$(cat)"
-py="$(nsit_python_for_session "$input")" || exit 0
+if ! py="$(nsit_python_for_session "$input")"; then
+  # The plugin being off has to show: one line at SessionStart (once per session), from bash, no python needed.
+  # Every other hook stays silent.
+  if printf '%s' "$input" | grep -qE '"hook_event_name"[[:space:]]*:[[:space:]]*"SessionStart"'; then
+    printf '%s\n' '{"systemMessage": "nsit is off: no working python3 3.8+ found"}'
+  fi
+  exit 0
+fi
 
 # -I: isolated mode. Ignores PYTHON* variables and user site-packages, and does not put
 # the current folder (the user's project) on the import path, so a file in their repo
