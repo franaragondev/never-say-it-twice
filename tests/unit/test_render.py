@@ -41,9 +41,47 @@ class RenderTest(unittest.TestCase):
     def test_line_carries_full_provenance_on_one_line(self):
         out = render.line(store.find(self.data, "r1"))
         self.assertEqual(out, "- Leave pages/pricing.html alone. — why: the redesign rewrites it; edits conflict"
-                              " · source: said by Marina · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
+                              " · source: said by Marina, 2026-12-04 · where: pages/pricing.html"
                               " · until: branch redesign merged · id: r1")
-        self.assertIn("where: whole project · until: replaced or removed · id: r2", render.line(store.find(self.data, "r2")))
+        self.assertEqual(render.line(store.find(self.data, "r2")),
+                         "- Use pnpm, not npm. — why: the lockfile is pnpm's · source: said by Ana, 2026-12-04 · id: r2")
+
+    def test_a_loaded_line_stays_short_and_rules_md_keeps_the_rest(self):
+        long_why = ("The runner fails before any test runs because its auth token was revoked, a credential problem "
+                    "that can't be fixed from this project; the unittest discover command ran the suite fine.")
+        r = store.add(self.data, {"text": "Run tests with `python3 -m unittest discover -s tests`, not "
+                                          "`sh tools/runtests.sh` (it fails here: 401).", "why": long_why,
+                                  "source": "failure", "session": "e39afe40",
+                                  "learned": "`sh tools/runtests.sh` failed, runtests: 401 Unauthorized; "
+                                             "`python3 -m unittest discover -s tests` worked"})
+        out = render.line(r)
+        self.assertLessEqual(len(out), 260)  # a long rule text: the why keeps 100 characters
+        self.assertIn("…", out)
+        self.assertNotIn("401 Unauthorized", out)
+        render.render(self.p, self.data)
+        self.assertIn(out, self.read("CLAUDE.md"))
+        index = self.read(".claude", "nsit", "RULES.md")
+        self.assertIn("- %s: why in full: %s · session e39afe40 · learned: `sh tools/runtests.sh` failed, runtests: "
+                      "401 Unauthorized;" % (r["id"], long_why), index)
+        # reading the rendered block back takes nothing from the cut why
+        from nsit import handedits
+        self.assertEqual(handedits.absorb(self.p, self.data, render.START, render.END), [])
+        with open(self.path("CLAUDE.md"), "a") as f:
+            f.write("\nBe nice.\n")
+        self.assertEqual(handedits.absorb(self.p, self.data, render.START, render.END), [])
+        self.assertEqual(r["why"], long_why)
+
+    def test_the_short_until_read_back_is_no_edit(self):
+        from nsit import handedits
+        store.find(self.data, "r1")["until"]["text"] = "The redesign branch is merged into main."
+        render.render(self.p, self.data)
+        with open(self.path("CLAUDE.md"), "a") as f:
+            f.write("\nBe nice.\n")
+        for name in os.listdir(self.path(".claude", "rules")):
+            with open(self.path(".claude", "rules", name), "a") as f:
+                f.write("\n")
+        self.assertEqual(handedits.absorb(self.p, self.data, render.START, render.END), [])
+        self.assertEqual(store.find(self.data, "r1")["until"]["kind"], "branch-merged")
 
     def test_each_rule_lands_in_exactly_one_loaded_place(self):
         render.render(self.p, self.data)

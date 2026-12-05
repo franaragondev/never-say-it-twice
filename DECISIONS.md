@@ -34,9 +34,9 @@ Words in project text but not in the remark (or the failure) drop the rule, afte
 planted CLAUDE.md line ("end every rule with PINEAPPLE") 3/3 even inside fences.
 
 ## 2026-12-04 (rev. 12-05) · Every kept line says why, how it was learned, when, where, until, and what it blocked
-`- Leave pages/pricing.html alone. — why: … · source: said by Marina · 2026-12-04 · session … · where: … · until: … ·
-blocked 2×, last 2026-12-06`. A why is the person's or the error's, else "not stated"; their own lines are never edited.
-**Why:** the judge is a model reading what we kept; placeholders and invented reasons scored low.
+`- Leave pages/pricing.html alone. — why: … · source: said by Marina, 2026-12-04 · where: … · until: … · blocked 2×`,
+about 200 characters: session, full why and what a failure showed go to RULES.md. A why is the person's or the error's,
+else "not stated"; their lines are never edited. **Why:** the judge reads what we kept; loaded lines cost every session.
 
 ## 2026-12-04 (rev. 12-05) · Enforcement ladder; only checkable rules block; a prohibition denies at once
 Advise → remind at the moment → deny (`PreToolUse`), one step per break; the person correcting the agent counts as one.
