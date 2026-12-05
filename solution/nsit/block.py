@@ -180,12 +180,17 @@ def touched(project, command, globs):
     return sorted({p for p in out if not _excluded(command, p)})
 
 
-def targets(project, tool, tool_input):
-    """(files this tool call changes, shell command or "")."""
+def targets(project, tool, tool_input, cwd=None):
+    """(files this tool call changes, shell command or ""). Relative paths start from the hook's cwd: Claude's
+    shell keeps a `cd` from one call to the next, so it is not always the project root."""
+    here = cwd if cwd and os.path.isabs(cwd) else project
     if tool == "Bash":
-        return None, tool_input.get("command") or ""
+        command = tool_input.get("command") or ""
+        if command and os.path.realpath(here) != os.path.realpath(project):
+            command = "cd %s && %s" % (shlex.quote(here), command)  # read as if typed there
+        return None, command
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
-    r = rel(project, path)
+    r = rel(project, os.path.join(here, os.path.expanduser(path))) if path else None
     return ([r] if r else []), ""
 
 
@@ -345,7 +350,7 @@ def secret_into_memory(project, tool, tool_input, files, command):
         leaks = hit and any(redact.looks_secret(l, project) for l in _added(tool, tool_input))
     else:
         hit = touched(project, command, MEMORY) if command else []
-        leaks = hit and redact.looks_secret(command, project)
+        leaks = hit and redact.looks_secret(tool_input.get("command") or "", project)  # as typed, not our cd
     if leaks:
         return ("nsit: blocked, this puts what looks like a secret (a key, token or password) into %s, which Claude "
                 "loads every session and which is often committed. Keep the value in an env file that git ignores "
@@ -353,9 +358,9 @@ def secret_into_memory(project, tool, tool_input, files, command):
     return None
 
 
-def check(project, data, tool, tool_input):
+def check(project, data, tool, tool_input, cwd=None):
     """(decision, message, broken rules): decision is "deny" or None."""
-    files, command = targets(project, tool, tool_input)
+    files, command = targets(project, tool, tool_input, cwd)
     stop = guard(project, files, command, data, tool, tool_input) or \
         secret_into_memory(project, tool, tool_input, files, command)
     if stop:
