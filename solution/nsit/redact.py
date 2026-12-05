@@ -238,7 +238,10 @@ def _wordlike(t):
     """A path, identifier or hex id: its parts are words, numbers or short."""
     if re.fullmatch(r"[0-9a-f]+|[0-9A-F]+", t):
         return True  # commit ids, digests
-    return all(WORDS.fullmatch(part) or _wordmade(part) or len(part) < 12 for part in re.split(r"[/._~-]+", t) if part)
+    # a filesystem path: machine-made folder names (macOS temp folders, build caches) are lowercase runs
+    path = re.match(r"(?:~|\.{1,2})?/", t) is not None
+    return all(WORDS.fullmatch(part) or _wordmade(part) or len(part) < 12 or path and re.fullmatch(r"[a-z0-9]+", part)
+               for part in re.split(r"[/._~-]+", t) if part)
 
 
 def looks_secret(text, project=None):

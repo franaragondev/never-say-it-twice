@@ -121,6 +121,16 @@ class RealLinesTest(unittest.TestCase):
                     out += [l for l in fh.read().splitlines() if l.strip()]
         return out
 
+    def test_machine_made_folder_names_in_paths_are_not_secrets(self):
+        for text in ['echo "- Use tabs." >> /private/var/folders/3_/rv7c6d591lb9m974y71_gxxc0000gn/T/proj/CLAUDE.md',
+                     "cd /private/var/folders/3_/rv7c6d591lb9m974y71_gxxc0000gn/T/tmpuimhi523 && ./tools/check",
+                     "cat ~/Library/Developer/Xcode/DerivedData/App-bxqzkfgyhvtdqcdmfjqlrlqrpwcu/info.plist",
+                     "ls /tmp/claude-501/s/513577998097/scratchpad/k3j2h4g5f6d7s8a9q0w1e2r3t4y5u6",
+                     "Run `./node_modules/.cache/esbuild/v0_19_12_darwin_arm64_ab12cd34ef/esbuild`."]:
+            self.assertFalse(redact.looks_secret(text), text)
+        for text in ["key kXy7Lm9Pq2RsT4uV/wX8yZ0aB1cD3eF5gH6iJ7kL here", "/api/v1?token=Zx81kLmQ2rT9vWp4Ys7QkLmQ", "curl https://x.io/hook/Zm9vYmFyQmF6cXV4Wm9vYmFyQmF6cXV4"]:
+            self.assertTrue(redact.looks_secret(text), text)
+
     def test_no_real_line_looks_secret(self):
         redact._cache.clear()
         with mock.patch.dict(os.environ, {}, clear=True):  # whoever runs it, their env values play no part
