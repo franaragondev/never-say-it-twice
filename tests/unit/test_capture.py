@@ -73,6 +73,14 @@ class CheckedTest(unittest.TestCase):
             decision, _, hits = block.check(p, self.data, "Edit", {"file_path": os.path.join(p, "tidewatch/export.py")})
         self.assertEqual((decision, [h[0]["id"] for h in hits]), (None, [r["id"]]))
 
+    def test_a_prohibited_command_is_always_whole(self):
+        pip = dict(FREEZE, text="Standard library only: never pip install anything.", paths=[], block_paths=[],
+                   block_commands=["^(pip|pip3|python3? -m pip) install"], until_kind="never", until_value="",
+                   until_text="")
+        for covers in (False, None, True):
+            r = capture.checked(dict(pip, covers_all=covers), self.data)
+            self.assertEqual((r["level"], r["part"]), ("deny", False), covers)
+
     def test_nothing_checkable_means_advice_only(self):
         r = capture.checked(dict(FREEZE, block_paths=[], text="Be careful with pricing."), self.data)
         self.assertEqual((r["level"], r["block"]), ("advise", {}))

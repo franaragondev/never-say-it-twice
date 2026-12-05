@@ -102,6 +102,14 @@ class WrittenTest(unittest.TestCase):
                                                                                                "prices.json")})
         self.assertNotIn("permissionDecision", (out or {}).get("hookSpecificOutput", {}))
 
+    def test_a_written_command_ban_is_whole_and_denies(self):
+        self.write("CLAUDE.md", MINE.replace(LINE, "- Never run `npm publish` from a laptop."))
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], block_paths=[], block_commands=["^npm publish"],
+                                         prohibits=True, covers_all=False)]})
+        self.hook()
+        r = store.load(self.p)["rules"][0]
+        self.assertEqual((r["level"], r.get("part")), ("deny", None))
+
     def test_a_preference_still_climbs_whatever_it_covers(self):
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=False, covers_all=False)]})
         self.hook()

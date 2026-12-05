@@ -155,7 +155,7 @@ def reconcile(project, data, answer, seen, session="", date=None):
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
             forbids = item.get("prohibits") is True and bool(NEGATION.search(seen[n]))
             # a prohibition of part of a file: remind when it's edited, never deny (preferences climb as before)
-            part = forbids and item.get("covers_all") is not True
+            part = forbids and item.get("covers_all") is not True and not spec["block"]["commands"]  # commands: whole
             want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part,
                                              level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []
