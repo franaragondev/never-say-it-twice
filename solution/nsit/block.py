@@ -175,9 +175,9 @@ def _writes(seg):
     elif verb in EDITORS:
         out += [a[3:] if a.startswith("of=") else a for a in files if "=" not in a or a.startswith("of=")]
     elif verb in IN_PLACE and any(re.match(IN_PLACE[verb], a) for a in args):
-        out += files
+        out += _edited(args)
     elif verb == "awk" and "inplace" in " ".join(args):
-        out += files
+        out += _edited(args)
     elif verb == "git" and files and files[0] in GIT_WRITES:
         out += files[1:]
     elif verb in SCRIPTS and doc is not None:
@@ -194,6 +194,23 @@ def _writes(seg):
     return out, bulk or any(a.endswith("$") or "`" in a for a in args), None
 
 
+def _edited(args):
+    """The files an in-place editor (sed -i, perl -pi, awk -i inplace) changes: its arguments without the
+    flags, the values of -e/-f/-i inplace, and the edit script itself when no -e or -f gave it."""
+    files, given, skip = [], False, False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in ("-e", "--expression", "-f", "--file"):
+            given, skip = True, True
+        elif a == "-i" and args[args.index(a) + 1:args.index(a) + 2] == ["inplace"]:
+            skip = True
+        elif not a.startswith("-") and a != "":
+            files.append(a)
+    return files if given else files[1:]
+
+
 def _excluded(command, path):
     name = re.escape(os.path.basename(path))
     return re.search(r"(?:!\s*-i?path|-not\s+-i?path|--exclude(?:-dir)?=?|grep\s+-[a-zA-Z]*v[a-zA-Z]*)\s*\S*%s" % name,
@@ -204,8 +221,10 @@ def touched(project, command, globs, formatters=True):
     """The protected files (matching globs) that this shell command may change.
     Each simple command is read on its own: `sh build.sh && cat generated/x.json` writes nothing we know of."""
     literal = [g for g in globs if not set("*?[") & set(g)]
-    out, cwd = [], project
+    out, cwd, values = [], project, {}
     for seg in _segments(command):
+        if _remember(seg, values):
+            continue
         written, bulk, cd = _writes(seg)
         if cd is not None:
             cwd = os.path.join(cwd, cd)
@@ -218,8 +237,12 @@ def touched(project, command, globs, formatters=True):
             out += [p] if p and matches(p, globs) else []
         removed = verb in REMOVERS or verb == "git" and args[:1] in (["rm"], ["mv"])
         sources = written[:-1] if verb == "mv" or verb == "git" and args[:1] == ["mv"] else written
-        dirs = set()
+        dirs, pieces = set(), []
         for piece in written:
+            known = _substitute(piece, values) if not piece.startswith(SCRIPT) else [piece]
+            bulk = bulk or known is None  # a variable we can't know: everything in reach
+            pieces += known or []
+        for piece in pieces:
             if piece.startswith(SCRIPT):  # an inline script (a path may hold spaces: it is not one)
                 out += [g for g in literal if g in piece]
                 continue
@@ -237,6 +260,49 @@ def touched(project, command, globs, formatters=True):
             out += [g.split("*")[0].rstrip("/") + "/" for g in globs if g not in literal and g.split("*")[0]
                     and any(d == "." or g.startswith(d.rstrip("/") + "/") for d in scope)]
     return sorted({p for p in out if not _excluded(command, p)})
+
+
+def _remember(seg, values):
+    """Note what shell variables hold: `for x in a b`, `X=a`, `export X=a`; `read x` makes x unknown (None).
+    True when the simple command does nothing but that."""
+    if seg[:1] == ["for"] and len(seg) >= 3 and seg[2] == "in":
+        values[seg[1]] = seg[3:]
+        return True
+    words = seg[1:] if seg[:1] in (["export"], ["declare"], ["local"], ["readonly"]) else seg
+    if words and all(re.match(r"^\w+=", w) for w in words):
+        for w in words:
+            name, _, value = w.partition("=")
+            values[name] = [value]
+        return True
+    verb, args = _program(seg)
+    if verb == "read":
+        for a in args:
+            if not a.startswith("-"):
+                values[a] = None
+    return False
+
+
+def _substitute(piece, values):
+    """The paths a written piece names once its variables are filled in, or None when one can't be known."""
+    m = re.search(r"\$\{?(\w+)\}?", piece)
+    if not m:
+        return [piece]
+    name = m.group(1)
+    if name in values:
+        options = values[name]
+    elif name in os.environ:
+        options = [os.environ[name]]
+    else:
+        options = None
+    if options is None:
+        return None
+    out = []
+    for value in options:
+        more = _substitute(piece[:m.start()] + value + piece[m.end():], values)
+        if more is None:
+            return None
+        out += more
+    return out
 
 
 def targets(project, tool, tool_input, cwd=None):
