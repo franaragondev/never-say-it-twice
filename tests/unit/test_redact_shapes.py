@@ -137,5 +137,30 @@ class EnvFilesTest(unittest.TestCase):
                              "say [redacted: DEPLOY_TOKEN] and [redacted: MY_PW] in /tmp/x")
 
 
+
+class PendingTest(unittest.TestCase):
+    """Red-team P4: the model is out of reach, so the remark is kept as pending. It is scrubbed like everything else."""
+
+    def test_a_parked_remark_keeps_no_secret(self):
+        from nsit import capture, store
+        redact._cache.clear()
+        prompts = ["From now on always test against staging. The Stripe webhook secret is whsec_5f3kLmQ2rT9vWp4Ys7Zx81abcd "
+                   'and the config is {"api_key": "a1B2c3D4e5F6g7H8"}, db pass is correcthorsebattery',
+                   "Remember for this project: deploys go through Slack https://hooks.slack.com/services/T0123ABCD/"
+                   "B0456EFGH/abcdEFGHijklMNOPqrstUVwx and the HF token hf_AbCdEfGhIjKlMnOpQrStUvWxYz012345, run "
+                   "mysql -uroot -pS3cr3tPw0rd app to check"]
+        with tempfile.TemporaryDirectory() as p:
+            data = store.empty()
+            for prompt in prompts:
+                capture.park(p, data, {"prompt": prompt, "turns": [prompt]}, "s2")
+            store.save(p, data)
+            with open(store.ledger_path(p)) as f:
+                kept = f.read()
+        for secret in ("5f3kLmQ2rT9vWp4Ys7Zx81abcd", "a1B2c3D4e5F6g7H8", "correcthorsebattery",
+                       "abcdEFGHijklMNOPqrstUVwx", "AbCdEfGhIjKlMnOpQrStUvWxYz012345", "S3cr3tPw0rd"):
+            self.assertNotIn(secret, kept)
+        self.assertIn("always test against staging", kept)  # the remark itself is still there to look at later
+
+
 if __name__ == "__main__":
     unittest.main()
