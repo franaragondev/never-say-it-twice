@@ -103,6 +103,25 @@ class PartsTest(unittest.TestCase):
         calls = [(c, None if learn.CLEAR_ERROR.search(o) else True, o) for c, _, o in seq]
         self.assertEqual(learn.pairs(calls)[0][:3], ("./bin/runtests", "401 Unauthorized / aborting", ["python3 -m pytest -q"]))
 
+    def test_the_other_parts_of_the_same_call_are_fix_candidates(self):
+        out = ("runtests: fetching CI profile ...\nruntests: 401 Unauthorized (token revoked)\n"
+               "runtests: aborting, no tests were run\nexit=1\n---\nRan 4 tests in 0.01s\n\nOK")
+        cmd = 'sh tools/runtests.sh; echo "exit=$?"; echo ---; python3 -m unittest discover -s tests -v 2>&1 | tail -5'
+        found = learn.pairs([(cmd, None, out)])
+        self.assertEqual(found[0][0], "sh tools/runtests.sh")
+        self.assertEqual(found[0][2], ["python3 -m unittest discover -s tests -v"])
+        # the fix ran first in the call: the error still says which part failed
+        found = learn.pairs([("python3 -m unittest discover -s tests; sh tools/runtests.sh", None, out)])
+        self.assertEqual(found[0][:1] + (found[0][2],), ("sh tools/runtests.sh", ["python3 -m unittest discover -s tests"]))
+        # and code still checks the pattern catches the failing part and spares the fix
+        raw = {"case": 1, "fix": "python3 -m unittest discover -s tests -v", "failed_pattern": "runtests|unittest",
+               "text": "Run tests with `python3 -m unittest discover -s tests -v`, not `sh tools/runtests.sh`.",
+               "why": "the CI profile token was revoked (401)"}
+        self.assertEqual(learn.lesson_rule(raw, *learn.pairs([(cmd, None, out)])[0])["block"], {})
+        raw["failed_pattern"] = "runtests\\.sh"
+        self.assertEqual(learn.lesson_rule(raw, *learn.pairs([(cmd, None, out)])[0])["block"],
+                         {"commands": ["runtests\\.sh"]})
+
     def test_a_case_says_when_their_claude_md_gives_the_failed_command(self):
         seen = {3: "## Testing", 4: "- Run the tests with `sh tools/runtests.sh`."}
         self.assertIn("their CLAUDE.md L4 says to run it", learn._given("sh tools/runtests.sh", seen))
