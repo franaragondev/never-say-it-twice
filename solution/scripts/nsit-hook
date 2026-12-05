@@ -14,7 +14,24 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=find-python.sh
 . "$root/scripts/find-python.sh"
 input="$(cat)"
+# trace_no_python: the one trace line python can't write (see nsit/trace.py), event and session id only.
+trace_no_python() {
+  local dir="${CLAUDE_PROJECT_DIR:-}/.claude/nsit" ev sid
+  [ -n "${CLAUDE_PROJECT_DIR:-}" ] && [ -d "$CLAUDE_PROJECT_DIR" ] || return 0
+  ev="$(printf '%s' "$input" | sed -n 's/.*"hook_event_name"[[:space:]]*:[[:space:]]*"\([A-Za-z]*\)".*/\1/p' | head -1)"
+  sid="$(printf '%s' "$input" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9]\{0,8\}\).*/\1/p' | head -1)"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  grep -qx 'trace.log' "$dir/.gitignore" 2>/dev/null || echo trace.log >>"$dir/.gitignore"
+  if [ "$(wc -c <"$dir/trace.log" 2>/dev/null || echo 0)" -gt 65000 ]; then
+    tail -c 32000 "$dir/trace.log" | sed 1d >"$dir/trace.log.tmp" && mv "$dir/trace.log.tmp" "$dir/trace.log"
+  fi
+  printf '%s %s %s failed-open %sms no python\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$(printf '%s' "$sid" | tr 'A-Z' 'a-z')" "${ev:-unknown}" "$((SECONDS * 1000))" >>"$dir/trace.log" 2>/dev/null
+  return 0
+}
+
 if ! py="$(nsit_python_for_session "$input")"; then
+  trace_no_python
   # The plugin being off has to show: one line at SessionStart (once per session), from bash, no python needed.
   # Every other hook stays silent.
   if printf '%s' "$input" | grep -qE '"hook_event_name"[[:space:]]*:[[:space:]]*"SessionStart"'; then
