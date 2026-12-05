@@ -79,6 +79,7 @@ def save(project, data):
     """Write the ledger atomically: a reader sees the old file or the new one, never half.
     Every string is scrubbed of secrets first: the net for anything that took another way in."""
     redact.scrub_tree(data, project)
+    _defend(data, project)
     path = ledger_path(project)
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -88,6 +89,24 @@ def save(project, data):
             f.write(".lock\n*.tmp\n*.broken-*\n")
     data = dict({"_note": NOTE}, **{k: v for k, v in data.items() if k != "_note"})
     fsutil.write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def _defend(data, project):
+    """Last line of defense before the ledger is written: an entry whose words still look like a secret after
+    scrubbing loses that field; a rule whose text does is ended; a pending remark or retired line is dropped."""
+    data["pending"] = [p for p in data.get("pending") or [] if not redact.looks_secret(json.dumps(p), project)]
+    if not data["pending"]:
+        del data["pending"]
+    data["retired_lines"] = [x for x in data.get("retired_lines") or []
+                             if not redact.looks_secret(json.dumps(x, ensure_ascii=False), project)]
+    if not data["retired_lines"]:
+        del data["retired_lines"]
+    for r in data.get("rules") or []:
+        if redact.looks_secret(r.get("text"), project) and r.get("status") == "active":
+            r["status"], r["ended"] = "ended", {"date": today(), "reason": "dropped: its text looked like a secret"}
+    for k in list(data):
+        if k != "rendered":  # hashes and paths of what we wrote
+            data[k] = redact.drop_secrets(data[k], project)
 
 
 @contextlib.contextmanager

@@ -96,7 +96,9 @@ def _slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "rules"
 
 
-def _write(path, content, changed):
+def _write(path, content, changed, project=None):
+    if not path.endswith(os.sep + "CLAUDE.md"):  # ours whole; in CLAUDE.md only our block is checked (_claude_md)
+        content = redact.safe_lines(content, project)  # last line of defense: a line that looks secret isn't written
     try:
         with open(path, encoding="utf-8") as f:
             if f.read() == content:
@@ -130,10 +132,10 @@ def _claude_md(project, rules, changed, seen, old, folders=False, pointers=()):
             os.remove(path)
             changed.append(path)
         return
-    block = "\n".join([START, "## Learned rules",
+    block = redact.safe_lines("\n".join([START, "## Learned rules",
                        "Kept by never-say-it-twice. %s in .claude/nsit/RULES.md." % (
                            "Folder rules load from .claude/rules/; history" if folders else "History"), ""] +
-                      [line(r) for r in rules] + [pointer(project, r) for r in pointers] + [END])
+                      [line(r) for r in rules] + [pointer(project, r) for r in pointers] + [END]), project)
     seen["CLAUDE.md"] = {"hash": handedits.digest(block), "ids": [r["id"] for r in rules], "paths": []}
     if START in text:
         new = before + block + after
