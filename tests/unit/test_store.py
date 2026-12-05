@@ -91,9 +91,11 @@ class StoreTest(unittest.TestCase):
         os.makedirs(os.path.dirname(path))
         with open(path, "w") as f:
             f.write("{not json")
-        self.assertEqual(store.load(self.project), store.empty())
+        data = store.load(self.project)
+        self.assertEqual(data["rules"], [])
         kept = [n for n in os.listdir(os.path.dirname(path)) if ".broken-" in n]
         self.assertEqual(len(kept), 1)
+        self.assertEqual(data["recovered"]["from"], kept[0])  # and nothing renders over its files meanwhile
 
     def test_two_sessions_writing_at_once_lose_nothing(self):
         code = (

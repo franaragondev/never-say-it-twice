@@ -59,10 +59,14 @@ def _session_start(hook):
             written.nothing_to_watch(project)  # nothing checkable: noted outside the project
         elif answer is not None:
             watch = [(answer, seen)]
-    if not watch and not rules and not expire.due(project, current) and all(a == "flag" for a, *_ in lines):
+    over = current.get("recovered") and not store.recovering(project, current)  # they deleted the bad ledger
+    if not over and not watch and not rules and not expire.due(project, current) and \
+            all(a == "flag" for a, *_ in lines):
         # nothing to change: say so, but write nothing, not even our folder
         return notify.hook_output("SessionStart", stale.apply(project, current), current)
     with store.update(project) as data:
+        if over:
+            data.pop("recovered", None)
         events = stale.apply(project, data) + expire.apply(project, data)
         for answer, seen in watch:
             events += written.reconcile(project, data, answer, seen, session)
@@ -269,6 +273,21 @@ def _budget(event):
         return 0
 
 
+def _say_recovering(hook, event, out):
+    """One line when this call found the ledger unreadable, and at each SessionStart until the person decides."""
+    try:
+        from nsit import store
+        project = project_dir(hook)
+        line = store.recovering(project, store.load(project)) if store.BROKEN or event == "SessionStart" else None
+    except Exception:
+        return out
+    if not line:
+        return out
+    out = dict(out or {})
+    out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), line) if x)
+    return out
+
+
 def _crash_log():
     if os.environ.get("NSIT_DEBUG_LOG"):  # e2e only: say what broke instead of hiding it
         import traceback
@@ -307,6 +326,8 @@ def main():
         result, out = "failed-open", None
         trace.note("exception: " + type(e).__name__)
         _crash_log()
+    if handler:
+        out = _say_recovering(data, event, out)
     if out:  # printing nothing means "no opinion"
         sys.stdout.write(json.dumps(out))
         sys.stdout.flush()
