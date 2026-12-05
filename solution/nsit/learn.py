@@ -3,7 +3,8 @@ session uses what worked instead of failing the same way.
 
 At the end of each turn (Stop) the transcript's new Bash calls are read in order:
   - a failed call (or one that exited 0 but printed a clear error line, as `x | tail` hides the
-    exit code) is a case when calls worked in the next few calls or its error names something
+    exit code) is a case when calls worked in the next few calls, or other parts of the same call ran
+    (`./broken; ./works`: the part the error names failed, the others are candidates), or its error names something
     ("Use ./tools/check instead"): the model is asked whether it is a lasting lesson and picks the
     fix among those; code checks the fix is one of them and that the "failing" pattern matches the
     failed command and not the fix;
@@ -62,6 +63,7 @@ CLEAR_ERROR = re.compile(r"(?im)^.*(?<!\b0 )(?<!\bno )\b(?:error|errors|failed|f
 # What these print is a file's content, not a result: an "error" in it is no failure.
 READERS = {"cat", "less", "more", "head", "tail", "grep", "rg", "awk", "ls", "find", "wc", "diff", "cd", "echo",
            "printf", "pwd", "true"}
+RUNNERS = {"sh", "bash", "zsh", "python", "python3", "node", "npx", "ruby", "perl", "env", "sudo", "exec"}
 GIT_READERS = {"show", "log", "diff", "blame", "grep", "status"}
 
 
@@ -170,10 +172,11 @@ def named(output, project=None):
 NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&)]*", r"\s*(?:;|&&|\|\|)\s*echo\b[^;&|)]*$"]
 
 
-def clean_command(command):
-    """The command as a person would type it: no `| tail`, `| head`, `2>&1`, subshell parentheses, and none of
-    the parts that only read (`cd x`, `cat y`, `echo ----`): `cat a && (./run.sh 2>&1 | tail)` -> `./run.sh`.
-    None when it can't be shown whole (cut off, several lines, too long)."""
+def command_parts(command):
+    """The parts of a call that do something, each as a person would type it: no `| tail`, `| head`, `2>&1`,
+    subshell parentheses, and none of the parts that only read (`cd x`, `cat y`, `echo ----`):
+    `cat a && (./run.sh 2>&1 | tail); ./b` -> [`./run.sh`, `./b`]. None when it can't be shown whole (cut off,
+    several lines, a part too long)."""
     c = command or ""
     if "…" in c or "..." in c or "\n" in c.strip():
         return None
@@ -181,13 +184,32 @@ def clean_command(command):
         c = re.sub(pattern, " ", c)
     if "$(" not in c:
         c = re.sub(r"(^|[\s;&|])\(\s*|\s*\)(?=$|[\s;&|])", r"\1 ", c)
-    parts = [p.strip() for p in re.split(r"\s*(?:&&|;)\s*", c) if p.strip()]
-    doing = [p for p in parts if not read_only(p)]
-    c = " && ".join(doing or parts)
-    c = " ".join(c.split())
-    if not c or len(c) > 100:
+    parts = [" ".join(p.split()) for p in re.split(r"\s*(?:&&|;)\s*", c) if p.strip()]
+    doing = [p for p in parts if not read_only(p)] or parts
+    if not doing or any(len(p) > 100 for p in doing):
         return None
-    return c
+    return doing
+
+
+def clean_command(command):
+    """The whole call as a person would type it: `cat a && (./run.sh 2>&1 | tail)` -> `./run.sh`."""
+    parts = command_parts(command)
+    c = " && ".join(parts or [])
+    return c if c and len(c) <= 100 else None
+
+
+def culprit(parts, output):
+    """Which part of a call printed the error: the one whose script or command name the error lines mention
+    (`runtests: 401 Unauthorized` -> `sh tools/runtests.sh`), else the first."""
+    errors = " ".join(l for l in str(output or "").splitlines() if CLEAR_ERROR.search(l)).lower()
+
+    def named_in_error(part):  # only what names the program: `sh tools/runtests.sh` -> runtests, not its args
+        w = part.split()
+        names = [x for j, x in enumerate(w) if (j == 0 and x not in RUNNERS) or "/" in x or
+                 re.search(r"\.\w{1,4}$", x) or (j and w[j - 1] == "-m")]
+        words = {os.path.splitext(os.path.basename(x))[0].lower() for x in names}
+        return sum(1 for w in words if len(w) >= 4 and re.search(r"\b%s\b" % re.escape(w), errors))
+    return max(parts, key=lambda p: (named_in_error(p), -parts.index(p)))
 
 
 def restates(why, text):
@@ -204,10 +226,13 @@ def pairs(seq, project=None):
     for i, (cmd, ok, output) in enumerate(seq):
         if ok:
             continue
-        mine = clean_command(redact.scrub(cmd, project))
-        if mine is None:
+        parts = command_parts(redact.scrub(cmd, project))
+        if not parts:
             continue
-        worked = []
+        mine = culprit(parts, output)
+        # `./broken; echo $?; ./works` in one call: the other parts are candidates too (code still checks the
+        # pattern catches the failing part and spares the fix)
+        worked = [p for p in parts if p != mine and not read_only(p)]
         for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
             c = clean_command(redact.scrub(c, project))
             if good and c and c != mine and c not in worked and not read_only(c):  # reading a file fixes nothing
