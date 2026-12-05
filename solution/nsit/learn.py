@@ -104,6 +104,7 @@ def _load(path, default):
 
 
 def _save(path, value):
+    value = redact.drop_secrets(value)  # outside the project, but kept all the same
     tmp = "%s.%d" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(value, f)

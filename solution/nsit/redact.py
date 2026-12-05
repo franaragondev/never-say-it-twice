@@ -16,6 +16,7 @@ What is taken out:
 A secret becomes "[redacted]" (or "[redacted: STRIPE_KEY]" when we know its name), so the
 rule still reads ("use [redacted: STRIPE_KEY] for staging") and the judge sees nothing kept.
 """
+import math
 import os
 import re
 import subprocess
@@ -58,9 +59,9 @@ ASSIGNED = re.compile(r"(?i)\b(%s)([\"']?)(\s*[:=]\s*|\s+(?:is|es|=)\s+)(['\"]?)
 SAID = re.compile(r"(?i)\b(contraseña|clave|password|passwd|secreto|secret|token)\b((?:\s+[\w-]{1,12}){0,4}?\s+"
                   r"(?:is|es|=|:)\s+)(['\"]?)([^\s'\"`,;]{4,})\3")
 # a long base64-looking run (both cases, not words): a blob of key material
-BLOB = re.compile(r"(?<![\w/.+=-])[A-Za-z0-9+_=-]{32,}(?![\w/.])")
+BLOB = re.compile(r"(?<![\w/.+=-])[A-Za-z0-9+_=-]{32,}(?![\w/])(?!\.\w)")
 # a password typed in prose: mixed case and digits, switching back and forth (Tr0ub4dor3x), not UTF8Decoder
-STRONG = re.compile(r"(?<![\w/.-])(?=[^\s]*[A-Z])(?=[^\s]*[a-z])(?=[^\s]*\d)[A-Za-z0-9!@#$%^&*]{10,64}(?![\w/.-])")
+STRONG = re.compile(r"(?<![\w/.-])(?=[^\s]*[A-Z])(?=[^\s]*[a-z])(?=[^\s]*\d)[A-Za-z0-9!@#$%^&*]{10,64}(?![\w/-])(?!\.\w)")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 HOME = re.compile(r"(^|[\s\"'`(=])(?:/Users/|/home/|/mnt/[a-z]/Users/)[^/\\\s]+|(^|[\s\"'`(=])[A-Za-z]:\\Users\\[^\\\s]+")
 NOT_A_VALUE = re.compile(r"^(?:\$.*|<[^>]*>|\[redacted.*|(.)\1*|true|false|null|none)$", re.I)
@@ -223,6 +224,54 @@ def scrub(text, project=None):
     text = EMAIL.sub("[email]", text)
     text = HOME.sub(lambda m: (m.group(1) or m.group(2) or "") + "~", text)
     return text
+
+
+DROPPED = "[dropped: looked like a secret]"
+TOKEN = re.compile(r"[A-Za-z0-9+/=_.~-]{20,}")
+
+
+def _entropy(t):
+    return -sum(t.count(c) / len(t) * math.log2(t.count(c) / len(t)) for c in set(t))
+
+
+def _wordlike(t):
+    """A path, identifier or hex id: its parts are words, numbers or short."""
+    if re.fullmatch(r"[0-9a-f]+|[0-9A-F]+", t):
+        return True  # commit ids, digests
+    return all(WORDS.fullmatch(part) or _wordmade(part) or len(part) < 12 for part in re.split(r"[/._~-]+", t) if part)
+
+
+def looks_secret(text, project=None):
+    """Last line of defense, after scrub: would scrub still take something, or is there a long, random-looking
+    token that isn't a word, a path or a hex id? Then the text must not be written."""
+    if not isinstance(text, str) or not text:
+        return False
+    if scrub(text, project) != text:
+        return True
+    for t in TOKEN.findall(text):
+        if _wordlike(t):
+            continue
+        e = _entropy(t)
+        if (len(t) >= 20 and e >= 4.0) or (len(t) >= 32 and e >= 3.6):
+            return True
+    return False
+
+
+def drop_secrets(obj, project=None):
+    """Every string that still looks like a secret becomes DROPPED, in place where it can. Returns it."""
+    if isinstance(obj, dict):
+        for k in list(obj):
+            obj[k] = drop_secrets(obj[k], project)
+        return obj
+    if isinstance(obj, list):
+        obj[:] = [drop_secrets(x, project) for x in obj]
+        return obj
+    return DROPPED if looks_secret(obj, project) else obj
+
+
+def safe_lines(text, project=None):
+    """The text without the lines that still look like a secret."""
+    return "\n".join(l for l in text.split("\n") if not looks_secret(l, project))
 
 
 def scrub_tree(obj, project=None):
