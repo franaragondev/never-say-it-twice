@@ -1,5 +1,6 @@
 """Bulk operations that reach a protected file are denied, with a message to leave that path out; the same
 operations that don't reach it go ahead. Run: python3 -m unittest discover -s tests/unit"""
+import json
 import os
 import subprocess
 import sys
@@ -25,6 +26,8 @@ class BulkTest(unittest.TestCase):
             os.makedirs(os.path.dirname(os.path.join(self.p, f)), exist_ok=True)
             with open(os.path.join(self.p, f), "w") as fh:
                 fh.write("v1\n")
+        with open(os.path.join(self.p, "package.json"), "w") as f:
+            json.dump({"scripts": {"format": "prettier --write .", "lint": "eslint .", "fmt:src": "prettier --write src"}}, f)
         with open(os.path.join(self.p, ".gitignore"), "w") as fh:
             fh.write(".claude/\n")
         git(self.p, "init", "-q")
@@ -93,6 +96,22 @@ class BulkTest(unittest.TestCase):
                   "echo 'a<<b'\nrm pages/pricing.html",
                   "python3 - <<EOF\nprint(1)\nrm pages/pricing.html"]:
             self.assertEqual(self.decide(c)[0], "deny", c)
+
+    def test_formatters_over_a_folder_holding_it_are_denied(self):
+        for c in ["npx prettier --write .", "prettier --write pages", "npx prettier --write 'pages/**/*.html'",
+                  "pnpm exec prettier -w .", "npm run format", "pnpm format", "npx prettier --write pages/"]:
+            decision, message = self.decide(c)
+            self.assertEqual(decision, "deny", c)
+            self.assertIn("leave that path out", message, c)
+
+    def test_formatters_that_dont_reach_it_go_ahead(self):
+        for c in ["black .", "ruff format .", "npx eslint --fix .", "npx biome format --write .", "npx prettier --check .", "npx prettier --write src",
+                  "npm run fmt:src", "npm run lint", "npx prettier --write . '!pages/pricing.html'",
+                  "npx prettier --write . --ignore-path .prettierignore"]:
+            if "ignore-path" in c:
+                with open(os.path.join(self.p, ".prettierignore"), "w") as fh:
+                    fh.write("pages/pricing.html\n")
+            self.assertIsNone(self.decide(c)[0], c)
 
 
 if __name__ == "__main__":
