@@ -41,11 +41,11 @@ class StopHookTest(unittest.TestCase):
         transcript(self.t, [("npm test", False, "Exit code 1\nnpm error Missing script: test\nsecret stderr detail"),
                             ("pnpm test", True, "3 passed")])
         out = self.hook("Stop")
-        self.assertIn('nsit: learned "Run tests with `pnpm test`, not `npm test`." from a failed command -> CLAUDE.md',
-                      out["systemMessage"])
+        self.assertIn('nsit: learned "Use `pnpm test`, not `npm test`', out["systemMessage"])
         with open(os.path.join(self.p, "CLAUDE.md")) as f:
             text = f.read()
-        self.assertIn("Run tests with `pnpm test`, not `npm test`. — why: the project uses pnpm", text)
+        self.assertIn("Use `pnpm test`, not `npm test` (`npm test` fails here: npm error Missing script: test). — why: "
+                      "the project uses pnpm", text)
         self.assertIn("source: from a failure", text)
         self.assertNotIn("secret stderr detail", text)
         self.assertIsNone(self.hook("Stop"))  # nothing new in the transcript

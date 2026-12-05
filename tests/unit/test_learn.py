@@ -141,6 +141,19 @@ class PartsTest(unittest.TestCase):
         for bad in ("cat run-tests.sh; echo ---; cat tests/test_report.py; ls -R ...", "x" * 120, "a\nb"):
             self.assertIsNone(learn.clean_command(bad))
 
+    def test_a_lesson_always_reads_use_x_not_y_with_the_error(self):
+        r = learn.lesson_rule(dict(LESSON, text="Prefer pnpm.", fix="python3 -m unittest discover -s tests",
+                                   failed_pattern=r"runtests\.sh", why="its CI token was revoked"),
+                              "sh tools/runtests.sh",
+                              "runtests: 401 Unauthorized (token [redacted] revoked) / runtests: aborting, no tests were run",
+                              ["python3 -m unittest discover -s tests"])
+        self.assertEqual(r["text"], "Use `python3 -m unittest discover -s tests`, not `sh tools/runtests.sh` "
+                                    "(`sh tools/runtests.sh` fails here: runtests: 401 Unauthorized (token [redacted] revoked)).")
+        self.assertEqual(learn.lesson_text("pnpm test", "npm test", "exit 1: npm error Missing script: test"),
+                         "Use `pnpm test`, not `npm test` (`npm test` fails here: npm error Missing script: test).")
+        self.assertEqual(learn.lesson_text("./tools/check", "./run-tests.sh", ""),
+                         "Use `./tools/check`, not `./run-tests.sh` (`./run-tests.sh` fails here).")
+
     def test_a_why_that_restates_the_rule_is_no_why(self):
         self.assertTrue(learn.restates("Use pnpm test instead of npm test.", "Run tests with `pnpm test`, not `npm test`."))
         self.assertFalse(learn.restates("there is no npm lockfile; the project uses pnpm", "Run tests with `pnpm test`."))
