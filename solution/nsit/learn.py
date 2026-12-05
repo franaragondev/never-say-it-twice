@@ -290,10 +290,8 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     ran = fix in worked
     if not ran and not any(fix == n or fix in n or n in fix for n in names):
         return None
-    try:
-        ok = bool(pattern) and re.search(pattern, failed) and not re.search(pattern, fix)
-    except re.error:
-        ok = False
+    from nsit import block  # the same matching the hook uses: a pattern it can't hit is no block
+    ok = bool(pattern) and block.runs(pattern, failed) and not block.runs(pattern, fix)
     why = " ".join(str(raw.get("why") or "").split())
     if restates(why, "%s %s" % (raw.get("text") or "", text.split(" (`")[0])):  # the error may be the why
         return None  # "use X, not Y" is no reason: look() asks once more

@@ -328,12 +328,80 @@ def broken(project, rule, files, command):
         return "changes %s%s" % (", ".join(hit), "" if named else
                                  " (the command reaches it in bulk: leave that path out of it)")
     for pattern in rule["block"]["commands"]:
-        try:
-            if command and re.search(pattern, command):
-                return "runs a command matching `%s`" % pattern
-        except re.error:
-            continue
+        if command and runs(pattern, command):
+            return "runs a command matching `%s`" % pattern
     return None
+
+
+INTERPRETERS = {"sh", "bash", "zsh", "python", "python3", "node", "ruby", "perl", "deno", "bun"}
+LAUNCHERS = {"npx": 0, "bunx": 0, "uvx": 0, "pipx": 1, "xargs": 0}  # how many subcommand words come first
+
+
+def _texts(command, depth=0):
+    """Each simple command as text from its program (env assignments, wrappers and cd gone), plus the script or
+    tool behind an interpreter or launcher, plus what `bash -c` / `eval` run."""
+    out = []
+    for seg in _segments(command):
+        words, i = [w for w in seg if not w.startswith(HEREDOC)], 0
+        while i < len(words) and (words[i] in REDIRECTS or words[i] in ("<", "<<", "<<<")):
+            i += 2
+        words = words[i:]
+        while words and (re.match(r"^\w+=", words[0]) or words[0] in WRAPPERS or words[0] in ("sudo", "if", "then")):
+            words = words[1:]
+            while words and words[0].startswith("-") and len(words) > 1:  # env -i, sudo -u x
+                words = words[1:]
+        if not words or os.path.basename(words[0]) == "cd":
+            continue
+        out.append(" ".join(words))
+        verb, args = os.path.basename(words[0]), words[1:]
+        if verb in ("sh", "bash", "zsh") and "-c" in args and depth < 2:
+            out += _texts(args[args.index("-c") + 1] if args.index("-c") + 1 < len(args) else "", depth + 1)
+        elif verb == "eval" and depth < 2:
+            out += _texts(" ".join(args), depth + 1)
+        elif verb in INTERPRETERS or verb in LAUNCHERS:
+            rest = [a for a in args if not a.startswith("-")][LAUNCHERS.get(verb, 0):]
+            out += [" ".join(args[args.index(rest[0]):])] if rest else []
+        elif verb in ("pnpm", "yarn") and args[:1] in (["exec"], ["dlx"]) and len(args) > 1:
+            out.append(" ".join(args[1:]))
+        elif verb in ("python", "python3") and args[:1] == ["-m"] and len(args) > 1:
+            out.append(" ".join(args[1:]))
+    return out
+
+
+TALKERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "cat", "less", "more", "head", "tail",
+           "man", "which", "type", "wc", "sort", "uniq", "jq", "awk", "sed"}
+GIT_TALK = {"commit", "log", "tag", "notes", "show", "grep", "blame", "diff"}
+
+
+def _talks(text):
+    """Does this simple command only show or search text, so its arguments are words, not commands?"""
+    words = text.split()
+    verb = os.path.basename(words[0]) if words else ""
+    if verb in ("sed", "awk"):
+        return not any(re.match(IN_PLACE.get(verb, r"^-i"), w) or w == "inplace" for w in words[1:])
+    return verb in TALKERS or verb == "git" and words[1:2] and words[1] in GIT_TALK
+
+
+def runs(pattern, command):
+    """Does this shell line run a command matching pattern? Each simple command is matched on its own, from its
+    program (env assignments, wrappers and cd gone); a leading ^ means the start of a simple command, not of the
+    line. A match ends at a word end (`npm publish` is not `npm publish-docs`). Inside a command that only shows or
+    searches text (echo, grep, a commit message) only its start counts: the words it carries are not commands."""
+    anchored = pattern.startswith("^")
+    p = re.sub(r"^\^?(?:\.\*)?", "", pattern)
+    try:
+        rx = re.compile(p)
+    except re.error:
+        return False
+    for text in _texts(command):
+        starts = [0] if anchored or _talks(text) else \
+            [0] + [i for i, c in enumerate(text) if c in "/=:" or i and text[i - 1] in " /=:"]
+        for at in starts:
+            m = rx.match(text, at)
+            if m and m.group(0) and (m.end() == len(text) or text[m.end()] in " /\"'" or
+                                     not m.group(0)[-1].isalnum()):
+                return True
+    return False
 
 
 def deny_message(rule, data, what, project=None):
@@ -525,7 +593,7 @@ def moments(data, tool, tool_input):
     for r in store.active(data):
         for pattern in r["where"]["commands"]:
             try:
-                if command and re.search(pattern, command):
+                if command and runs(pattern, command):
                     out.append("Before this command: rule %s says \"%s\" (why: %s; by %s)." % (
                         r["id"], r["text"], r.get("why") or "-", r.get("by") or "user"))
                     break
