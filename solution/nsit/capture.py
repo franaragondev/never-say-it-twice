@@ -81,8 +81,8 @@ For each rule:
   also Y in "use X instead of Y" (never X), even when prohibits is false.
   Empty when it can't be checked by a path or a command.
   covers_all: true only when those paths or commands are exactly what it forbids (the whole file, folder or command);
-  false when it forbids only part of a file (a section, a function, the column order, some lines) or only some uses
-  of a command, so blocking every edit of that path would also stop changes the person allows.
+  false when it forbids only part of a file (a section, a function, the column order, some lines), so blocking
+  every edit of that path would also stop changes the person allows. A forbidden command is always all of it.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "".
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
 Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it.
@@ -321,7 +321,8 @@ def checked(raw, data, git_user=""):
     # Deny only when the pattern is the whole prohibition: "leave the column order of export.py alone" forbids
     # part of a file, so editing the file is the moment to remind, never a block (an over-block is worse
     # than a miss). Unsure counts as part. The file may come only as where it applies: still the moment.
-    part = raw.get("prohibits") is True and raw.get("covers_all") is not True
+    # Only content inside a file can be "part": a prohibited command is always whole (`pip install` denies).
+    part = raw.get("prohibits") is True and raw.get("covers_all") is not True and not block_cmds
     if part and not (block_paths or block_cmds):
         block_paths = paths
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds)
