@@ -45,9 +45,10 @@ A plain "don't" whose pattern is all it forbids starts at deny, whoever wrote it
 worse than a miss. **Considered:** `permissions.deny` (absolute, never expires).
 
 ## 2026-12-04 · Blocking reads shell commands for the files they change; only the person lifts a rule
-sed -i, redirects, mv/cp/rm, `git checkout --`, find -exec, xargs count, unless excluded. Our files are denied to Claude;
-`/nsit:forget` and `/nsit:review` run our script directly. **Why:** "any way you can", and the agent can't argue a rule
-away. **Considered:** only Edit/Write; a full shell parser; letting Claude edit the ledger.
+sed -i, redirects, mv/rm (of a folder too), `git checkout --`, find -exec, xargs count, unless excluded; cp only for its
+destination. Claude can't lift a rule: our files, our block in CLAUDE.md, their tracked lines, our scripts and
+`/nsit:forget` (no model invocation) are denied to it; the person's `/nsit:forget` runs our script directly. **Why:**
+"any way you can", and the agent can't argue a rule away. **Considered:** only Edit/Write; a full shell parser.
 
 ## 2026-12-04 · Rules end by checks, not by memory: branch merged, tag, file, date
 Checked at SessionStart and before a rule blocks, so a merge lifts a block mid-session. A branch counts as merged once

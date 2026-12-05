@@ -38,6 +38,9 @@ WRAPPERS = {"sudo", "env", "command", "nice", "time", "nohup", "exec", "then", "
 SPLIT = {";", "&&", "||", "|", "&", "(", ")", "{", "}", ";;", "|&"}
 REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 OURS = [".claude/nsit/*", ".claude/rules/nsit-*.md"]
+COPIERS = {"cp", "ln", "rsync", "install"}
+REMOVERS = {"rm", "rmdir", "mv", "shred", "unlink"}  # given a folder, they take everything under it
+OUR_SCRIPTS = {"nsit", "nsit-hook"}
 MEMORY = ["CLAUDE.md", "*/CLAUDE.md", "CLAUDE.local.md", "*/CLAUDE.local.md", ".claude/"]  # loaded or kept
 
 
@@ -74,6 +77,20 @@ def _segments(command):
     return [x for x in segs if x]
 
 
+def _program(seg):
+    """(program name, its arguments) of a simple command, past env assignments, wrappers and redirects."""
+    words, i = [], 0
+    while i < len(seg):
+        if seg[i] in REDIRECTS or seg[i] in ("<", "<<", "<<<"):
+            i += 2
+            continue
+        words.append(seg[i])
+        i += 1
+    while words and (re.match(r"^\w+=", words[0]) or words[0] in WRAPPERS):
+        words = words[1:]
+    return (os.path.basename(words[0]), words[1:]) if words else ("", [])
+
+
 def _writes(seg):
     """(paths this simple command writes, it writes in bulk, the command after cd or None)."""
     words, out, i = [], [], 0
@@ -98,7 +115,9 @@ def _writes(seg):
     files = [a for a in args if not a.startswith("-")]
     if verb == "cd":
         return out, False, files[0] if files else None
-    if verb in EDITORS:
+    if verb in COPIERS:  # the source is read, only the destination is written
+        out += files[-1:] if len(files) > 1 else []
+    elif verb in EDITORS:
         out += [a[3:] if a.startswith("of=") else a for a in files if "=" not in a or a.startswith("of=")]
     elif verb in IN_PLACE and any(re.match(IN_PLACE[verb], a) for a in args):
         out += files
@@ -134,6 +153,9 @@ def touched(project, command, globs):
         if cd is not None:
             cwd = os.path.join(cwd, cd)
             continue
+        verb, args = _program(seg)
+        removed = verb in REMOVERS or verb == "git" and args[:1] in (["rm"], ["mv"])
+        sources = written[:-1] if verb == "mv" or verb == "git" and args[:1] == ["mv"] else written
         dirs = set()
         for piece in written:
             if " " in piece:  # an inline script
@@ -144,6 +166,7 @@ def touched(project, command, globs):
             for p in [rel(project, h) for h in hits] + [rel(project, here)]:
                 if p and os.path.isdir(os.path.join(project, p)):
                     dirs.add(p)
+                    bulk = bulk or (removed and piece in sources)
                 elif p and p != ".":
                     out += [p] if matches(p, globs) else []
         if bulk:
@@ -197,13 +220,104 @@ def deny_message(rule, data, what, project=None):
                render.until_text(rule), where, rule["id"], where))
 
 
-def guard(project, files, command):
-    """Claude may not edit our files: that would lift a rule the person set."""
+LIFT = ("nsit: blocked, this would lift rules the person set (%s). Only the person can end a rule: tell them what "
+        "you need and why.")
+
+
+def _block(text):
+    a, b = text.find(render.START), text.find(render.END)
+    return text[a:b + len(render.END)] if a >= 0 and b > a else ("" if a < 0 else text[a:])
+
+
+def _after(before, tool, tool_input):
+    """The file after this edit, or None when the edit wouldn't apply (the tool will fail by itself)."""
+    if tool == "Write":
+        return str(tool_input.get("content") or "")
+    edits = tool_input.get("edits") if tool == "MultiEdit" else [tool_input]
+    text = before
+    for e in edits or []:
+        old, new = str(e.get("old_string") or ""), str(e.get("new_string") or "")
+        if not old or old not in text:
+            return None
+        text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
+    return text
+
+
+def _kept_files(project, data):
+    """{file: tracked lines} for the files holding our block or a line of theirs that an active rule tracks."""
+    out = {}
+    main = rel(project, "CLAUDE.md")
+    if main:
+        out[main] = []
+    for r in store.active(data):
+        o = r.get("origin") or {}
+        f = rel(project, o.get("file") or "CLAUDE.md")
+        if f and o.get("line"):
+            out.setdefault(f, []).append((r["id"], o["line"].strip()))
+    return out
+
+
+def _runs_ours(seg):
+    """Does this simple command run our scripts or our python package?"""
+    verb, args = _program(seg)
+    if verb in OUR_SCRIPTS:
+        return True
+    if verb not in SCRIPTS:
+        return False
+    if "-m" in args and args.index("-m") + 1 < len(args) and args[args.index("-m") + 1].split(".")[0] == "nsit":
+        return True
+    for flag in ("-c", "-e"):
+        if flag in args and args.index(flag) + 1 < len(args) and \
+                re.search(r"\b(?:from|import)\s+nsit\b|scripts/nsit\b", args[args.index(flag) + 1]):
+            return True
+    first = next((a for a in args if not a.startswith("-")), "")
+    return os.path.basename(first) in OUR_SCRIPTS or re.search(r"(?:^|/)nsit/\w+\.py$", first) is not None
+
+
+def guard(project, files, command, data=None, tool=None, tool_input=None):
+    """Claude may not lift a rule the person set: not by changing our files or our block in CLAUDE.md, not by
+    removing or rewording a line of theirs that a rule tracks, not by running our scripts or the forget command."""
+    tool_input = tool_input or {}
+    if tool in ("Skill", "SlashCommand") and "nsit:forget" in " ".join(str(v) for v in tool_input.values()):
+        return LIFT % "it runs the forget command"
+    if files is None and any(_runs_ours(seg) for seg in _segments(command)):
+        return LIFT % "it runs never-say-it-twice itself"
     hit = [f for f in files if matches(f, OURS)] if files is not None else touched(project, command, OURS)
     if hit:
-        return ("nsit: blocked, this changes %s, which holds the rules the person set. To end a rule they run "
-                "by typing /nsit:forget <id>; ask them." % ", ".join(hit))
+        return LIFT % ("it changes " + ", ".join(hit))
+    kept = _kept_files(project, data or store.empty())
+    if files is None:
+        appends = re.sub(r">>\s*\S+", "", command)  # adding lines at the end changes nothing we hold
+        hit = [f for f in touched(project, appends, list(kept)) if _holds(project, f, kept[f])]
+        return LIFT % ("it rewrites %s from the shell" % ", ".join(hit)) if hit else None
+    for f in files:
+        if f not in kept:
+            continue
+        try:
+            with open(os.path.join(project, f), encoding="utf-8") as fh:
+                before = fh.read()
+        except OSError:
+            continue
+        after = _after(before, tool, tool_input)
+        if after is None:
+            continue
+        if _block(before) and _block(before) != _block(after):
+            return LIFT % ("it changes the never-say-it-twice block in %s" % f)
+        now = {l.strip() for l in after.splitlines()}
+        was = {l.strip() for l in before.splitlines()}
+        gone = [rid for rid, line in kept[f] if line in was and line not in now]
+        if gone:
+            return LIFT % ("it removes or rewords their line in %s that rule %s holds" % (f, ", ".join(gone)))
     return None
+
+
+def _holds(project, f, tracked):
+    try:
+        with open(os.path.join(project, f), encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    return bool(_block(text)) or any(line in {l.strip() for l in text.splitlines()} for _, line in tracked)
 
 
 def _added(tool, tool_input):
@@ -239,7 +353,8 @@ def secret_into_memory(project, tool, tool_input, files, command):
 def check(project, data, tool, tool_input):
     """(decision, message, broken rules): decision is "deny" or None."""
     files, command = targets(project, tool, tool_input)
-    stop = guard(project, files, command) or secret_into_memory(project, tool, tool_input, files, command)
+    stop = guard(project, files, command, data, tool, tool_input) or \
+        secret_into_memory(project, tool, tool_input, files, command)
     if stop:
         return "deny", stop, []
     hits = []
