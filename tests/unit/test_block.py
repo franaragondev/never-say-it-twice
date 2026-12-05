@@ -49,7 +49,7 @@ class ShellTest(unittest.TestCase):
         open(os.path.join(self.p, "generated", "prices.json"), "w").close()
         g = ["generated/**"]
         self.assertEqual(block.touched(self.p, "echo '{}' > generated/prices.json", g), ["generated/prices.json"])
-        self.assertEqual(block.touched(self.p, "find generated -name '*.json' -delete", g), ["generated/"])
+        self.assertEqual(block.touched(self.p, "find generated -name '*.json' -delete", g), ["generated/prices.json"])  # the file it would delete
         self.assertEqual(block.touched(self.p, "sh build.sh && cat generated/prices.json", g), [])
 
 
