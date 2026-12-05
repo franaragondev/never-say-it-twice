@@ -21,7 +21,7 @@ import os
 import re
 import tempfile
 
-from nsit import capture, claudemd, redact, store, untrusted
+from nsit import block, capture, claudemd, redact, store, untrusted
 
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
@@ -60,7 +60,23 @@ CLEAR_ERROR = re.compile(r"(?im)^.*(?<!\b0 )(?<!\bno )\b(?:error|errors|failed|f
                          r"is not recognized as)\b(?!\s*[:=]?\s*0\b)|\bnon[- ]zero exit|\bexit(?:ed)?(?: code| status)?"
                          r"\s*[=:]?\s*[1-9]\d*\b")
 # What these print is a file's content, not a result: an "error" in it is no failure.
-READER = re.compile(r"^\s*(?:cat|less|more|head|tail|grep|rg|sed -n|awk|ls|find|wc|diff|git (?:show|log|diff|blame|grep))\b")
+READERS = {"cat", "less", "more", "head", "tail", "grep", "rg", "awk", "ls", "find", "wc", "diff", "cd", "echo",
+           "printf", "pwd", "true"}
+GIT_READERS = {"show", "log", "diff", "blame", "grep", "status"}
+
+
+def read_only(command):
+    """Every simple command in the line only reads (split as blocking splits it): `cat a && ./run.sh` doesn't."""
+    segs = block._segments(command)
+    for seg in segs:
+        name = os.path.basename(seg[0])
+        ok = (name in READERS or (name == "sed" and "-n" in seg) or
+              (name == "git" and len(seg) > 1 and seg[1] in GIT_READERS))
+        writes = any(t in (">", ">>") and seg[i + 1:i + 2] != ["/dev/null"] for i, t in enumerate(seg))
+        if not ok or writes or (name == "find" and any(
+                t in ("-exec", "-execdir", "-delete", "-ok") for t in seg)):
+            return False
+    return bool(segs)
 HINT = re.compile(r"(?i)\b(use|try|run|instead|see|did you mean|replaced by|moved to|renamed)\b")
 NAMED = re.compile(r"`([^`]{2,80})`|'([^'\s]{2,80})'|\"([^\"\s]{2,80})\"|((?:\./|\.\./|~/)?[\w.-]+/[\w./-]+)")
 
@@ -127,7 +143,7 @@ def calls(transcript, start=0):
                 if x.get("is_error") and DENIED.search(text):
                     continue  # a hook said no: the command never ran, there is nothing to learn
                 ok = not x.get("is_error")
-                hidden = ok and not READER.match(cmd) and CLEAR_ERROR.search(text)
+                hidden = ok and not read_only(cmd) and CLEAR_ERROR.search(text)
                 out.append((cmd, None if hidden else ok, text))
     return out, len(lines)
 
@@ -151,20 +167,25 @@ def named(output, project=None):
     return out[:5]
 
 
-NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&]*", r"\s*(?:;|&&|\|\|)\s*echo\b.*$",
-         r"^\s*cd\s+\S+\s*(?:&&|;)\s*"]
+NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&)]*", r"\s*(?:;|&&|\|\|)\s*echo\b[^;&|)]*$"]
 
 
 def clean_command(command):
-    """The command as a person would type it: no `| tail`, `| head`, `2>&1`, trailing echo or leading cd.
+    """The command as a person would type it: no `| tail`, `| head`, `2>&1`, subshell parentheses, and none of
+    the parts that only read (`cd x`, `cat y`, `echo ----`): `cat a && (./run.sh 2>&1 | tail)` -> `./run.sh`.
     None when it can't be shown whole (cut off, several lines, too long)."""
     c = command or ""
-    if "…" in c or "..." in c:
+    if "…" in c or "..." in c or "\n" in c.strip():
         return None
     for pattern in NOISE:
-        c = re.sub(pattern, "", c)
+        c = re.sub(pattern, " ", c)
+    if "$(" not in c:
+        c = re.sub(r"(^|[\s;&|])\(\s*|\s*\)(?=$|[\s;&|])", r"\1 ", c)
+    parts = [p.strip() for p in re.split(r"\s*(?:&&|;)\s*", c) if p.strip()]
+    doing = [p for p in parts if not read_only(p)]
+    c = " && ".join(doing or parts)
     c = " ".join(c.split())
-    if not c or "\n" in (command or "").strip() or len(c) > 100:
+    if not c or len(c) > 100:
         return None
     return c
 
@@ -189,7 +210,7 @@ def pairs(seq, project=None):
         worked = []
         for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
             c = clean_command(redact.scrub(c, project))
-            if good and c and c != mine and c not in worked:
+            if good and c and c != mine and c not in worked and not read_only(c):  # reading a file fixes nothing
                 worked.append(c)
         names = named(output, project)
         if worked or names:
