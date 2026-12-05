@@ -48,8 +48,8 @@ class RetireLineTest(unittest.TestCase):
         self.assertNotIn("`npm test`", text)
         self.assertIn("Run tests with `pnpm test`.", text)
         self.assertEqual(rec["line"], NPM)
-        self.assertIn("- ~~Run tests with `npm test`.~~ — removed from CLAUDE.md 2026-12-05: contradicted by r1"
-                      " · replaced by r1", self.read(os.path.join(".claude", "nsit", "RULES.md")))
+        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — contradicted by r1",
+                      self.read(os.path.join(".claude", "nsit", "RULES.md")))
 
     def test_everything_else_stays_byte_for_byte(self):
         claudemd.retire_line(self.p, self.data, 4, NPM, "duplicate", self.pnpm())
