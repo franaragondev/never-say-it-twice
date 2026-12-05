@@ -143,7 +143,8 @@ def _normalize(rule, date):
         "level": rule.get("level") if rule.get("level") in LEVELS else "advise",
         "violations": 0,
         "status": "active",
-        **({"part": True} if rule.get("part") else {}),  # forbids part of what block names: never denies
+        **({"part": True} if rule.get("part") else {}),
+        **({"learned": rule["learned"]} if rule.get("learned") else {}),  # what a failure showed: RULES.md only  # forbids part of what block names: never denies
     }
 
 

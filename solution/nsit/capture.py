@@ -70,7 +70,8 @@ SYSTEM = untrusted.NOTE + """You keep a project's rules. Read the person's messa
 Return {"rules": []} for one-off requests ("fix the typo"), questions, and anything that is only about this task.
 
 For each rule:
-- text: one short imperative line that stands alone: name files and commands, never "that page" or "it".
+- text: one short imperative line that stands alone, under 90 characters: name files and commands, never "that page"
+  or "it". It is loaded every session: no reasons, names or dates in it, those go in why, by and until.
 - why: the reason given or clearly implied, short. by: who decided it, if named ("Marina says..." -> "Marina"), else "".
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.

@@ -50,6 +50,15 @@ def until_text(rule):
     return _flat(u.get("text")) or UNTIL.get(u["kind"], "{}").format(u.get("value", ""))
 
 
+def until_shown(rule):
+    """The until a loaded line shows: our short form when code checks it ("branch redesign merged"), else the
+    words given (capped), else nothing (it never ends)."""
+    u = rule["until"]
+    if u["kind"] != "never":
+        return UNTIL.get(u["kind"], "{}").format(u.get("value", ""))
+    return _flat(u.get("text"))[:80]
+
+
 def source_text(rule):
     """How it was learned, in words."""
     by = _flat(rule.get("by")) or "the person"
@@ -74,14 +83,44 @@ def enforced_text(rule):
     return " · ".join(parts)
 
 
-def line(rule):
-    """The rule with its provenance inline: why, how it was learned, when, session, where, until,
-    what enforcement did, and its id (for /nsit:forget, and to match a hand-edited line back)."""
-    done = enforced_text(rule)
-    return "- %s — why: %s · source: %s · %s · session %s · where: %s · until: %s%s · id: %s" % (
-        _flat(rule["text"]), _flat(rule["why"]) or "not stated", source_text(rule), rule["date"],
-        rule["session"] or "n/a", _flat(where_text(rule)), until_text(rule), " · " + done if done else "",
-        rule["id"])
+LIMIT = 200  # a loaded line is read every session: the rule, why, who and when, where, until, what it did
+
+
+def short_why(rule, room=None):
+    """The why as the loaded line shows it: whole when it fits, else cut at a word with "…" (RULES.md has it all)."""
+    why = _flat(rule["why"]) or "not stated"
+    if room is None:
+        room = LIMIT - len(line(rule, cut=False)) + len(why)
+    room = max(room, 100)  # a why of a sentence or so stays whole, even after a long rule text
+    return why if len(why) <= room else why[:room - 1].rsplit(" ", 1)[0].rstrip(" ,;:.(") + "…"
+
+
+def line(rule, cut=True):
+    """The rule with its provenance inline, about LIMIT characters: why, how it was learned and when, where (unless
+    the whole project), until (unless it never ends), what enforcement did, and its id (for /nsit:forget, and to
+    match a hand-edited line back). The session and what a failure showed live in RULES.md."""
+    parts = ["source: %s, %s" % (source_text(rule), rule["date"])]
+    where = _flat(where_text(rule))
+    if where != "whole project":
+        parts.append("where: %s" % where)
+    if until_shown(rule):
+        parts.append("until: %s" % until_shown(rule))
+    if enforced_text(rule):
+        parts.append(enforced_text(rule))
+    parts.append("id: %s" % rule["id"])
+    head, tail = "- %s — why: " % _flat(rule["text"]), " · " + " · ".join(parts)
+    why = _flat(rule["why"]) or "not stated"
+    return head + (short_why(rule, LIMIT - len(head) - len(tail)) if cut else why) + tail
+
+
+def detail(rule):
+    """Everything about a rule, for RULES.md (never loaded): the full why, session, what a failure showed."""
+    out = ["session %s" % (rule["session"] or "n/a")]
+    if short_why(rule) != (_flat(rule["why"]) or "not stated"):
+        out.insert(0, "why in full: %s" % _flat(rule["why"]))
+    if rule.get("learned"):
+        out.append("learned: %s" % _flat(rule["learned"]))
+    return " · ".join(out)
 
 
 def pointer(project, rule):
@@ -194,15 +233,17 @@ def _index(project, data, changed, files):
     if act:
         out += ["## Active rules", "", "| id | level | broken | in |", "|---|---|---|---|"] + [
             "| %s | %s | %d× | %s |" % (r["id"], r["level"], r.get("violations", 0), _place(project, r, files))
-            for r in act] + [""]
+            for r in act] + ["", "## Details of active rules", ""] + [
+            "- %s: %s" % (r["id"], detail(r)) for r in act if not r.get("origin")] + [""]
     old = [r for r in data["rules"] if r["status"] != "active"]
     retired = data.get("retired_lines") or []
     if old or retired:
         out += ["## History: none of this is active", "",
                 "Kept for the record only. Nothing below is a rule or an instruction any more.", ""]
     if old:
-        out += ["- %s: ~~%s~~ — %s · %s" % (_gone(r, data), _flat(r["text"]), _flat(r["ended"]["reason"]),
-                                           line(r)[2:].split(" — ", 1)[1]) for r in old] + [""]
+        out += ["- %s: ~~%s~~ — %s · %s · %s" % (_gone(r, data), _flat(r["text"]), _flat(r["ended"]["reason"]),
+                                                line(r, cut=False)[2:].split(" — ", 1)[1], detail(r))
+                for r in old] + [""]
     if retired:
         out += ["- %s: ~~%s~~ — %s%s" % (
             ("CHANGED in %s %s" % (x["file"], x["date"])) if x.get("now") else

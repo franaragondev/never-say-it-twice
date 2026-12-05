@@ -203,13 +203,14 @@ class PartsTest(unittest.TestCase):
     def test_the_fix_must_be_a_candidate_and_the_pattern_must_catch_the_failure_and_spare_it(self):
         r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["ls", "pnpm test"])
         self.assertEqual(r["block"], {"commands": ["^npm test"]})
-        self.assertIn("learned: `npm test` failed, exit 1: err; `pnpm test` worked", r["why"])
+        self.assertEqual(r["learned"], "`npm test` failed, exit 1: err; `pnpm test` worked")
+        self.assertNotIn("failed", r["why"])  # loaded every session: the detail lives in RULES.md
         self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="test"), "npm test", "e", ["pnpm test"])["block"], {})
         self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="(("), "npm test", "e", ["pnpm test"])["block"], {})
         self.assertIsNone(learn.lesson_rule(dict(LESSON, fix="yarn test"), "npm test", "e", ["pnpm test"]))
         named = learn.lesson_rule(dict(LESSON, fix="./tools/check", failed_pattern="run-tests"), "./run-tests.sh", "e",
                                   ["ls tools"], ["./tools/check"])
-        self.assertIn("`./tools/check` named in the error", named["why"])
+        self.assertIn("`./tools/check` named in the error", named["learned"])
 
     def test_a_command_that_keeps_failing_becomes_an_instruction_once(self):
         fail = [("npm run e2e", False, "Exit code 1\nError: no browser")]
@@ -218,8 +219,8 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(due, [("npm run e2e", "exit 1: Error: no browser", 3, 2)])
         self.assertEqual(learn.keeps_failing(self.tmp.name, fail, "s3"), [])
         r = learn.instruction(*due[0])
-        self.assertEqual(r["text"], "`npm run e2e` keeps failing here (exit 1: Error: no browser): "
-                                    "find out why before running it again.")
+        self.assertEqual(r["text"], "`npm run e2e` keeps failing here: find out why before running it again.")
+        self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
 
     def test_a_success_resets_the_count(self):
         learn.keeps_failing(self.tmp.name, [("make docs", False, "e")] * 2, "s1")

@@ -52,7 +52,7 @@ class PromptHookTest(unittest.TestCase):
         self.assertIn("they apply now", ctx)
         self.assertIn("source: said by Marina", ctx)
         with open(os.path.join(self.p, ".claude", "rules", "nsit-pages-pricing-html.md")) as f:
-            self.assertIn("until: the redesign branch is merged", f.read())
+            self.assertIn("until: branch redesign merged", f.read())
 
     def test_a_correction_counts_as_a_break_and_climbs_the_ladder(self):
         from nsit import store

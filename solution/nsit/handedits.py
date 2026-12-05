@@ -88,10 +88,11 @@ def _take_edit(rule, line):
     changed = False
     if line["text"] and line["text"] != rule["text"]:
         rule["text"], changed = line["text"], True
-    if line.get("why") and line["why"] not in (rule["why"], "not given"):
+    from nsit import render  # late import: render imports us
+    if line.get("why") and line["why"] not in (rule["why"], "not given", render.short_why(rule)):
         rule["why"], changed = line["why"], True
     until = line.get("until")
-    if until and until != (rule["until"].get("text") or _until_default(rule)):
+    if until and until not in (rule["until"].get("text"), _until_default(rule), render.until_shown(rule)):
         rule["until"] = {"kind": "never", "value": "", "text": until}
         changed = True
     return changed
