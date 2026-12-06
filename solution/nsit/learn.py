@@ -60,10 +60,15 @@ MAX_CASES = 8
 # A line that says something went wrong, even when the call exited 0 (a `cmd; echo done`, a `| tail`, a script
 # that swallows its exit code). Wide on purpose: haiku still decides whether there is a lesson, so recall over
 # precision. Case-insensitive, whole words, so "errors: 0" or "0 failed" don't count on their own.
-CLEAR_ERROR = re.compile(r"(?im)^.*(?<!\b0 )(?<!\bno )\b(?:error|errors|failed|failure|fail|fatal|abort|aborted|aborting|unauthori[sz]ed|"
-                         r"denied|not found|traceback|command not found|no such file or directory|no module named|"
-                         r"is not recognized as)\b(?!\s*[:=]?\s*0\b)|\bnon[- ]zero exit|\bexit(?:ed)?(?: code| status)?"
-                         r"\s*[=:]?\s*[1-9]\d*\b")
+CLEAR_ERROR = re.compile(r"(?im)^.*(?<!\b0 )(?<!\bno )\b(?:error|errors|failed|failure|failures|fail|failing|fatal|abort|"
+                         r"aborted|aborting|unauthori[sz]ed|denied|not found|traceback|command not found|"
+                         r"no such file or directory|no module named|is not recognized as)\b(?!\s*[:=]?\s*0\b)|"
+                         r"\bnon[- ]zero exit|\bexit(?:ed)?(?: code| status| with)?\s*[=:]?\s*[1-9]\d*\b|"
+                         # exit codes a command prints itself: `echo "rc=$?"`, `echo PIPESTATUS: ${PIPESTATUS[@]}`
+                         r"\b(?:rc|returncode|return code|exit_?code)\s*[=:]\s*[1-9]|\breturned [1-9]\d*\b|"
+                         r"\bpipestatus\b\S*\s*[=:]?\s*\(?[\d ]*[1-9]|"
+                         # npm/pnpm, an exception class (AssertionError), a test runner's cross
+                         r"(?-i:\bERR!|\bERR_[A-Z][A-Z_]+|\b[A-Z]\w*(?:Error|Exception)\b)|[✗✘✖❌]")
 # What these print is a file's content, not a result: an "error" in it is no failure.
 READERS = {"cat", "less", "more", "head", "tail", "grep", "rg", "awk", "ls", "find", "wc", "diff", "cd", "echo",
            "printf", "pwd", "true"}
