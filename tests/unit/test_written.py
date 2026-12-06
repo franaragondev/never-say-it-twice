@@ -247,6 +247,17 @@ class WrittenTest(unittest.TestCase):
         self.assertIsNone(self.hook())
         self.assertEqual(block.check(self.p, store.load(self.p), "Edit", {"file_path": "x"}), (None, "", []))
 
+    def test_who_and_when_come_from_the_file_a_symlinked_claude_md_points_to(self):
+        os.rename(os.path.join(self.p, "CLAUDE.md"), os.path.join(self.p, "AGENTS.md"))
+        os.symlink("AGENTS.md", os.path.join(self.p, "CLAUDE.md"))
+        self.git("add", "-A")
+        subprocess.run(["git", "-c", "user.name=Ravi", "-c", "user.email=r@example.invalid", "-c", "commit.gpgsign=false",
+                        "-C", self.p, "commit", "-qm", "agents", "--date", "2026-03-04T10:00:00Z"],
+                       check=True, capture_output=True, env=dict(os.environ, GIT_COMMITTER_DATE="2026-03-04T10:00:00Z"))
+        from nsit import written
+        by, when, commit = written._blame(self.p, 2)
+        self.assertEqual((by, when, len(commit)), ("Ravi", "2026-03-04", 7))  # AGENTS.md's history, not a fallback
+
 
 if __name__ == "__main__":
     unittest.main()
