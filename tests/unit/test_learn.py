@@ -72,6 +72,18 @@ class PartsTest(unittest.TestCase):
         for line in ("12 passed, 0 failed", "no errors found", "errors: 0", "all good"):
             self.assertFalse(learn.CLEAR_ERROR.search(line), line)
 
+    def test_test_runners_and_printed_exit_codes_count_too(self):
+        for line in ("PIPESTATUS: 1", "PIPESTATUS=(0 2)", "rc=2", "RC: 127", "returncode=1", "exit_code: 3",
+                     "npm ERR! code ELIFECYCLE", " ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL", "AssertionError: 1 != 2",
+                     "E   ModuleNotFoundError: No module named 'x'", "3 tests failing", "  1 failing",
+                     "Tests: 2 failures", "  ✗ hero renders the title", "❌ lint", "returned 127",
+                     "process exited with 2", "make: *** [all] Error 1"):
+            self.assertTrue(learn.CLEAR_ERROR.search(line), line)
+        for line in ("PIPESTATUS: 0 0", "rc=0", "exit_code: 0", "12 passing, 0 failing", "0 failures", "✓ hero renders",
+                     "status=200", "returned 0", "all 5 suites ok",
+                     "err_count = len(errs)"):
+            self.assertFalse(learn.CLEAR_ERROR.search(line), line)
+
     def test_a_cleaned_command_keeps_only_what_runs_and_stays_well_formed(self):
         for raw, clean in (("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", "./run-tests.sh"),
                            ("(python3 -m pytest -q 2>&1 | tail -80)", "python3 -m pytest -q"),
