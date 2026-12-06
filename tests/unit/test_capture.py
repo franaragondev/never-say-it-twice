@@ -99,6 +99,22 @@ class CheckedTest(unittest.TestCase):
         r = capture.checked(dict(FREEZE, until_kind="whenever"), self.data)
         self.assertEqual(r["until"]["kind"], "never")
 
+    def test_until_text_is_the_end_in_short_never_the_models_comment(self):
+        def until(kind, text, value="redesign"):
+            return capture.checked(dict(FREEZE, until_kind=kind, until_value=value, until_text=text), self.data)["until"]
+        for comment in ["No end condition was given.", "Not specified by the user", "indefinitely", "(none stated)",
+                        "permanent", "n/a", "never", "sin fecha de fin"]:
+            self.assertEqual(until("never", comment, "")["text"], "", comment)
+        self.assertEqual(until("never", "until the client signs off", "")["text"], "the client signs off")
+        self.assertEqual(until("never", "hasta que el cliente firme", "")["text"], "el cliente firme")
+        self.assertEqual(until("branch-merged", "the redesign branch is merged (inferred from the remark)")["text"],
+                         "the redesign branch is merged")
+        long = "the redesign branch is merged into main after Marina and the client have reviewed every page " * 2
+        u = until("branch-merged", long)
+        self.assertLessEqual(len(u["text"]), 80)
+        self.assertTrue(u["text"].endswith("…") and long.startswith(u["text"][:-1]), u["text"])
+        self.assertEqual(render.until_text({"until": dict(u, text="")}), "branch redesign merged")
+
     def test_who_defaults_to_the_git_user_then_user(self):
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data, "Ana")["by"], "Ana")
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data)["by"], "user")

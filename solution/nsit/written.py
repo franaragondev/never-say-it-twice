@@ -27,8 +27,8 @@ SYSTEM = untrusted.NOTE + """You read the person's CLAUDE.md lines (numbered L1,
 code can check: editing certain files or folders, or running certain commands. For each, return its L number,
 block_paths (project globs, like "generated/**" or "pages/pricing.html") and block_commands (regexes, like
 "^npm publish"), and when it ends (until_kind: never, branch-merged, tag, file-exists, file-absent, date; until_value;
-until_text in words, "" if never), and why: the reason the line or its section states, in their words, or "" when
-none is stated (never make one up), and prohibits: true when the line plainly forbids it ("never", "don't", "do not",
+until_text: their words for the end, at most 10, no comment of yours; "" if never), and why: the reason the line or
+its section states, in their words, or "" when none is stated (never make one up), and prohibits: true when the line plainly forbids it ("never", "don't", "do not",
 "no"), false for a preference ("prefer", "use X"), and covers_all: true only when block_paths/block_commands are
 exactly what it forbids, false when it forbids only part of a file (a section, a function, some lines). Skip advice, style and anything a path or a command can't check.
 Return {"lines": []} when there are none."""
