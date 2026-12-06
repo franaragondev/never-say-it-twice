@@ -102,3 +102,9 @@ PreToolUse context reaches the model (4/4, CLI 2.1.337) but with the tool's resu
 on it 2/3. So a remind rule the prompt touches (same path, command or words; 3 at most, no model call) is added to that
 prompt's context, before Claude acts. **Considered:** deny once (a block on a non-prohibition looks unfair, and Claude
 learns to retry). We register no PostToolUse hook.
+
+## 2026-12-06 · A rule quiet for 10 sessions is a question in /nsit:review, never ended by us
+`.claude/nsit/seen.json` (git-ignored, per machine) counts sessions and when each rule last came up: blocked, reminded,
+broken, brought up at the prompt, its command or paths touched, said again. Rules with an until are left to it.
+**Why:** a quiet prohibition may be working; only the person knows. **Considered:** ending it silently; counts in
+rules.json (team diff noise).
