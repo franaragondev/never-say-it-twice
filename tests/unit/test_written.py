@@ -11,7 +11,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import block, store, written  # noqa: E402
+from nsit import block, store  # noqa: E402
 
 MINE = "# Tiny Shop\n- Never edit files in generated/: they are built from src/.\n- Be kind in reviews.\n"
 LINE = "- Never edit files in generated/: they are built from src/."
@@ -91,6 +91,7 @@ class WrittenTest(unittest.TestCase):
         subprocess.run(["git", "-c", "user.name=Ravi", "-c", "user.email=r@example.invalid", "-c", "commit.gpgsign=false",
                         "-C", self.p, "commit", "-qm", "agents", "--date", "2026-03-04T10:00:00Z"],
                        check=True, capture_output=True, env=dict(os.environ, GIT_COMMITTER_DATE="2026-03-04T10:00:00Z"))
+        from nsit import written
         by, when, commit = written._blame(self.p, 2)
         self.assertEqual((by, when, len(commit)), ("Ravi", "2026-03-04", 7))  # AGENTS.md's history, not a fallback
 
