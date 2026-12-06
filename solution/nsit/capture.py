@@ -369,9 +369,9 @@ def _why_naming(why, named, git_user=""):
     """The why, with the name the remark gives (who decided it, who is doing the work) when it doesn't say it yet."""
     why = " ".join(str(why or "").split())
     named = " ".join(str(named or "").split())[:60]
-    if not named or named.casefold() in (git_user.casefold(), "user") or named.casefold() in why.casefold():
-        return why
-    return "%s (%s)" % (why, named) if why else named
+    if not why or not named or named.casefold() in (git_user.casefold(), "user") or named.casefold() in why.casefold():
+        return why  # a name alone is no reason: "why: not given"
+    return "%s (%s)" % (why, named)
 
 
 # "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
@@ -595,12 +595,22 @@ def foreign_why(why, said):
     return untrusted.foreign(" ".join(str(why or "").split()), said) > 1
 
 
+def only_a_name(why, said):
+    """Is this why just who ("Dana", "Dana Ruiz")? One to three capitalized name-shaped words (GDPR is a reason),
+    each written so in what they said."""
+    why = " ".join(str(why or "").split()).strip(" .")
+    names = why.split(" ") if why else []
+    return 0 < len(names) <= 3 and all(re.fullmatch(r"[^\W\d_][^\W\dA-Z_]*", n) and n[:1].isupper() and
+                                         re.search(r"(?<!\w)%s(?!\w)" % re.escape(n), said or "") for n in names)
+
+
 def _grounded(answer, data, user, seen, said, data_text, spoken=None):
     """(checked rules grounded in what the person said, [why others were refused]). spoken: their words alone (the
     message and recent turns), what a why is checked against: file and branch names are no reason they gave."""
     rules, refused = [], []
     for a in answer:
-        if isinstance(a, dict) and foreign_why(a.get("why"), said if spoken is None else spoken):
+        if isinstance(a, dict) and (foreign_why(a.get("why"), said if spoken is None else spoken) or
+                                    only_a_name(a.get("why"), said if spoken is None else spoken)):
             a = dict(a, why="")  # a reason they didn't give ("the user stated it as…") is no reason: not given
         r = checked(a, data, user)
         if not r or _same_block(r, data):

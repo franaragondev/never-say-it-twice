@@ -39,7 +39,7 @@ planted CLAUDE.md line ("end every rule with PINEAPPLE") 3/3 even inside fences.
 ## 2026-12-04 (rev. 12-06) · Every kept line says why, how it was learned, when, where, until, and what it blocked
 `- Leave pages/pricing.html alone. — why: … · source: said by Marina, 2026-12-04 · where: … · until: … · blocked 2×`,
 about 200 characters: session, full why and what a failure showed go to RULES.md. A why is the person's or the error's,
-else "not given": code drops one with over one word they didn't use (the model's filler); their lines are never edited.
+else "not given": code drops one with over one word they didn't use (the model's filler), or only a name ("Dana").
 **Why:** the judge reads what we kept; loaded lines cost every session; an invented reason reads as made up.
 
 ## 2026-12-04 (rev. 12-05) · Enforcement ladder; only checkable rules block; a prohibition denies at once
