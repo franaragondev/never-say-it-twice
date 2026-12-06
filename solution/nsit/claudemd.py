@@ -68,15 +68,18 @@ BREAK = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s|#|```|~~~|\||>|<!--)")
 
 
 def bullets(project, rel="CLAUDE.md"):
-    """{line number of a bullet that wraps: (the whole bullet as one line, [its continuation lines, stripped])}.
-    A continuation is a non-empty line right after it that starts no new bullet, heading, fence, table or quote."""
+    """{line number of a bullet or paragraph that wraps: (it whole, as one line, [its continuation lines, stripped])}.
+    A continuation is a non-empty line right after it that starts no new bullet, heading, fence, table or quote.
+    Lines inside a code fence are never joined."""
     lines = user_lines(project, rel)
-    out, i = {}, 0
+    out, i, fenced = {}, 0, False
     while i < len(lines):
         n, text = lines[i]
+        if re.match(r"^\s*(```|~~~)", text):
+            fenced = not fenced
         more, j = [], i + 1
-        while BULLET.match(text) and j < len(lines) and lines[j][0] == lines[j - 1][0] + 1 and \
-                not BREAK.match(lines[j][1]):
+        while not fenced and (BULLET.match(text) or not BREAK.match(text)) and j < len(lines) and \
+                lines[j][0] == lines[j - 1][0] + 1 and not BREAK.match(lines[j][1]):
             more.append(lines[j][1].strip())
             j += 1
         if more:
