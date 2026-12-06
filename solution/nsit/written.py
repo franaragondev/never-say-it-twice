@@ -30,7 +30,8 @@ block_paths (project globs, like "generated/**" or "pages/pricing.html") and blo
 until_text: their words for the end, at most 10, no comment of yours; "" if never), and why: the reason the line or
 its section states, in their words, or "" when none is stated (never make one up), and prohibits: true when the line plainly forbids it ("never", "don't", "do not",
 "no"), false for a preference ("prefer", "use X"), and covers_all: true only when block_paths/block_commands are
-exactly what it forbids, false when it forbids only part of a file (a section, a function, some lines). Skip advice, style and anything a path or a command can't check.
+exactly what it forbids ("never edit X by hand" is all of X: every edit you make is by hand), false when it forbids
+only part of a file (a section, a function, some lines). Skip advice, style and anything a path or a command can't check.
 Return {"lines": []} when there are none."""
 SCHEMA = {
     "type": "object",
@@ -166,7 +167,8 @@ def reconcile(project, data, answer, seen, session="", date=None):
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
             forbids = item.get("prohibits") is True and bool(NEGATION.search(full))
             # a prohibition of part of a file: remind when it's edited, never deny (preferences climb as before)
-            part = forbids and item.get("covers_all") is not True and not spec["block"]["commands"]  # commands: whole
+            part = forbids and item.get("covers_all") is not True and not spec["block"]["commands"] and \
+                not capture.BY_HAND.search(full)  # a command, or "by hand" (all of Claude's edits): whole
             want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part, more=more,
                                              level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []

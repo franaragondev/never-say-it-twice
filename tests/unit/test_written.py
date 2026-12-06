@@ -130,6 +130,14 @@ class WrittenTest(unittest.TestCase):
                                                                                                "prices.json")})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_never_by_hand_forbids_every_edit_whatever_the_model_says(self):
+        for words in ("by hand", "manually", "a mano"):
+            self.write("CLAUDE.md", "# Tiny Shop\n- Never edit generated/ %s: run make gen.\n" % words)
+            self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True, covers_all=False)]})
+            self.hook()
+            r = [r for r in store.load(self.p)["rules"] if r["status"] == "active"][0]
+            self.assertEqual((r["level"], bool(r.get("part"))), ("deny", False), words)
+
     def test_a_prohibition_of_part_of_a_file_reminds_and_never_denies(self):
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True, covers_all=False)]})
         self.hook()
