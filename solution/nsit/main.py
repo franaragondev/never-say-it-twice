@@ -45,10 +45,11 @@ def session_start(hook):
 
 
 def _session_start(hook):
-    from nsit import expire, notify, render, stale, store, written
+    from nsit import expire, notify, quiet, render, stale, store, written
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
+    quiet.session(project, current, hook.get("source"))
     lines, rules, _ = stale.findings(project, current)
     watch = []
     if written.due(project, current):
@@ -77,7 +78,7 @@ def _session_start(hook):
 def take_in(project, session, found, done, corrected, park=None):
     """Keep what capture found, drop the parked messages it read, park this one if the model was out of reach.
     (events, data, the lines of new rules)."""
-    from nsit import block, capture, expire, render, store
+    from nsit import block, capture, expire, quiet, render, store
     events = []
     with store.update(project) as data:
         data["pending"] = [p for p in capture.fresh_pending(data) if p not in done]
@@ -97,6 +98,7 @@ def take_in(project, session, found, done, corrected, park=None):
             _, more = render.sync(project, data, session)
             events += more
         new = [render.line(e[1]) for e in events if e[0] == "added"]
+    quiet.came_up(project, [e[1].get("id") for e in events if len(e) > 1 and isinstance(e[1], dict)])  # said again
     return events, data, new
 
 
@@ -160,7 +162,7 @@ def user_prompt_submit(hook):
 
 
 def pre_tool_use(hook):
-    from nsit import block, expire, notify, render, store
+    from nsit import block, expire, notify, quiet, render, store
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
     data = store.load(project)
@@ -178,12 +180,14 @@ def pre_tool_use(hook):
             ended = expire.apply(project, data)
             render.sync(project, data, session)
         decision, message, hits = block.check(project, data, tool, tool_input, hook.get("cwd"))
-    if ended and decision != "deny" and not hits:
-        return notify.hook_output("PreToolUse", ended, data)
+    up = block.came_up(project, data, tool, tool_input, hook.get("cwd"), hits)
     if decision == "deny":
         seen = notify.line(("blocked",) + hits[0], data) if hits else message.split(". To end")[0]
 
         def count():  # shown on the rule's line ("blocked 2×, last ..."): a reader sees it working
+            quiet.came_up(project, up)
+            if not hits:
+                return
             with store.update(project) as d:
                 r = store.find(d, hits[0][0]["id"])
                 if r is not None:
@@ -194,7 +198,10 @@ def pre_tool_use(hook):
         return {"systemMessage": seen,
                 "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": message},
-                AFTER: count if hits else None}
+                AFTER: count}
+    quiet.came_up(project, up)
+    if ended and not hits:
+        return notify.hook_output("PreToolUse", ended, data)
     moments = block.moments(data, tool, tool_input)
     if not hits:
         return notify.hook_output("PreToolUse", [], data, "\n".join(moments)) if moments else None

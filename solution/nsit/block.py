@@ -668,3 +668,20 @@ def moments(data, tool, tool_input):
             except re.error:
                 continue
     return out
+
+
+def came_up(project, data, tool, tool_input, cwd, hits):
+    """Ids of the rules this tool call concerns: the ones it hits, the ones whose command it runs, and the ones
+    whose paths hold a file it changes (quiet.py counts them)."""
+    files, command = targets(project, tool, tool_input, cwd)
+    ids = [r["id"] for r, _ in hits]
+    for r in store.active(data):
+        try:
+            if command and any(runs(p, command) for p in r["where"]["commands"]):
+                ids.append(r["id"])
+        except re.error:
+            pass
+        if files and r["where"]["paths"] and any(matches(f, r["where"]["paths"]) for f in files):
+            ids.append(r["id"])
+    return ids
+

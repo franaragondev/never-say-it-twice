@@ -101,3 +101,8 @@ open (no python, timeout, model timeout, exception class). A hook stops itself 2
 Measured on CLI 2.1.337 (`moment-context`): PreToolUse context reaches the model 4/4, but with the tool's result, after
 the command ran; haiku acted on it 2/3 (once: "came back inside the command output rather than from you"), sonnet 1/1.
 So nothing that must hold rests on it: what must not happen is a deny. We register no PostToolUse hook.
+
+## 2026-12-06 · A rule quiet for 10 sessions is a question in /nsit:review, never ended by us
+`.claude/nsit/seen.json` (git-ignored, per machine) counts sessions and when each rule last came up: blocked, reminded,
+broken, its command or paths touched, said again. Rules with an until are left to it. **Why:** a quiet prohibition may
+be working; only the person knows. **Considered:** ending it silently; counts in rules.json (team diff noise).
