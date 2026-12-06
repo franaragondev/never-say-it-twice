@@ -77,7 +77,7 @@ For each rule:
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
-  file-exists / file-absent (value = path), date (value = YYYY-MM-DD), else never. until_text: in words, "" if never.
+  file-exists / file-absent (value = path), date (value = YYYY-MM-DD), else never. until_text: the person's words for the end, at most 10, no comment of yours; "" if never.
 - prohibits: true if it says NOT to do something checkable (touch a file, run a command).
   block_paths: the globs that must not be edited; block_commands: regexes for commands that must not run,
   also Y in "use X instead of Y" (never X), even when prohibits is false.
@@ -309,6 +309,24 @@ def _regexes(items):
     return out
 
 
+UNTIL_CAP = 80
+# The model saying there is no end, in its words: not an end the person gave
+NO_END = re.compile(r"^(?:no|not|none|never|always|forever|permanent|indefinite|unspecified|unknown|unclear|n/?a\b|"
+                    r"ongoing|sin\b|nunca|siempre|indefinid|permanente)", re.I)
+
+
+def until_words(text):
+    """The end in the person's terms, short: asides in brackets and the model's "no end given" dropped, and at most
+    UNTIL_CAP characters, cut at a word. It is shown on the rule's line and in a deny."""
+    text = " ".join(re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(text or "")).split()).strip(" .;,")
+    text = re.sub(r"^(?:until|till|hasta(?: que)?)\s+", "", text, flags=re.I)  # shown after "until:"
+    if NO_END.match(text):
+        return ""
+    if len(text) > UNTIL_CAP:
+        text = text[:UNTIL_CAP - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    return text
+
+
 def checked(raw, data, git_user=""):
     """One model answer as a rule for store.add, or None when it doesn't hold up."""
     if not isinstance(raw, dict):
@@ -343,8 +361,7 @@ def checked(raw, data, git_user=""):
         "why": " ".join(str(raw.get("why") or "").split()) or "said in session",
         "by": " ".join(str(raw.get("by") or "").split())[:60] or git_user or "user",
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
-        "until": {"kind": kind, "value": value if kind != "never" else "",
-                  "text": " ".join(str(raw.get("until_text") or "").split())},
+        "until": {"kind": kind, "value": value if kind != "never" else "", "text": until_words(raw.get("until_text"))},
         "block": ({"paths": block_paths, "commands": block_cmds} if prohibits
                   else {"paths": [], "commands": instead} if instead else {}),
         # A prohibition the person stated, that code can check, is enforced from the start. Running the
