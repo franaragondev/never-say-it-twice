@@ -55,6 +55,20 @@ class PromptHookTest(unittest.TestCase):
         with open(os.path.join(self.p, ".claude", "rules", "nsit-pages-pricing-html.md")) as f:
             self.assertIn("until: branch redesign merged", f.read())
 
+    def test_a_remark_naming_a_folder_that_exists_is_scoped_to_it_whatever_the_model_says(self):
+        os.makedirs(os.path.join(self.p, "api", "v1"))
+        unscoped = dict(RULE, text="Tests under api/v1/ never hit the network; mock fetch there.", paths=[], block_paths=[],
+                        prohibits=False, covers_all=False, until_kind="never", until_value="", until_text="")
+        aside = dict(unscoped, text="Mock fetch in every test (see api/v1/).")  # in passing: stays project-wide
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [%r, %r]}}))\n"
+                    % (sys.executable, unscoped, aside))
+        self.hook("tests under api/v1/ must never hit the network: mock fetch there, and in every test")
+        rules = self.ledger()["rules"]
+        self.assertEqual([(r["where"]["paths"], r["block"].get("paths") or []) for r in rules],
+                         [(["api/v1/**"], []), ([], [])])  # scope only: a convention never becomes a block
+        self.assertTrue(os.path.exists(os.path.join(self.p, ".claude", "rules", "nsit-api-v1.md")))
+
     def test_a_correction_counts_as_a_break_and_climbs_the_ladder(self):
         from nsit import store
         with store.update(self.p) as data:
@@ -154,20 +168,6 @@ class PromptHookTest(unittest.TestCase):
         for name, want in (("Banner.module.css", "deny"), ("Banner.tsx", "deny"), ("BannerRail.tsx", None)):
             got = block.check(self.p, data, "Edit", {"file_path": os.path.join(self.p, "src", "landing", name)})[0]
             self.assertEqual(got, want, name)
-
-    def test_a_remark_naming_a_folder_that_exists_is_scoped_to_it_whatever_the_model_says(self):
-        os.makedirs(os.path.join(self.p, "api", "v1"))
-        unscoped = dict(RULE, text="Tests under api/v1/ never hit the network; mock fetch there.", paths=[], block_paths=[],
-                        prohibits=False, covers_all=False, until_kind="never", until_value="", until_text="")
-        aside = dict(unscoped, text="Mock fetch in every test (see api/v1/).")  # in passing: stays project-wide
-        with open(self.stub, "w") as f:
-            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [%r, %r]}}))\n"
-                    % (sys.executable, unscoped, aside))
-        self.hook("tests under api/v1/ must never hit the network: mock fetch there, and in every test")
-        rules = self.ledger()["rules"]
-        self.assertEqual([(r["where"]["paths"], r["block"].get("paths") or []) for r in rules],
-                         [(["api/v1/**"], []), ([], [])])  # scope only: a convention never becomes a block
-        self.assertTrue(os.path.exists(os.path.join(self.p, ".claude", "rules", "nsit-api-v1.md")))
 
 if __name__ == "__main__":
     unittest.main()
