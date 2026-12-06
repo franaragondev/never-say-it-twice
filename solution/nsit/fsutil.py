@@ -11,7 +11,8 @@ import tempfile
 
 def write_atomic(path, content):
     """Write text to path atomically. Keeps the file's permissions. If path is a symlink
-    (CLAUDE.md -> AGENTS.md is common), the file it points to is written and the link stays."""
+    (CLAUDE.md -> AGENTS.md is common), the file it points to is written and the link stays.
+    Line ends stay as they were: a file whose first line ends in CRLF gets CRLF (we read with universal newlines)."""
     target = os.path.realpath(path)
     folder = os.path.dirname(target) or "."
     os.makedirs(folder, exist_ok=True)
@@ -19,9 +20,11 @@ def write_atomic(path, content):
         mode = stat.S_IMODE(os.stat(target).st_mode)
     except FileNotFoundError:
         mode = None
+    if _crlf(target):
+        content = content.replace("\r\n", "\n").replace("\n", "\r\n")
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".nsit-", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
@@ -34,3 +37,14 @@ def write_atomic(path, content):
         except OSError:
             pass
         raise
+
+
+def _crlf(path):
+    """Does the file's first line end in CRLF?"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(65536)
+    except OSError:
+        return False
+    end = head.find(b"\n")
+    return end > 0 and head[end - 1:end] == b"\r"
