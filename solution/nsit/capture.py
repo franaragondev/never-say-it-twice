@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -269,6 +270,23 @@ def last_failure(max_age=STATUS_HOURS * 3600):
         return None
 
 
+def _call(args, cwd, env, timeout):
+    """Run the model call in a process group of its own: past its timeout the whole group goes (claude and anything
+    it started), so no call outlives its hook or the background look."""
+    proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+
+
 def ask_model(text, project, system=None, schema=None, key="rules", timeout=None, status=True):
     """The list under `key` in the model's answer, or None when it can't be reached
     (no claude, timeout, bad answer). The default question is SYSTEM / SCHEMA.
@@ -280,12 +298,11 @@ def ask_model(text, project, system=None, schema=None, key="rules", timeout=None
     exe = _exe()
     env = dict(os.environ, NSIT_INNER="1")
     try:
-        out = subprocess.run(
-            [exe, "-p", text, "--model", MODEL, "--tools", "", "--no-session-persistence", "--strict-mcp-config",
-             "--disable-slash-commands", "--settings", json.dumps({"disableAllHooks": True}),
-             "--system-prompt", system or SYSTEM,
-             "--json-schema", json.dumps(schema or SCHEMA), "--output-format", "json"],
-            cwd=project, env=env, capture_output=True, text=True, timeout=timeout or TIMEOUT, stdin=subprocess.DEVNULL)
+        out = _call([exe, "-p", text, "--model", MODEL, "--tools", "", "--no-session-persistence", "--strict-mcp-config",
+                     "--disable-slash-commands", "--settings", json.dumps({"disableAllHooks": True}),
+                     "--system-prompt", system or SYSTEM,
+                     "--json-schema", json.dumps(schema or SCHEMA), "--output-format", "json"],
+                    project, env, timeout or TIMEOUT)
     except subprocess.TimeoutExpired:
         note("no answer in %d s" % (timeout or TIMEOUT), slow=True)
         trace.note("model timeout")

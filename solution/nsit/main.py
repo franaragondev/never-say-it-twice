@@ -107,13 +107,17 @@ def look(hook):
         if not written.due(project, current):
             return None
         shown, seen = written.numbered(project)
+        asked = written.digest(project)
         answer = written.look_answer(project, shown, seen, timeout=written.LOOK_TIMEOUT)
         if answer is None:
             return None  # tried again next session; never said as capture being off
         if not answer and not written.tracked(current):
-            written.nothing_to_watch(project)  # nothing checkable: noted outside the project
+            if written.digest(project) == asked:  # never note lines the model didn't see
+                written.nothing_to_watch(project)  # nothing checkable: noted outside the project
             return None
-        with store.update(project) as data:
+        with store.update(project) as data:  # the same lock every hook that writes takes
+            if written.digest(project) != asked:
+                return None  # their lines changed while the model read them: its numbers are stale; next session asks
             events = written.reconcile(project, data, answer, seen, session)
             _, more = render.sync(project, data, session)
             said = [notify.line(e, data) for e in events + more]
