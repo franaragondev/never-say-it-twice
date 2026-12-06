@@ -6,6 +6,9 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 hook="$repo/solution/scripts/nsit-hook"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nsit-unit.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+# The hook writes its trace into the project: never let that be the folder this runs from.
+export CLAUDE_PROJECT_DIR="$tmp/project"
+mkdir -p "$CLAUDE_PROJECT_DIR"
 fails=0
 ok()  { printf '  PASS  %s\n' "$1"; }
 bad() { printf '  FAIL  %s\n' "$1"; fails=$((fails + 1)); }

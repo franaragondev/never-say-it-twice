@@ -89,3 +89,8 @@ is said at each SessionStart for 24 h: "nsit: capture is off (...)". **Considere
 `tests/e2e/run.sh`: a git project under `mktemp`, `claude -p` sessions in a row, `env -i`, memory and connectors off,
 only our plugin; checks files. An outside model judges what was kept. **Why:** our own setup would flatter us.
 **Considered:** manual clicking; `claude plugin eval` (one session).
+
+## 2026-12-05 · We fail open, so every hook call leaves one trace line
+`.claude/nsit/trace.log` (git-ignored, 64 KB cap): time, session, event, outcome, ms, and a fixed word when we failed
+open (no python, timeout, model timeout, exception class). A hook stops itself 2 s before its timeout to log it.
+**Why:** a run that never reached capture left nothing to see. **Considered:** stderr (unseen); prompt text (privacy).

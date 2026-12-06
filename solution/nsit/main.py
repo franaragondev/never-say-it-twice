@@ -12,6 +12,7 @@ Python 3.8+, standard library only.
 """
 import json
 import os
+import signal
 import sys
 import time
 
@@ -207,15 +208,61 @@ HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submi
             "Stop": stop}
 
 
+class _Late(Exception):
+    """Raised by the alarm just before Claude Code would kill this hook."""
+
+
+def _budget(event):
+    """Seconds this hook may take: its timeout in hooks.json, less 2 (then we stop ourselves, and say so)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks", "hooks.json"),
+                  encoding="utf-8") as f:
+            spec = json.load(f)["hooks"][event]
+        return max(1, int(spec[0]["hooks"][0]["timeout"]) - 2)
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return 0
+
+
 def main():
+    from nsit import trace
+    start = time.time()
     try:
         data = json.load(sys.stdin)
     except ValueError:
         return 0
-    event = data.get("hook_event_name", "")
+    event = data.get("hook_event_name", "") if isinstance(data, dict) else ""
+    if not isinstance(data, dict):
+        return 0
     debug_log(event)
     handler = HANDLERS.get(event)
-    out = handler(data) if handler else None
+    result, out = "silent", None
+    budget = _budget(event)
+    if budget and hasattr(signal, "SIGALRM"):
+        def late(*_):
+            raise _Late()
+        signal.signal(signal.SIGALRM, late)
+        signal.alarm(budget)
+    try:
+        out = handler(data) if handler else None
+        result = trace.outcome(event, out)
+    except _Late:
+        result, out = "failed-open", None
+        trace.note("timeout")
+    except Exception as e:  # fail open, see module docstring
+        result, out = "failed-open", None
+        trace.note("exception: " + type(e).__name__)
+        if os.environ.get("NSIT_DEBUG_LOG"):  # e2e only: say what broke instead of hiding it
+            import traceback
+            with open(os.environ["NSIT_DEBUG_LOG"], "a", encoding="utf-8") as f:
+                f.write("CRASH " + traceback.format_exc().replace("\n", "\n  ") + "\n")
+    finally:
+        if budget and hasattr(signal, "SIGALRM"):
+            signal.alarm(0)
+    if handler:
+        try:
+            trace.write(project_dir(data), data.get("session_id"), event, result, int((time.time() - start) * 1000))
+        except Exception:
+            pass
     if out:  # printing nothing means "no opinion"
         sys.stdout.write(json.dumps(out))
     return 0
