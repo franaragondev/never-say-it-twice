@@ -50,7 +50,7 @@ class RenderTest(unittest.TestCase):
         index = self.read(".claude", "nsit", "RULES.md")
         self.assertIn("- %s: why: Marina is redoing it · source: said by Ana, 2026-12-06 · where: src/hero/ · until: "
                       "redesign/hero is merged · session 7aaa5b3e" % r["id"], index)
-        self.assertIn("- %s: why: not stated · source: from CLAUDE.md, written by Lena, 2026-11-02 · until: replaced or "
+        self.assertIn("- %s: why: not given · source: from CLAUDE.md, written by Lena, 2026-11-02 · until: replaced or "
                       "removed · session" % t["id"], index)
         self.assertNotIn("Leave the hero component alone.", index)  # the rule itself has one copy, where it applies
 

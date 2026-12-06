@@ -393,7 +393,7 @@ def checked(raw, data, git_user=""):
     old = store.find(data, str(raw.get("replaces_rule") or ""))
     return {
         "text": text,
-        "why": _why_naming(raw.get("why"), raw.get("by"), git_user) or "said in session",
+        "why": _why_naming(raw.get("why"), raw.get("by"), git_user),  # empty when no reason was given
         "by": git_user or "user",  # always the person speaking: a name the remark gives goes into why
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
         "until": {"kind": kind, "value": value if kind != "never" else "", "text": until_words(raw.get("until_text"))},
@@ -544,10 +544,18 @@ def _with_siblings(project, path):
     return path
 
 
+def foreign_why(why, said):
+    """Is this why the model's own words, not the person's (or the failure's)? More than one word they didn't use:
+    a reason made up, or a description of the remark itself ("the user asked for this from now on")."""
+    return untrusted.foreign(" ".join(str(why or "").split()), said) > 1
+
+
 def _grounded(answer, data, user, seen, said, data_text):
     """(checked rules grounded in what the person said, [why others were refused])."""
     rules, refused = [], []
     for a in answer:
+        if isinstance(a, dict) and foreign_why(a.get("why"), said):
+            a = dict(a, why="")  # a reason they didn't give ("the user stated it as…") is no reason: not given
         r = checked(a, data, user)
         if not r or _same_block(r, data):
             continue

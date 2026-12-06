@@ -6,7 +6,7 @@ extractor once. The ones that forbid something code can check (a path, a command
 as rules with that pattern:
   - the line stays where the person wrote it; we never render it again;
   - who, when and the commit come from git blame (else the git user and today); why: only the
-    reason their line or its section states, else "not stated";
+    reason their line or its section states, else none ("why: not given");
   - an explicit prohibition ("never edit data/reference/") denies from the first try, like a remark
     that forbids something; anything softer starts at advise and climbs the ladder, broken by the
     agent (PreToolUse) or named in a correction from the person (capture);
@@ -129,10 +129,10 @@ def section(project, number):
 
 
 def stated_why(project, number, answer):
-    """The model's reason for a line only if it is in the line's own section; else "not stated"."""
+    """The model's reason for a line only if it is in the line's own section; else "" (rendered "not given")."""
     why = " ".join(str(answer or "").split())
     if not why or untrusted.foreign(why, section(project, number)) > 1:  # their words, at most one changed
-        return "not stated"
+        return ""
     return why
 
 

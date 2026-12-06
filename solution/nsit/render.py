@@ -88,11 +88,21 @@ LIMIT = 200  # a loaded line is read every session: the rule, why, who and when,
 
 def short_why(rule, room=None):
     """The why as the loaded line shows it: whole when it fits, else cut at a word with "…" (RULES.md has it all)."""
-    why = _flat(rule["why"]) or "not stated"
+    why = why_text(rule)
     if room is None:
         room = LIMIT - len(line(rule, cut=False)) + len(why)
     room = max(room, 100)  # a why of a sentence or so stays whole, even after a long rule text
     return why if len(why) <= room else why[:room - 1].rsplit(" ", 1)[0].rstrip(" ,;:.(") + "…"
+
+
+NOT_GIVEN = "not given"
+FILLER = ("", "not stated", "said in session")  # older ledgers: what we wrote when no reason was given
+
+
+def why_text(rule):
+    """The reason in their words, or "not given"."""
+    why = _flat(rule.get("why"))
+    return NOT_GIVEN if why.lower() in FILLER else why
 
 
 def line(rule, cut=True):
@@ -109,14 +119,14 @@ def line(rule, cut=True):
         parts.append(enforced_text(rule))
     parts.append("id: %s" % rule["id"])
     head, tail = "- %s — why: " % _flat(rule["text"]), " · " + " · ".join(parts)
-    why = _flat(rule["why"]) or "not stated"
+    why = why_text(rule)
     return head + (short_why(rule, LIMIT - len(head) - len(tail)) if cut else why) + tail
 
 
 def detail(rule):
     """Everything about a rule, for RULES.md (never loaded): the full why, session, what a failure showed."""
     out = ["session %s" % (rule["session"] or "n/a")]
-    if short_why(rule) != (_flat(rule["why"]) or "not stated"):
+    if short_why(rule) != (why_text(rule)):
         out.insert(0, "why in full: %s" % _flat(rule["why"]))
     if rule.get("learned"):
         out.append("learned: %s" % _flat(rule["learned"]))
@@ -126,7 +136,7 @@ def detail(rule):
 def about(rule):
     """An active rule's provenance in full, for RULES.md: why, who and when, where, until, then detail(). Its text is
     not repeated: the table says where its one copy is."""
-    parts = ["why: %s" % (_flat(rule["why"]) or "not stated"), "source: %s, %s" % (source_text(rule), rule["date"])]
+    parts = ["why: %s" % (why_text(rule)), "source: %s, %s" % (source_text(rule), rule["date"])]
     if where_text(rule) != "whole project":
         parts.append("where: %s" % _flat(where_text(rule)))
     parts.append("until: %s" % _flat(until_text(rule)))

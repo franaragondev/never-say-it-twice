@@ -92,7 +92,7 @@ class WrittenTest(unittest.TestCase):
         out = self.hook()
         self.assertIn('nsit: watching your CLAUDE.md line "Never edit files in generated/', out["systemMessage"])
         rule = store.load(self.p)["rules"][0]
-        self.assertEqual((rule["by"], rule["level"], rule["why"]), ("Lena", "advise", "not stated"))
+        self.assertEqual((rule["by"], rule["level"], rule["why"]), ("Lena", "advise", ""))
         self.assertEqual(rule["origin"]["line"], LINE)
         self.assertRegex(rule["origin"]["commit"], r"^[0-9a-f]{7}$")
         self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
@@ -191,7 +191,7 @@ class WrittenTest(unittest.TestCase):
 
     def test_a_why_is_kept_only_when_their_line_states_it(self):
         for stated, kept in (("they are built from src/", "they are built from src/"),
-                             ("the CDN caches them for a week", "not stated"), ("", "not stated")):
+                             ("the CDN caches them for a week", ""), ("", "")):
             self.answer_with({"lines": [dict(ANSWER["lines"][0], why=stated)]})
             for folder in (os.path.join(self.p, ".claude"), self.cache):  # a fresh look each time
                 shutil.rmtree(folder, ignore_errors=True)
@@ -235,7 +235,7 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("-> now deny", self.edit()["systemMessage"])         # remind -> deny
         reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn('Your CLAUDE.md line 2 says: "Never edit files in generated/: they are built from src/."', reason)
-        self.assertIn("why: not stated; from CLAUDE.md, written by Lena in ", reason)
+        self.assertIn("why: not given; from CLAUDE.md, written by Lena in ", reason)
         self.assertIn("broken 2 time(s)", reason)
 
     def test_nothing_checkable_writes_nothing_in_the_project_and_isnt_asked_twice(self):

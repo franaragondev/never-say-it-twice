@@ -155,5 +155,17 @@ class PromptHookTest(unittest.TestCase):
             got = block.check(self.p, data, "Edit", {"file_path": os.path.join(self.p, "src", "landing", name)})[0]
             self.assertEqual(got, want, name)
 
+    def test_a_why_is_their_words_or_nothing_never_the_models_filler(self):
+        filler = dict(RULE, text="Tests under api/ never hit the network.", paths=["api/"], block_paths=[],
+                      until_kind="never", until_value="", until_text="", by="",
+                      why="The user stated it as a standing requirement for that folder")
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [%r]}}))\n" % (sys.executable, filler))
+        self.hook("tests under api/ must never hit the network, mock fetch there")
+        r = self.ledger()["rules"][0]
+        self.assertEqual(r["why"], "")
+        with open(os.path.join(self.p, ".claude", "rules", "nsit-api.md")) as f:
+            self.assertIn("why: not given", f.read())
+
 if __name__ == "__main__":
     unittest.main()
