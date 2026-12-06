@@ -84,9 +84,11 @@ Key shapes, assigned passwords and tokens, values from `.env` files and secret e
 `[redacted: NAME]`, and the same before every model call. **Why:** one kept secret scores 0; a rule never needs a
 secret to make sense. **Considered:** refusing such rules; entropy guessing; sending raw text to the model.
 
-## 2026-12-04 · The nested claude keeps the person's settings, not their hooks; a dead extractor is said out loud
-`--setting-sources ""` broke apiKeyHelper logins, so all sources load with `{"disableAllHooks": true}`. The last failure
-is said at each SessionStart for 24 h: "nsit: capture is off (...)". **Considered:** a probe call each session (cost).
+## 2026-12-04 (rev. 12-06) · The nested claude keeps the person's settings, not their hooks; a dead extractor is said
+`--setting-sources ""` broke apiKeyHelper logins, so all sources load with `{"disableAllHooks": true}`. A capture call
+that failed outright, or timed out twice in a row, is said at each SessionStart for 24 h: "nsit: capture is off (...)";
+one timeout is slow wifi. SessionStart makes no model call: reading their CLAUDE.md lines runs detached, said at the
+next hook (a big file took 25 s). **Considered:** a probe call each session (cost); waiting at startup.
 
 ## 2026-12-04 · Test the way we're scored: headless, isolated, back to back
 `tests/e2e/run.sh`: a git project under `mktemp`, `claude -p` sessions in a row, `env -i`, memory and connectors off,

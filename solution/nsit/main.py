@@ -14,6 +14,7 @@ Python 3.8+, standard library only.
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -52,17 +53,10 @@ def _session_start(hook):
     current = store.load(project)
     quiet.session(project, current, hook.get("source"))
     lines, rules, _ = stale.findings(project, current)
-    watch = []
-    if written.due(project, current):
-        # the model call happens outside the lock; its answer is applied inside
-        shown, seen = written.claudemd.numbered(project)
-        answer = written.look_answer(project, shown, seen)
-        if answer is not None and not answer and not written.tracked(current):
-            written.nothing_to_watch(project)  # nothing checkable: noted outside the project
-        elif answer is not None:
-            watch = [(answer, seen)]
+    if written.due(project, current):  # the model reads their lines in the background: startup never waits on it
+        _look_later(project, hook)
     over = current.get("recovered") and not store.recovering(project, current)  # they deleted the bad ledger
-    if not over and not watch and not rules and not expire.due(project, current) and \
+    if not over and not rules and not expire.due(project, current) and not current.get("later") and \
             all(a == "flag" for a, *_ in lines):
         # nothing to change: say so, but write nothing, not even our folder
         return notify.hook_output("SessionStart", stale.apply(project, current), current)
@@ -70,10 +64,86 @@ def _session_start(hook):
         if over:
             data.pop("recovered", None)
         events = stale.apply(project, data) + expire.apply(project, data)
-        for answer, seen in watch:
-            events += written.reconcile(project, data, answer, seen, session)
         _, more = render.sync(project, data, session)
-    return notify.hook_output("SessionStart", events + more, data)
+        out = notify.hook_output("SessionStart", events + more, data)
+        return _said_later(data, out)
+
+
+LOOK = "nsit-look"  # the background look at their CLAUDE.md lines: this same script, detached
+
+
+def _look_later(project, hook):
+    """Start the look in a detached process, unless one is already running."""
+    from nsit import written
+    mark = written.looking_file(project)
+    try:
+        if mark is None or time.time() - os.path.getmtime(mark) < written.LOOK_TIMEOUT + 30:
+            return
+    except OSError:
+        pass
+    try:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+        proc = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__)], stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                                env=dict(os.environ, CLAUDE_PROJECT_DIR=project))
+        proc.stdin.write(json.dumps({"hook_event_name": LOOK, "session_id": hook.get("session_id") or "",
+                                     "cwd": project}).encode("utf-8"))
+        proc.stdin.close()
+    except OSError:
+        try:
+            os.remove(mark)
+        except OSError:
+            pass
+
+
+def look(hook):
+    """In the background: ask the model about their lines, apply the answer, keep the notices for the next hook."""
+    from nsit import notify, render, store, written
+    project = project_dir(hook)
+    session = (hook.get("session_id") or "")[:8]
+    try:
+        current = store.load(project)
+        if not written.due(project, current):
+            return None
+        shown, seen = written.claudemd.numbered(project)
+        answer = written.look_answer(project, shown, seen, timeout=written.LOOK_TIMEOUT)
+        if answer is None:
+            return None  # tried again next session; never said as capture being off
+        if not answer and not written.tracked(current):
+            written.nothing_to_watch(project)  # nothing checkable: noted outside the project
+            return None
+        with store.update(project) as data:
+            events = written.reconcile(project, data, answer, seen, session)
+            _, more = render.sync(project, data, session)
+            said = [notify.line(e, data) for e in events + more]
+            if any(said):
+                data["later"] = (data.get("later") or []) + [x for x in said if x]
+    finally:
+        try:
+            os.remove(written.looking_file(project))
+        except (OSError, TypeError):
+            pass
+    return None
+
+
+def _said_later(data, out):
+    """Add the background look's notices to this hook's answer, once (data is being saved by the caller)."""
+    later = data.pop("later", None)
+    if not later:
+        return out
+    out = dict(out or {})
+    out["systemMessage"] = "\n".join([x for x in (out.get("systemMessage"),) if x] + later)
+    return out
+
+
+def _tell_later(project, out):
+    """The same, for a hook that doesn't otherwise write the ledger."""
+    from nsit import store
+    if not store.load(project).get("later"):
+        return out
+    with store.update(project) as data:
+        return _said_later(data, out)
 
 
 def take_in(project, session, found, done, corrected, park=None):
@@ -272,8 +342,9 @@ def stop(hook):
     return notify.hook_output("Stop", events, data)
 
 
-HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submit, "PreToolUse": pre_tool_use,
-            "Stop": stop}
+HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": lambda hook: _tell_later(project_dir(hook),
+                                                                                    user_prompt_submit(hook)),
+            "PreToolUse": pre_tool_use, "Stop": stop, LOOK: look}
 
 
 AFTER = "_after"  # a handler's bookkeeping, run once its answer is out

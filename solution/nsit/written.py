@@ -188,9 +188,19 @@ def reconcile(project, data, answer, seen, session="", date=None):
     return events
 
 
-def look_answer(project, shown, seen):
-    """The model's answer about the numbered lines ([] when there are none), or None when it can't be reached."""
+LOOK_TIMEOUT = int(os.environ.get("NSIT_LOOK_TIMEOUT") or 90)  # in the background: a big file may take a while
+
+
+def look_answer(project, shown, seen, timeout=None):
+    """The model's answer about the numbered lines ([] when there are none), or None when it can't be reached.
+    Its failures are not capture's: they never say capture is off (the look just runs again next session)."""
     if not seen:
         return []
     return capture.ask_model(redact.scrub("The person's CLAUDE.md lines:\n" + untrusted.fence("claudemd", shown), project),
-                             project, SYSTEM, SCHEMA, "lines")
+                             project, SYSTEM, SCHEMA, "lines", timeout=timeout, status=False)
+
+
+def looking_file(project):
+    """Marks a background look in progress, so two sessions starting together don't both ask."""
+    seen = _seen_file(project)
+    return seen + ".looking" if seen else None
