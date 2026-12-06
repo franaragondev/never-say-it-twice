@@ -143,6 +143,12 @@ class WrittenTest(unittest.TestCase):
                          [("The server talks to the live data, so never run `make serve` here.",
                            "The server talks to the live data,")])  # "## Style" / "Be kind." name no make lint
 
+    def test_a_written_line_that_forbids_editing_a_folder_that_exists_blocks_it_whatever_the_model_says(self):
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], block_paths=[], prohibits=True)]})
+        self.hook()
+        r = store.load(self.p)["rules"][0]
+        self.assertEqual((r["block"]["paths"], r["level"]), (["generated/**"], "deny"))
+
     def test_an_explicit_prohibition_denies_from_the_first_try(self):
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})
         out = self.hook()
