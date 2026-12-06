@@ -138,6 +138,13 @@ class CannotLiftTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(store.find(store.load(self.p), self.rid)["status"], "ended")
 
+    def test_the_deny_says_what_each_rule_it_would_lift_is(self):
+        tracked = self.data["rules"][2]["id"]
+        for tool, ti in [("Bash", {"command": "sed -i '' 's/standard/stdlib/g' CLAUDE.md"}),
+                         ("Edit", {"file_path": "CLAUDE.md", "old_string": THEIRS, "new_string": "- Any is fine."})]:
+            message = self.decide(tool, ti)[1]
+            self.assertIn('%s is "Never add a dependency outside the standard library."' % tracked, message, tool)
+
 
 if __name__ == "__main__":
     unittest.main()
