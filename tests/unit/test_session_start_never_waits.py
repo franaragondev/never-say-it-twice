@@ -92,6 +92,49 @@ class NeverWaitsTest(unittest.TestCase):
         out, _ = self.hook(stuck)
         self.assertIn("capture is off (no answer in 2 s, twice in a row)", out["systemMessage"])
 
+    def test_the_look_waits_for_the_ledger_lock_and_keeps_what_a_hook_wrote_meanwhile(self):
+        import fcntl
+        os.makedirs(os.path.join(self.p, ".claude", "nsit"))
+        lock = open(os.path.join(self.p, ".claude", "nsit", ".lock"), "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)  # a hook is writing
+        try:
+            self.hook(self.stub(0.5, LINES))
+            time.sleep(2)  # its answer is in long before the lock is free
+            self.assertTrue(glob.glob(os.path.join(self.cache, "nsit-*", "*.looking")), "it must wait, not write")
+            data = store.load(self.p)
+            store.add(data, {"text": "Use pnpm.", "why": "", "by": "Ana"})
+            store.save(self.p, data)  # what the hook holding the lock writes
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            lock.close()
+        self.settle()
+        self.assertEqual(sorted(r["text"][:9] for r in store.load(self.p)["rules"]), ["Never edi", "Use pnpm."])
+
+    def test_an_answer_about_lines_that_changed_meanwhile_is_dropped_and_asked_again(self):
+        self.hook(self.stub(1.5, LINES))
+        time.sleep(0.5)
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write("# Shop\n- Be kind.\n- Never edit generated/: it is built from src/.\n")  # line 2 is another line
+        self.settle()
+        self.assertEqual(store.load(self.p)["rules"], [])
+
+    def test_a_look_past_its_deadline_leaves_no_process_behind(self):
+        pids = os.path.join(self.tmp.name, "pids")
+        path = os.path.join(self.tmp.name, "claude")
+        with open(path, "w") as f:  # a model call that starts a child of its own, then hangs
+            f.write("#!%s\nimport os, subprocess, time\nchild = subprocess.Popen(['sleep', '60'])\n"
+                    "open(%r, 'w').write('%%d %%d' %% (os.getpid(), child.pid))\ntime.sleep(60)\n" % (sys.executable, pids))
+        os.chmod(path, 0o755)
+        self.hook(path)
+        self.settle()
+        time.sleep(0.5)
+        for pid in map(int, open(pids).read().split()):
+            try:
+                os.kill(pid, 0)
+                alive = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+                self.assertTrue(alive.strip().startswith("Z"), "process %d still running" % pid)  # a zombie is gone
+            except ProcessLookupError:
+                pass
 
 if __name__ == "__main__":
     unittest.main()

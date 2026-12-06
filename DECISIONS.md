@@ -89,7 +89,9 @@ secret to make sense. **Considered:** refusing such rules; entropy guessing; sen
 `--setting-sources ""` broke apiKeyHelper logins, so all sources load with `{"disableAllHooks": true}`. A capture call
 that failed outright, or timed out twice in a row, is said at each SessionStart for 24 h: "nsit: capture is off (...)";
 one timeout is slow wifi. SessionStart makes no model call: reading their CLAUDE.md lines runs detached, said at the
-next hook (a big file took 25 s). **Considered:** a probe call each session (cost); waiting at startup.
+next hook (a big file took 25 s). It may outlive a short session, never its 90 s deadline: each model call has its own
+process group, killed whole on timeout; it writes under the ledger lock, and drops an answer about lines that changed.
+**Considered:** a probe call each session (cost); waiting at startup; stopping with the session (-p never finishes it).
 
 ## 2026-12-04 · Test the way we're scored: headless, isolated, back to back
 `tests/e2e/run.sh`: a git project under `mktemp`, `claude -p` sessions in a row, `env -i`, memory and connectors off,
