@@ -3,9 +3,10 @@
 Newest last; an entry revised later keeps its place and says so. Each entry: date and what, why, what else we considered.
 At most 4 lines each, file under 150.
 
-## 2026-12-04 (rev. 12-05) · Each rule lives where it applies, in one readable copy
+## 2026-12-04 (rev. 12-06) · Each rule lives where it applies, in one readable copy
 Project-wide or a command → managed block in `CLAUDE.md`; a folder → `.claude/rules/nsit-*.md` with `paths:`; a command
-is also brought up by `PreToolUse` when it runs. `.claude/nsit/RULES.md` (never loaded) holds a table id → file and history.
+is also brought up by `PreToolUse` when it runs. `.claude/nsit/RULES.md` (never loaded) holds a table id → file, each
+rule's full provenance (why, who, when, where, until; not its text), and history.
 **Why:** every loaded line costs attention every session; an outside judge read 3 copies of one rule. **Considered:** all
 in `CLAUDE.md` (the brief's problem); skills (loaded at the model's whim); full text in RULES.md too.
 

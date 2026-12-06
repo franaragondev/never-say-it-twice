@@ -123,6 +123,19 @@ def detail(rule):
     return " · ".join(out)
 
 
+def about(rule):
+    """An active rule's provenance in full, for RULES.md: why, who and when, where, until, then detail(). Its text is
+    not repeated: the table says where its one copy is."""
+    parts = ["why: %s" % (_flat(rule["why"]) or "not stated"), "source: %s, %s" % (source_text(rule), rule["date"])]
+    if where_text(rule) != "whole project":
+        parts.append("where: %s" % _flat(where_text(rule)))
+    parts.append("until: %s" % _flat(until_text(rule)))
+    if enforced_text(rule):
+        parts.append(enforced_text(rule))
+    rest = detail(rule).split(" · ")
+    return " · ".join(parts + [x for x in rest if not x.startswith("why in full: ")])
+
+
 def pointer(project, rule):
     """A line of theirs that climbed to deny: their words stay untouched, so our block says it now blocks
     ("- Enforces CLAUDE.md L7, blocks since 2026-12-05 after 2 breaks · id: r3"), without repeating it."""
@@ -236,7 +249,7 @@ def _index(project, data, changed, files):
         out += ["## Active rules", "", "| id | level | broken | in |", "|---|---|---|---|"] + [
             "| %s | %s | %d× | %s |" % (r["id"], r["level"], r.get("violations", 0), _place(project, r, files))
             for r in act] + ["", "## Details of active rules", ""] + [
-            "- %s: %s" % (r["id"], detail(r)) for r in act if not r.get("origin")] + [""]
+            "- %s: %s" % (r["id"], about(r)) for r in act] + [""]
     old = [r for r in data["rules"] if r["status"] != "active"]
     retired = data.get("retired_lines") or []
     if old or retired:
