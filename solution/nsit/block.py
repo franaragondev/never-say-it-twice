@@ -502,7 +502,7 @@ def deny_message(rule, data, what, project=None):
                 "can lift it: by changing that line in %s, or by typing /nsit:forget %s."
                 % (what, rule["origin"]["file"], " %d" % n if n else "",
                    " ".join([rule["origin"]["line"]] + list(rule["origin"].get("more") or [])).lstrip("-*+ "),
-                   rule.get("why") or "not stated", render.source_text(rule), rule.get("date"),
+                   render.why_text(rule), render.source_text(rule), rule.get("date"),
                    rule.get("violations", 0), rule["origin"]["file"],
                    rule["id"]))
     where = notify.place(rule, data)
