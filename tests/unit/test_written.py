@@ -1,4 +1,5 @@
 """Tests for watching the person's own CLAUDE.md rules. Run: python3 -m unittest discover -s tests/unit"""
+import glob
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -59,12 +61,25 @@ class WrittenTest(unittest.TestCase):
         with open(self.answer, "w") as f:
             json.dump(answer, f)
 
-    def hook(self, event="SessionStart", **extra):
+    def call(self, event, **extra):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps(dict({"hook_event_name": event, "session_id": "s1"}, **extra)),
                              capture_output=True, text=True,
                              env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=self.stub, TMPDIR=self.cache))
         return json.loads(out.stdout) if out.stdout else None
+
+    def hook(self, event="SessionStart", **extra):
+        """A hook; for SessionStart, also wait for the background look and take what it said with the next prompt."""
+        out = self.call(event, **extra)
+        if event != "SessionStart":
+            return out
+        for _ in range(100):
+            if not glob.glob(os.path.join(self.cache, "nsit-*", "*.looking")):
+                break
+            time.sleep(0.05)
+        later = self.call("UserPromptSubmit", prompt="ok")
+        said = [x for x in ((out or {}).get("systemMessage"), (later or {}).get("systemMessage")) if x]
+        return dict(out or {}, systemMessage="\n".join(said)) if said else out
 
     def ncalls(self):
         return len(self.read(self.calls)) if os.path.exists(self.calls) else 0
@@ -178,14 +193,12 @@ class WrittenTest(unittest.TestCase):
         self.assertEqual(self.ncalls(), 1)
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
 
-    def test_no_model_saves_nothing_and_tries_again_next_time(self):
-        os.remove(self.answer)  # the stub fails: said once, at the next SessionStart too, until a call works
-        said = self.hook()["systemMessage"]
-        self.assertTrue(said.startswith("nsit: capture is off (FileNotFoundError: [Errno 2] No such file"), said)
-        self.assertTrue(said.endswith("): rules already kept are still enforced"), said)
+    def test_no_model_saves_nothing_says_nothing_and_tries_again_next_time(self):
+        os.remove(self.answer)  # the stub fails: the look is not capture, so nothing says capture is off
+        self.assertIsNone(self.hook())
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
         self.answer_with(ANSWER)
-        self.assertNotIn("capture is off", self.hook()["systemMessage"])
+        self.assertIn("watching your CLAUDE.md line", self.hook()["systemMessage"])
 
     def test_a_line_that_cant_be_checked_is_not_watched(self):
         self.answer_with({"lines": [{"line": 3, "block_paths": [], "block_commands": [], "until_kind": "never",
