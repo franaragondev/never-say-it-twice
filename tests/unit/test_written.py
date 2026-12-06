@@ -258,5 +258,6 @@ class WrittenTest(unittest.TestCase):
         self.assertIsNone(self.hook())
         self.assertEqual(block.check(self.p, store.load(self.p), "Edit", {"file_path": "x"}), (None, "", []))
 
+
 if __name__ == "__main__":
     unittest.main()
