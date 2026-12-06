@@ -670,6 +670,32 @@ def moments(data, tool, tool_input):
     return out
 
 
+AT_PROMPT = 3  # at most this many rules brought up per prompt
+
+
+def at_prompt(data, prompt):
+    """Soft rules (level remind) this prompt touches, closest first, at most AT_PROMPT, as lines for Claude's context.
+    Brought up on UserPromptSubmit, the one channel that arrives before Claude acts (PreToolUse context comes with
+    the tool's result). Matched on what the prompt names, no model call: the same path, command or identifier, or
+    the words the rule is about (`check that the hero still works` meets "Use `npm run test` as the check")."""
+    from nsit import claudemd
+    named = claudemd.anchors(prompt)
+    said = claudemd.words(prompt)
+    scored = []
+    for i, r in enumerate(store.active(data)):
+        if r.get("level") != "remind":
+            continue
+        where = r["where"]["paths"] + r["block"]["paths"]
+        about = " ".join([r["text"]] + where + r["where"]["commands"] + r["block"]["commands"])
+        hit = len(named & (claudemd.anchors(about) | {p.rstrip("/").lower() for p in where}))
+        hit += sum(1 for a in named if matches(a, where))
+        score = 10 * hit + len(said & claudemd.words(about))
+        if score:
+            scored.append((-score, i, r))
+    return ['rule %s: "%s" (why: %s; by %s)' % (r["id"], r["text"], r.get("why") or "-", r.get("by") or "user")
+            for _, _, r in sorted(scored)[:AT_PROMPT]]
+
+
 def came_up(project, data, tool, tool_input, cwd, hits):
     """Ids of the rules this tool call concerns: the ones it hits, the ones whose command it runs, and the ones
     whose paths hold a file it changes (quiet.py counts them)."""

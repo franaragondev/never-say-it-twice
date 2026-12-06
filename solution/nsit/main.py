@@ -2,7 +2,8 @@
 
 SessionStart: finds lines and rules that point at things that are gone (stale.py) and fixes
 them, saying so in the session.
-UserPromptSubmit: keeps the rules the person states (capture.py) and says what it kept where.
+UserPromptSubmit: keeps the rules the person states (capture.py) and says what it kept where; brings up
+the soft rules the prompt touches, before Claude acts (block.at_prompt).
 PreToolUse: the enforcement ladder (block.py): refuses, reminds or counts a break.
 Rules end when their condition is met (expire.py): at SessionStart, and before a rule blocks.
 Stop: learns from failed commands and what worked after them (learn.py).
@@ -133,6 +134,11 @@ def catch_up(project, session):
     return read_parked(project, session, time.time() + CATCH_UP, only_session=True)
 
 
+def _context(event, text):
+    """Context for Claude alone (no notice for the person), or None."""
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}} if text else None
+
+
 def user_prompt_submit(hook):
     from nsit import block, capture, expire, notify, render, store
     project = project_dir(hook)
@@ -140,8 +146,12 @@ def user_prompt_submit(hook):
     current = store.load(project)
     pending = capture.fresh_pending(current)
     ask = capture.worth_asking(hook.get("prompt"), project)
+    # soft rules this prompt touches, before Claude acts: matched on its words, no model call
+    soft = block.at_prompt(current, hook.get("prompt") or "")
+    before = ("Before you act: the person set these rules and this request touches them:\n" +
+              "\n".join(soft)) if soft else ""
     if not ask and not pending and not current.get("pending"):
-        return None
+        return _context("UserPromptSubmit", before)
     found, failed, done, corrected = [], False, [], []
     if ask:  # this prompt only, inside one budget: parked ones are read at Stop (or before a lift deny)
         rules, seen, corrected = capture.extract_all(project, hook, current, time.time() + capture.BUDGET)
@@ -150,9 +160,10 @@ def user_prompt_submit(hook):
             found.append((rules, seen, session, None))
     stale = len(current.get("pending") or []) != len(pending)
     if not (found or failed or done or stale or corrected):
-        return None
+        return _context("UserPromptSubmit", before)
     events, data, new = take_in(project, session, found, done, corrected, hook if failed else None)
     context = "Rules the person set (they apply now, in this turn too):\n" + "\n".join(new) if new else ""
+    context = "\n\n".join(x for x in (context, before) if x)
     out = notify.hook_output("UserPromptSubmit", events, data, context) or {}
     if failed:
         msg = ("nsit: couldn't reach the model (%s); kept this message to look for rules in later (pending, not "

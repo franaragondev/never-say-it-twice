@@ -97,10 +97,11 @@ only our plugin; checks files. An outside model judges what was kept. **Why:** o
 open (no python, timeout, model timeout, exception class). A hook stops itself 2 s before its timeout to log it.
 **Why:** a run that never reached capture left nothing to see. **Considered:** stderr (unseen); prompt text (privacy).
 
-## 2026-12-05 · A reminder before a command is heard, not obeyed; only a deny stops it
-Measured on CLI 2.1.337 (`moment-context`): PreToolUse context reaches the model 4/4, but with the tool's result, after
-the command ran; haiku acted on it 2/3 (once: "came back inside the command output rather than from you"), sonnet 1/1.
-So nothing that must hold rests on it: what must not happen is a deny. We register no PostToolUse hook.
+## 2026-12-05 (rev. 12-06) · A soft rule comes with the prompt; only a deny stops a command
+PreToolUse context reaches the model (4/4, CLI 2.1.337) but with the tool's result, after the command ran; haiku acted
+on it 2/3. So a remind rule the prompt touches (same path, command or words; 3 at most, no model call) is added to that
+prompt's context, before Claude acts. **Considered:** deny once (a block on a non-prohibition looks unfair, and Claude
+learns to retry). We register no PostToolUse hook.
 
 ## 2026-12-06 · A rule quiet for 10 sessions is a question in /nsit:review, never ended by us
 `.claude/nsit/seen.json` (git-ignored, per machine) counts sessions and when each rule last came up: blocked, reminded,
