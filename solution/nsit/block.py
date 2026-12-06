@@ -228,8 +228,10 @@ def _writes(seg):
         return out + [a for a in args[:next((j for j, a in enumerate(args) if a.startswith("-")), len(args))]], True, None
     else:
         return out, False, None
-    # $(...) arrives split as a bare "$": a command substitution feeding the editor
-    return out, bulk or any(a.endswith("$") or "`" in a for a in args), None
+    # $(...) arrives split as a bare "$": a command substitution feeding the editor. Only where paths go: a sed or
+    # perl script ('s/`npm`/`pnpm`/', '$a\\') is quoted text, never a substitution.
+    paths = _edited(args) if verb in IN_PLACE or verb == "awk" else args
+    return out, bulk or any(a.endswith("$") or "`" in a for a in paths), None
 
 
 def _edited(args):
@@ -585,7 +587,9 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
     # reformatting our files lifts nothing; deleting or restoring them (git clean, stash -u, checkout) does
     hit = [f for f in files if matches(f, OURS)] if files is not None else touched(project, command, OURS, False)
     if hit:
-        named = files is not None or all(os.path.basename(f) in command for f in hit)
+        # a folder reached in bulk (".claude/nsit/") is never named: its basename is empty
+        named = files is not None or all(os.path.basename(f.rstrip("/")) in command and not f.endswith("/")
+                                         for f in hit)
         return LIFT % ("it changes " + ", ".join(hit) + ("" if named else
                        "; the command reaches it in bulk: leave that path out of it"))
     kept = _kept_files(project, data or store.empty())

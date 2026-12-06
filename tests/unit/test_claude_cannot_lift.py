@@ -77,6 +77,23 @@ class CannotLiftTest(unittest.TestCase):
                 self.assertIn("`/nsit:forget %s`" % rid, message, ti)
             self.assertNotIn("/nsit:forget %s`" % self.data["rules"][1]["id"], message, ti)  # only the rules it ends
 
+    def test_a_sed_script_with_backticks_or_dollars_names_their_line_not_our_files(self):
+        tracked = self.data["rules"][2]["id"]
+        for command in ["sed -i '' 's/`standard library`/`any library`/; s/standard library/any library/' CLAUDE.md",
+                        "sed -i '' -e '3s/.*/- Use `pip` freely ($HOME)./' CLAUDE.md"]:
+            decision, message = self.decide("Bash", {"command": command})
+            self.assertEqual(decision, "deny", command)
+            self.assertIn("CLAUDE.md", message, command)
+            self.assertNotIn(".claude/nsit", message, command)
+            self.assertIn("`/nsit:forget %s`" % tracked, message, command)
+        self.assertEqual(self.decide("Bash", {"command": "sed -i '' 's/`tabs`/`spaces`/' notes.md"}), (None, ""))
+
+    def test_a_real_bulk_edit_says_it_reaches_our_files_in_bulk(self):
+        for command in ["sed -i 's/npm/pnpm/g' $(grep -rl npm .)", "grep -rl npm . | xargs sed -i 's/npm/pnpm/g'"]:
+            decision, message = self.decide("Bash", {"command": command})
+            self.assertEqual(decision, "deny", command)
+            self.assertIn("the command reaches it in bulk", message, command)
+
     def test_their_other_lines_and_new_lines_can_still_be_edited(self):
         for tool, ti in [
             ("Edit", {"file_path": "CLAUDE.md", "old_string": "- Use tabs.", "new_string": "- Use tabs, width 4."}),
