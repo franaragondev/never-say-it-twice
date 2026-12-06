@@ -97,8 +97,15 @@ class TraceTest(unittest.TestCase):
         self.hook("PreToolUse", path=broken + ":" + os.environ["PATH"])
         self.assertRegex(self.lines()[-1], r" PreToolUse failed-open \d+ms no python$")
 
-    def test_a_clean_project_stays_clean_unless_something_failed(self):
+    def test_a_clean_project_stays_clean_even_when_a_hook_fails_open(self):
         self.hook("PreToolUse", tool_name="Edit", tool_input={"file_path": os.path.join(self.p, "a.txt")})
+        broken = os.path.join(self.tmp.name, "broken")
+        os.makedirs(broken)
+        with open(os.path.join(broken, "python3"), "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(broken, "python3"), 0o755)
+        self.hook("SessionStart", path=broken + ":" + os.environ["PATH"])  # no python: said in the session only
+        trace.write(self.p, "s1", "UserPromptSubmit", "failed-open", 5)  # python failing open writes nothing either
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
 
     def test_capped_and_ignored_by_git(self):

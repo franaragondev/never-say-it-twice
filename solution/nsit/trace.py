@@ -5,7 +5,8 @@
 
 Only the event, the outcome, the time it took and a fixed word for why we failed open (model timeout, model missing,
 model error, no python, timeout, exception: <class>). Never prompt text, paths outside the project, or values.
-A project where we keep nothing gets a trace only when a hook failed open. Capped at CAP bytes; ignored by git."""
+A project where we keep nothing gets no trace, even when a hook failed open (no python is said in the session).
+Capped at CAP bytes; ignored by git."""
 import os
 import time
 
@@ -37,9 +38,8 @@ def write(project, session, event, result, ms):
     """Append one line; never raises."""
     try:
         folder = os.path.join(project, ".claude", "nsit")
-        if not os.path.isdir(folder) and result != "failed-open":  # a model failure is said at SessionStart
+        if not os.path.isdir(folder):  # a project we never wrote to stays untouched, even when we failed open
             return
-        os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, NAME)
         _ignored(folder)
         safe = "".join(c for c in str(session or "")[:8] if c.isalnum()).lower()
