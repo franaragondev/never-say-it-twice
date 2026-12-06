@@ -140,14 +140,16 @@ def _context(event, text):
 
 
 def user_prompt_submit(hook):
-    from nsit import block, capture, expire, notify, render, store
+    from nsit import block, capture, expire, notify, quiet, render, store
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
     pending = capture.fresh_pending(current)
     ask = capture.worth_asking(hook.get("prompt"), project)
     # soft rules this prompt touches, before Claude acts: matched on its words, no model call
-    soft = block.at_prompt(current, hook.get("prompt") or "")
+    up = []
+    soft = block.at_prompt(current, hook.get("prompt") or "", up)
+    quiet.came_up(project, up)
     before = ("Before you act: the person set these rules and this request touches them:\n" +
               "\n".join(soft)) if soft else ""
     if not ask and not pending and not current.get("pending"):

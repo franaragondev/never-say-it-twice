@@ -48,6 +48,16 @@ class QuietTest(unittest.TestCase):
         self.assertIn("- r1 (10 sessions): Write dates as YYYY-MM-DD in the reports.", text)
         self.assertEqual(len(store.active(store.load(self.p))), 4)
 
+    def test_a_soft_rule_brought_up_at_the_prompt_came_up(self):
+        with store.update(self.p) as d:
+            store.add(d, {"text": "Check the hero with `npm run test`.", "level": "remind"})  # r5
+        for i in range(10):
+            self.start()
+            if i == 4:
+                out = main.user_prompt_submit({"session_id": "s", "prompt": "check the hero", "cwd": self.p})
+                self.assertIn("r5", out["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("r5", [r["id"] for r, _ in quiet.quiet(self.p, store.load(self.p))])
+
     def test_nine_sessions_or_resumes_are_not_enough(self):
         for _ in range(9):
             self.start()

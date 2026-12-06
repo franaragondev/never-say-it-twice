@@ -673,7 +673,7 @@ def moments(data, tool, tool_input):
 AT_PROMPT = 3  # at most this many rules brought up per prompt
 
 
-def at_prompt(data, prompt):
+def at_prompt(data, prompt, ids=None):
     """Soft rules (level remind) this prompt touches, closest first, at most AT_PROMPT, as lines for Claude's context.
     Brought up on UserPromptSubmit, the one channel that arrives before Claude acts (PreToolUse context comes with
     the tool's result). Matched on what the prompt names, no model call: the same path, command or identifier, or
@@ -692,8 +692,11 @@ def at_prompt(data, prompt):
         score = 10 * hit + len(said & claudemd.words(about))
         if score:
             scored.append((-score, i, r))
+    picked = [r for _, _, r in sorted(scored)[:AT_PROMPT]]
+    if ids is not None:  # the caller counts them as come up (quiet.py)
+        ids += [r["id"] for r in picked]
     return ['rule %s: "%s" (why: %s; by %s)' % (r["id"], r["text"], r.get("why") or "-", r.get("by") or "user")
-            for _, _, r in sorted(scored)[:AT_PROMPT]]
+            for r in picked]
 
 
 def came_up(project, data, tool, tool_input, cwd, hits):

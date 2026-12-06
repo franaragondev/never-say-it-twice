@@ -2,8 +2,8 @@
 
 Counted on this machine, in .claude/nsit/seen.json (git-ignored: a count bumped every session would be noise in
 the team's diffs): how many sessions started here, and for each rule the session it last came up in. A rule comes
-up when it blocks, reminds or is broken, when its command runs or a file in its paths is changed, and when the
-person says it again. A rule that ends by itself (an until code checks) is left to that.
+up when it blocks, reminds or is broken, when the prompt brings it up, when its command runs or a file in its
+paths is changed, and when the person says it again. A rule that ends by itself (an until code checks) is left to that.
 """
 import json
 import os
