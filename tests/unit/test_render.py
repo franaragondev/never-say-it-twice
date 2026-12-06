@@ -38,6 +38,22 @@ class RenderTest(unittest.TestCase):
         with open(self.path(*parts), encoding="utf-8") as f:
             return f.read()
 
+    def test_rules_md_details_say_why_who_when_where_and_until_for_every_active_rule(self):
+        r = store.add(self.data, {"text": "Leave the hero component alone.", "why": "Marina is redoing it",
+                                  "by": "Ana", "session": "7aaa5b3e", "where": {"paths": ["src/hero/"]},
+                                  "until": {"kind": "branch-merged", "value": "redesign/hero",
+                                            "text": "redesign/hero is merged"}}, date="2026-12-06")
+        t = store.add(self.data, {"text": "Never edit generated/ by hand.", "why": "not stated", "by": "Lena",
+                                  "source": "claude-md", "level": "deny"}, date="2026-11-02")
+        t["origin"] = {"file": "CLAUDE.md", "line": "- Never edit generated/ by hand."}
+        render.render(self.p, self.data)
+        index = self.read(".claude", "nsit", "RULES.md")
+        self.assertIn("- %s: why: Marina is redoing it · source: said by Ana, 2026-12-06 · where: src/hero/ · until: "
+                      "redesign/hero is merged · session 7aaa5b3e" % r["id"], index)
+        self.assertIn("- %s: why: not stated · source: from CLAUDE.md, written by Lena, 2026-11-02 · until: replaced or "
+                      "removed · session" % t["id"], index)
+        self.assertNotIn("Leave the hero component alone.", index)  # the rule itself has one copy, where it applies
+
     def test_line_carries_full_provenance_on_one_line(self):
         out = render.line(store.find(self.data, "r1"))
         self.assertEqual(out, "- Leave pages/pricing.html alone. — why: the redesign rewrites it; edits conflict"
@@ -61,8 +77,9 @@ class RenderTest(unittest.TestCase):
         render.render(self.p, self.data)
         self.assertIn(out, self.read("CLAUDE.md"))
         index = self.read(".claude", "nsit", "RULES.md")
-        self.assertIn("- %s: why in full: %s · session e39afe40 · learned: `sh tools/runtests.sh` failed, runtests: "
-                      "401 Unauthorized;" % (r["id"], long_why), index)
+        self.assertIn("- %s: why: %s · source: from a failure, %s · until: replaced or removed · session e39afe40 · "
+                      "learned: `sh tools/runtests.sh` failed, runtests: 401 Unauthorized;" % (r["id"], long_why, r["date"]),
+                      index)
         # reading the rendered block back takes nothing from the cut why
         from nsit import handedits
         self.assertEqual(handedits.absorb(self.p, self.data, render.START, render.END), [])
