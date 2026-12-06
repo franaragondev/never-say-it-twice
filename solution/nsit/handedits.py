@@ -57,6 +57,8 @@ def body_of(project, rel, start, end):
 def absorb(project, data, start, end, session="", date=None):
     """Fold hand edits into the ledger. Returns events: (what, rule, detail) tuples."""
     events = []
+    if store.recovering(project, data):  # those files are not this ledger's to read back
+        return events
     for rel, rec in sorted((data.get("rendered") or {}).items()):
         body = body_of(project, rel, start, end)
         if body is False or (body is not None and digest(body) == rec.get("hash")):

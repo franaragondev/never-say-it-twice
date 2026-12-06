@@ -22,6 +22,7 @@ A rule:
   ended      {"date": ..., "reason": ...} once not active; replaced_by: the newer rule's id
 """
 import contextlib
+import glob
 import json
 import os
 import re
@@ -76,8 +77,43 @@ def load(project):
         return empty()
     except ValueError:
         pass
-    os.replace(path, "%s.broken-%d" % (path, int(time.time())))
-    return empty()
+    aside = "%s.broken-%d" % (path, int(time.time()))
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    os.replace(path, aside)
+    data = empty()
+    data["recovered"] = {"from": os.path.basename(aside), "date": today(), "floor": _highest_id(project, text)}
+    BROKEN.append(os.path.basename(aside))
+    save(project, data)  # at once: the next load must still know a bad ledger sits aside
+    return data
+
+
+BROKEN = []  # ledgers this process found unreadable and set aside: main says so once
+
+
+def recovering(project, data):
+    """While a bad ledger sits aside, render nothing over the files it rendered: the person decides. None once
+    they deleted it (they start over); else the one line that says so."""
+    rec = data.get("recovered")
+    if not rec:
+        return None
+    if not os.path.exists(os.path.join(os.path.dirname(ledger_path(project)), rec.get("from", ""))):
+        return None
+    return ("nsit: .claude/nsit/rules.json could not be read; it is kept as %s and your rule files are left as "
+            "they are (new rules are still kept): fix it, or delete it to start over" % rec["from"])
+
+
+def _highest_id(project, text):
+    """The highest rule id in a bad ledger's text or in what we rendered, so no id is ever used twice."""
+    nums = [int(n) for n in re.findall(r'"id"\s*:\s*"r(\d+)"', text)]
+    for f in [os.path.join(project, "CLAUDE.md"), os.path.join(os.path.dirname(ledger_path(project)), "RULES.md")] + \
+            sorted(glob.glob(os.path.join(project, ".claude", "rules", "nsit-*.md"))):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                nums += [int(n) for n in re.findall(r"\b(?:id: |\| )r(\d+)\b", fh.read())]
+        except OSError:
+            pass
+    return max(nums, default=0)
 
 
 def _strs(x):
@@ -183,6 +219,8 @@ def find(data, rule_id):
 def _next_id(data):
     ids = [r.get("id") for r in data["rules"] + (data.get("_malformed") or []) if isinstance(r, dict)]
     nums = [int(i[1:]) for i in ids if isinstance(i, str) and re.match(r"^r\d+$", i)]  # never reused
+    floor = (data.get("recovered") or {}).get("floor")
+    nums += [floor] if isinstance(floor, int) else []
     return "r%d" % (max(nums, default=0) + 1)
 
 

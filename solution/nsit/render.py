@@ -260,6 +260,8 @@ def render(project, data):
     """Bring every rendered file in line with the ledger. Returns the paths it changed.
     Records in data["rendered"] what each file held, so hand edits can be found next time:
     the caller saves the ledger afterwards."""
+    if store.recovering(project, data):  # a bad ledger sits aside: never render over the files it made
+        return []
     redact.scrub_tree(data, project)  # hand edits and records may have brought a secret in
     changed, seen = [], {}
     act = [r for r in store.active(data) if not r.get("origin")]  # their own lines stay where they wrote them

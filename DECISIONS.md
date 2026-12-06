@@ -9,10 +9,11 @@ is also brought up by `PreToolUse` when it runs. `.claude/nsit/RULES.md` (never 
 **Why:** every loaded line costs attention every session; an outside judge read 3 copies of one rule. **Considered:** all
 in `CLAUDE.md` (the brief's problem); skills (loaded at the model's whim); full text in RULES.md too.
 
-## 2026-12-04 · One ledger per project; the markdown is rendered from it; hand edits are taken in
-`.claude/nsit/rules.json` (with a note: machine ledger, not instructions) keeps provenance, scope, end, level, history.
-A changed rendered file is read back by hash and `id: rN`: line removed → rule ends, words changed → updated, new → kept
-"by hand edit". **Why:** one source of truth, and nobody's edit lost. **Considered:** markdown as source; SQLite; banners.
+## 2026-12-04 (rev. 12-05) · One ledger per project; the markdown is rendered from it; hand edits are taken in
+`.claude/nsit/rules.json` keeps provenance, scope, end, level, history. A changed rendered file is read back by hash and
+`id: rN` (removed → ends, reworded → updated, new → "by hand edit"). Unreadable: set aside, said, nothing rendered over
+its files until deleted; ids never reused; a malformed rule is skipped. **Why:** one source of truth, nobody's edit
+lost. **Considered:** markdown as source; SQLite; banners.
 
 ## 2026-12-04 · Everything kept lives in the project, written by hook scripts; no transcripts
 `CLAUDE.md`, `.claude/rules/`, `.claude/nsit/`; never `~/.claude` or the plugin data dir. **Why:** the judge and team read
