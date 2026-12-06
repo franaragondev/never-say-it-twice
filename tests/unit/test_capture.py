@@ -200,6 +200,32 @@ class ExtractTest(unittest.TestCase):
         with open(self.answer, "w") as f:
             json.dump({"rules": rules}, f)
 
+    def transcript(self, *calls):
+        path = os.path.join(self.tmp.name, "t.jsonl")
+        with open(path, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n")
+            for tool, inp in calls:
+                f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": tool, "input": inp}]}}) + "\n")
+        return path
+
+    def test_restating_a_rule_is_not_a_break_only_doing_it_is(self):
+        data = store.empty()
+        r = store.add(data, {"text": "Use `npm run test` as the check, not `npm run build`."})
+        r["block"] = {"paths": [], "commands": [r"^npm run build"]}
+        store.add(data, {"text": "Leave pages/pricing.html alone.", "block": {"paths": ["pages/pricing.html"]}})
+        store.add(data, {"text": "Write dates as YYYY-MM-DD."})  # nothing code can check: never counted from a remark
+        with open(self.answer, "w") as f:
+            json.dump({"rules": [], "broken": [{"rule": i, "how": "did it"} for i in ("r1", "r2", "r3")]}, f)
+        prompt = {"prompt": "dont use npm run build to check things, use npm run test"}
+        for calls, want in [((), []), ((("Bash", {"command": "npm run test"}),), []),
+                            ((("Bash", {"command": "npm run build 2>&1 | tail"}),), ["r1"]),
+                            ((("Edit", {"file_path": os.path.join(self.p, "pages/pricing.html")}),
+                              ("Bash", {"command": "npm run build"})), ["r1", "r2"])]:
+            got = capture.extract_all(self.p, dict(prompt, transcript_path=self.transcript(*calls)), data)[2]
+            self.assertEqual([r["id"] for r, _ in got], want, calls)
+        self.assertEqual(capture.extract_all(self.p, prompt, data)[2], [])  # no transcript, no proof
+
     def test_the_model_sees_files_lines_and_the_message_but_no_secrets(self):
         with open(os.path.join(self.p, ".env"), "w") as f:
             f.write("API_TOKEN=Zq81-Mw2-kk\n")

@@ -421,6 +421,44 @@ def broken_rules(raw, data):
     return out
 
 
+CHANGES = {"Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"}  # what can break a rule (a Read can't)
+
+
+def tool_calls(transcript):
+    """[(tool, input)] of every tool call in this session's transcript."""
+    calls = []
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            lines = [l for l in f if '"tool_use"' in l]
+    except (OSError, TypeError):
+        return []
+    for l in lines:
+        try:
+            c = (json.loads(l).get("message") or {}).get("content")
+        except (ValueError, AttributeError):
+            continue
+        calls += [(x.get("name"), x.get("input") or {}) for x in c if isinstance(x, dict) and x.get("type") == "tool_use"] \
+            if isinstance(c, list) else []
+    return calls
+
+
+def done(project, corrected, transcript):
+    """The corrections this session really earned: a tool call in it breaks the rule's own pattern (a command it
+    forbids, a path it protects). Restating a rule is no break; a rule code can't check is never counted from a remark."""
+    from nsit import block  # late: block is the heavier import
+    calls = tool_calls(transcript)
+    out = []
+    for r, how in corrected:
+        if not any((r.get("block") or {}).values()):
+            continue
+        for tool, inp in calls:
+            files, command = block.targets(project, tool, inp)
+            if tool in CHANGES and block.broken(project, r, files, command):
+                out.append((r, how))
+                break
+    return out
+
+
 def extract_all(project, hook, data, deadline=None):
     """(checked rules, numbered lines shown, [(rule, how)] corrected); rules is None when the model is out of reach.
     deadline (time.time()) caps the calls; none is made with less than 3 s left."""
@@ -447,7 +485,7 @@ def extract_all(project, hook, data, deadline=None):
                           timeout=left())
         if again is not None:
             rules, _ = _grounded(again["rules"], data, user, seen, said, data_text)
-    return rules, seen, broken_rules(answer.get("broken"), data)
+    return rules, seen, done(project, broken_rules(answer.get("broken"), data), hook.get("transcript_path"))
 
 
 def _grounded(answer, data, user, seen, said, data_text):
