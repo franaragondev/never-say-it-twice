@@ -52,7 +52,7 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(r["until"], {"kind": "branch-merged", "value": "redesign",
                                       "text": "the redesign branch is merged"})
         self.assertEqual(r["block"], {"paths": ["pages/pricing.html"], "commands": []})
-        self.assertEqual((r["level"], r["by"]), ("deny", "Marina"))
+        self.assertEqual((r["level"], r["by"], r["why"]), ("deny", "user", "the redesign rewrites it (Marina)"))
 
     def test_part_of_a_file_is_a_reminder_when_it_is_edited_never_a_deny(self):
         cols = dict(FREEZE, text="Leave the column order of the summary export alone until v1.2.0.",
@@ -114,6 +114,14 @@ class CheckedTest(unittest.TestCase):
         self.assertLessEqual(len(u["text"]), 80)
         self.assertTrue(u["text"].endswith("…") and long.startswith(u["text"][:-1]), u["text"])
         self.assertEqual(render.until_text({"until": dict(u, text="")}), "branch redesign merged")
+
+    def test_by_is_always_the_person_speaking_a_name_in_the_remark_goes_into_why(self):
+        r = capture.checked(dict(FREEZE, by="Marina", why="Marina is redoing it"), self.data, "Dana")
+        self.assertEqual((r["by"], r["why"]), ("Dana", "Marina is redoing it"))
+        r = capture.checked(dict(FREEZE, by="Marina", why="the redesign rewrites it"), self.data, "Dana")
+        self.assertEqual((r["by"], r["why"]), ("Dana", "the redesign rewrites it (Marina)"))
+        r = capture.checked(dict(FREEZE, by="Marina", why=""), self.data)
+        self.assertEqual((r["by"], r["why"]), ("user", "Marina"))
 
     def test_who_defaults_to_the_git_user_then_user(self):
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data, "Ana")["by"], "Ana")
