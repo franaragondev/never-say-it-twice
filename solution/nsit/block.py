@@ -465,7 +465,8 @@ def deny_message(rule, data, what, project=None):
         return ("nsit: blocked, this %s. Your %s line%s says: \"%s\" (why: %s; %s on %s). It has been broken %d "
                 "time(s) already. Don't work around it: tell the person what you couldn't do and why. Only they "
                 "can lift it: by changing that line in %s, or by typing /nsit:forget %s."
-                % (what, rule["origin"]["file"], " %d" % n if n else "", rule["origin"]["line"].lstrip("-*+ "),
+                % (what, rule["origin"]["file"], " %d" % n if n else "",
+                   " ".join([rule["origin"]["line"]] + list(rule["origin"].get("more") or [])).lstrip("-*+ "),
                    rule.get("why") or "not stated", render.source_text(rule), rule.get("date"),
                    rule.get("violations", 0), rule["origin"]["file"],
                    rule["id"]))
@@ -520,7 +521,7 @@ def _kept_files(project, data):
         o = r.get("origin") or {}
         f = rel(project, o.get("file") or "CLAUDE.md")
         if f and o.get("line"):
-            out.setdefault(f, []).append((r["id"], o["line"].strip()))
+            out.setdefault(f, []).extend((r["id"], l.strip()) for l in [o["line"]] + list(o.get("more") or []))
     return out
 
 

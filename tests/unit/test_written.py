@@ -84,6 +84,28 @@ class WrittenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
         self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
 
+    def test_a_bullet_that_wraps_is_taken_whole_and_kept_whole(self):
+        wrapped = ("# Tiny Shop\n- Never edit files in generated/: they are built\n  from src/ by `make gen`, and a "
+                   "hand edit is lost\n  on the next build.\n- Be kind in reviews.\n")
+        self.write("CLAUDE.md", wrapped)
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True),
+                                    dict(ANSWER["lines"][0], line=3, prohibits=True)]})  # a continuation is no line
+        self.hook()
+        rules = store.load(self.p)["rules"]
+        self.assertEqual([r["text"] for r in rules], ["Never edit files in generated/: they are built from src/ by "
+                                                      "`make gen`, and a hand edit is lost on the next build."])
+        self.assertEqual(rules[0]["origin"]["line"], "- Never edit files in generated/: they are built")
+        for old in ("  on the next build.\n", "  from src/ by `make gen`, and a hand edit is lost\n"):
+            out = self.hook("PreToolUse", tool_name="Edit", tool_input={
+                "file_path": os.path.join(self.p, "CLAUDE.md"), "old_string": old, "new_string": ""})
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", old)  # rewording any of it
+        reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]  # the rule's own deny quotes it whole
+        self.assertIn('line 2 says: "Never edit files in generated/: they are built from src/ by `make gen`, and a hand '
+                      'edit is lost on the next build."', reason)
+        out = self.hook("PreToolUse", tool_name="Edit", tool_input={
+            "file_path": os.path.join(self.p, "CLAUDE.md"), "old_string": "- Be kind", "new_string": "- Be very kind"})
+        self.assertIsNone(out)
+
     def test_an_explicit_prohibition_denies_from_the_first_try(self):
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})
         out = self.hook()

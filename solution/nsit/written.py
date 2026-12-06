@@ -131,6 +131,16 @@ def stated_why(project, number, answer):
     return why
 
 
+def numbered(project):
+    """What the model is shown: each bullet whole, on the number of its first line (a bullet that wraps over several
+    lines is one rule, not fragments), and the snapshot of those first lines."""
+    whole = claudemd.bullets(project)
+    skip = {n + k + 1 for n, (_, more) in whole.items() for k in range(len(more))}
+    lines = [(n, whole[n][0] if n in whole else t) for n, t in claudemd.user_lines(project) if n not in skip]
+    seen = {n: t for n, t in claudemd.user_lines(project) if n not in skip}
+    return "\n".join("L%d: %s" % (n, t) for n, t in lines), seen
+
+
 def number_of(project, rule):
     """Where the rule's line is now in CLAUDE.md, or None."""
     for n, text in claudemd.user_lines(project):
@@ -141,22 +151,23 @@ def number_of(project, rule):
 
 def reconcile(project, data, answer, seen, session="", date=None):
     """Bring tracked rules in line with the model's answer about the current lines. Returns events."""
-    want = {}
+    want, whole = {}, claudemd.bullets(project)
     for item in answer:
         n = item.get("line") if isinstance(item, dict) else None
         if n not in seen:
             continue
-        spec = capture.checked(dict(item, text=seen[n].strip().lstrip("-*+ ").strip(), why="", by="",
+        full, more = whole[n] if n in whole and whole[n][0].startswith(seen[n].strip()) else (seen[n].strip(), [])
+        spec = capture.checked(dict(item, text=re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", full).strip(), why="", by="",
                                     paths=item.get("block_paths"), commands=[], prohibits=True,
                                     replaces_rule="", replaces_line=0), data)
         if spec and spec["block"] and untrusted.ungrounded(" ".join(spec["block"]["paths"] + spec["block"]["commands"]),
-                                                            seen[n]):
+                                                            full):
             continue  # a pattern the line itself doesn't name
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
-            forbids = item.get("prohibits") is True and bool(NEGATION.search(seen[n]))
+            forbids = item.get("prohibits") is True and bool(NEGATION.search(full))
             # a prohibition of part of a file: remind when it's edited, never deny (preferences climb as before)
             part = forbids and item.get("covers_all") is not True and not spec["block"]["commands"]  # commands: whole
-            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part,
+            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part, more=more,
                                              level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []
     here = {line.strip() for line in seen.values()}
@@ -176,13 +187,15 @@ def reconcile(project, data, answer, seen, session="", date=None):
         why = stated_why(project, n, spec.get("stated"))
         if r is not None:
             r["block"], r["until"], r["where"]["paths"] = spec["block"], spec["until"], spec["block"]["paths"]
-            r["why"] = why
+            r["why"], r["text"] = why, spec["text"]
+            r["origin"]["more"] = spec["more"]
             continue
         by, when, commit = _blame(project, n)
         r = store.add(data, dict(spec, why=why, by=by or user or "user", date=when or date,
                                  source="claude-md", session=session,
                                  where={"paths": spec["block"]["paths"]}), date, project)
-        r["origin"] = dict({"file": "CLAUDE.md", "line": line}, **({"commit": commit} if commit else {}))
+        r["origin"] = dict({"file": "CLAUDE.md", "line": line, "more": spec["more"]},  # more: its continuation lines
+                           **({"commit": commit} if commit else {}))
         events.append(("tracked", r))
     data["claude_md"] = {"hash": digest(project)}
     return events

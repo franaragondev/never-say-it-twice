@@ -55,7 +55,7 @@ def _session_start(hook):
     watch = []
     if written.due(project, current):
         # the model call happens outside the lock; its answer is applied inside
-        shown, seen = written.claudemd.numbered(project)
+        shown, seen = written.numbered(project)
         answer = written.look_answer(project, shown, seen)
         if answer is not None and not answer and not written.tracked(current):
             written.nothing_to_watch(project)  # nothing checkable: noted outside the project
