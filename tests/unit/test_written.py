@@ -132,6 +132,17 @@ class WrittenTest(unittest.TestCase):
             "L7: ```", "L8: make gen", "L9: make test", "L10: ```", "L11: - Be kind."])
         self.assertEqual(sorted(seen), [1, 3, 7, 8, 9, 10, 11])
 
+    def test_a_heading_is_never_a_rule_the_line_under_it_is_when_it_names_the_pattern(self):
+        self.write("CLAUDE.md", "# Tiny Shop\n\n## Dev\n\nThe server talks to the live data,\nso never run `make serve` "
+                                "here.\n\n## Style\n\nBe kind.\n")
+        serve = dict(ANSWER["lines"][0], block_paths=[], block_commands=["^make serve"], prohibits=True, why="")
+        self.answer_with({"lines": [dict(serve, line=3), dict(serve, line=8, block_commands=["^make lint"])]})
+        self.hook()
+        rules = store.load(self.p)["rules"]
+        self.assertEqual([(r["text"], r["origin"]["line"]) for r in rules],
+                         [("The server talks to the live data, so never run `make serve` here.",
+                           "The server talks to the live data,")])  # "## Style" / "Be kind." name no make lint
+
     def test_an_explicit_prohibition_denies_from_the_first_try(self):
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})
         out = self.hook()
@@ -246,17 +257,6 @@ class WrittenTest(unittest.TestCase):
                                      "until_value": "", "until_text": "", "covers_all": True}]})
         self.assertIsNone(self.hook())
         self.assertEqual(block.check(self.p, store.load(self.p), "Edit", {"file_path": "x"}), (None, "", []))
-
-    def test_a_heading_is_never_a_rule_the_line_under_it_is_when_it_names_the_pattern(self):
-        self.write("CLAUDE.md", "# Tiny Shop\n\n## Dev\n\nThe server talks to the live data,\nso never run `make serve` "
-                                "here.\n\n## Style\n\nBe kind.\n")
-        serve = dict(ANSWER["lines"][0], block_paths=[], block_commands=["^make serve"], prohibits=True, why="")
-        self.answer_with({"lines": [dict(serve, line=3), dict(serve, line=8, block_commands=["^make lint"])]})
-        self.hook()
-        rules = store.load(self.p)["rules"]
-        self.assertEqual([(r["text"], r["origin"]["line"]) for r in rules],
-                         [("The server talks to the live data, so never run `make serve` here.",
-                           "The server talks to the live data,")])  # "## Style" / "Be kind." name no make lint
 
 if __name__ == "__main__":
     unittest.main()
