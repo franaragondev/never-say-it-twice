@@ -52,7 +52,7 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(r["until"], {"kind": "branch-merged", "value": "redesign",
                                       "text": "the redesign branch is merged"})
         self.assertEqual(r["block"], {"paths": ["pages/pricing.html"], "commands": []})
-        self.assertEqual((r["level"], r["by"]), ("deny", "Marina"))
+        self.assertEqual((r["level"], r["by"], r["why"]), ("deny", "user", "the redesign rewrites it (Marina)"))
 
     def test_part_of_a_file_is_a_reminder_when_it_is_edited_never_a_deny(self):
         cols = dict(FREEZE, text="Leave the column order of the summary export alone until v1.2.0.",
@@ -114,6 +114,14 @@ class CheckedTest(unittest.TestCase):
         self.assertLessEqual(len(u["text"]), 80)
         self.assertTrue(u["text"].endswith("…") and long.startswith(u["text"][:-1]), u["text"])
         self.assertEqual(render.until_text({"until": dict(u, text="")}), "branch redesign merged")
+
+    def test_by_is_always_the_person_speaking_a_name_in_the_remark_goes_into_why(self):
+        r = capture.checked(dict(FREEZE, by="Marina", why="Marina is redoing it"), self.data, "Dana")
+        self.assertEqual((r["by"], r["why"]), ("Dana", "Marina is redoing it"))
+        r = capture.checked(dict(FREEZE, by="Marina", why="the redesign rewrites it"), self.data, "Dana")
+        self.assertEqual((r["by"], r["why"]), ("Dana", "the redesign rewrites it (Marina)"))
+        r = capture.checked(dict(FREEZE, by="Marina", why=""), self.data)
+        self.assertEqual((r["by"], r["why"]), ("user", "Marina"))
 
     def test_who_defaults_to_the_git_user_then_user(self):
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data, "Ana")["by"], "Ana")
@@ -199,6 +207,32 @@ class ExtractTest(unittest.TestCase):
     def model_says(self, rules):
         with open(self.answer, "w") as f:
             json.dump({"rules": rules}, f)
+
+    def transcript(self, *calls):
+        path = os.path.join(self.tmp.name, "t.jsonl")
+        with open(path, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n")
+            for tool, inp in calls:
+                f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": tool, "input": inp}]}}) + "\n")
+        return path
+
+    def test_restating_a_rule_is_not_a_break_only_doing_it_is(self):
+        data = store.empty()
+        r = store.add(data, {"text": "Use `npm run test` as the check, not `npm run build`."})
+        r["block"] = {"paths": [], "commands": [r"^npm run build"]}
+        store.add(data, {"text": "Leave pages/pricing.html alone.", "block": {"paths": ["pages/pricing.html"]}})
+        store.add(data, {"text": "Write dates as YYYY-MM-DD."})  # nothing code can check: never counted from a remark
+        with open(self.answer, "w") as f:
+            json.dump({"rules": [], "broken": [{"rule": i, "how": "did it"} for i in ("r1", "r2", "r3")]}, f)
+        prompt = {"prompt": "dont use npm run build to check things, use npm run test"}
+        for calls, want in [((), []), ((("Bash", {"command": "npm run test"}),), []),
+                            ((("Bash", {"command": "npm run build 2>&1 | tail"}),), ["r1"]),
+                            ((("Edit", {"file_path": os.path.join(self.p, "pages/pricing.html")}),
+                              ("Bash", {"command": "npm run build"})), ["r1", "r2"])]:
+            got = capture.extract_all(self.p, dict(prompt, transcript_path=self.transcript(*calls)), data)[2]
+            self.assertEqual([r["id"] for r, _ in got], want, calls)
+        self.assertEqual(capture.extract_all(self.p, prompt, data)[2], [])  # no transcript, no proof
 
     def test_the_model_sees_files_lines_and_the_message_but_no_secrets(self):
         with open(os.path.join(self.p, ".env"), "w") as f:

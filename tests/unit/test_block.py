@@ -35,6 +35,24 @@ class ShellTest(unittest.TestCase):
                   "cd pages && sed -i 's/10/15/' %s/pages/pricing.html" % self.p]:
             self.assertEqual(block.touched(self.p, c, P), P, c)
 
+    def test_every_in_place_form_is_caught_multi_line_scripts_too(self):
+        f = "pages/pricing.html"
+        for c in ["sed -i '' '3s/.*/  margin: 0;\\\n  color: red;/' %s && git diff" % f,  # macOS, newline in the script
+                  "sed -i '3s/.*/a\\\nb/' %s" % f, "sed -i'' 's/a/b/' %s" % f, "sed -i '' -e 's/a/b/' %s" % f,
+                  "sed -i.bak 's/a/b/' %s" % f, "sed -ibak 's/a/b/' %s" % f, "sed -i -e 's/a/b/' -e 's/c/d/' %s" % f,
+                  "sed -E -i 's/(a)/\\1b/' %s" % f, "sed -Ei '' 's/a/b/' %s" % f, "sed --in-place=.orig 's/a/b/' %s" % f,
+                  "gsed -i 's/a/b/' %s" % f, "/usr/bin/sed -i '' 's/a/b/' %s" % f,
+                  "sed -i '' '/<h1>/{\nN\ns/x/y/\n}' %s" % f, "sed -i \"s/a/b/;\n s/c/d/\" %s" % f,
+                  "perl -pi -e 's/a/b/' %s" % f, "perl -i -pe 's/a/b/' %s" % f, "perl -i.bak -pe 's/a/b/' %s" % f,
+                  "perl -0777 -pi -e 's/a\\nb/c/' %s" % f, "perl -pi -e '\n s/a/b/;\n s/c/d/;\n' %s" % f,
+                  "awk -i inplace '{print}' %s" % f, "ruby -pi -e 'gsub(/a/, \"b\")' %s" % f,
+                  "sed -i '' \\\n  -e 's/a/b/' \\\n  %s" % f]:
+            self.assertEqual(block.touched(self.p, c, P), P, c)
+        for c in ["sed -n '3,10p' %s" % f, "sed 's/a/b/' %s > /tmp/x" % f, "perl -ne 'print if /a/' %s" % f,
+                  "echo 'sed -i x %s'" % f, "git commit -m 'sed -i on\n%s'" % f,
+                  "cat > notes.md <<'EOF'\ndon't touch %s\nEOF" % f]:
+            self.assertEqual(block.touched(self.p, c, P), [], c)
+
     def test_reading_or_changing_other_files_is_fine(self):
         for c in ["cat pages/pricing.html", "grep EUR pages/pricing.html 2>/dev/null", "git diff pages/pricing.html",
                   "sed -i 's/EUR/€/g' index.html pages/about.html", "grep -rn EUR . > /tmp/out.txt", "git status",
@@ -75,6 +93,13 @@ class LadderTest(unittest.TestCase):
                      "/nsit:forget r1"]:
             self.assertIn(part, msg)
         self.assertEqual(self.edit("pages/about.html")[0], None)
+
+    def test_a_multi_line_sed_on_a_denied_file_is_denied(self):
+        store.add(self.data, FREEZE)
+        os.makedirs(os.path.join(self.p, "pages"))
+        open(os.path.join(self.p, "pages/pricing.html"), "w").close()
+        c = "sed -i '' '186s/.*/  margin: 0;\\\n  color: var(--red);/' pages/pricing.html && git diff"
+        self.assertEqual(block.check(self.p, self.data, "Bash", {"command": c})[0], "deny")
 
     def test_a_rule_without_a_pattern_never_blocks(self):
         store.add(self.data, dict(FREEZE, block={}))

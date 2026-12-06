@@ -73,7 +73,9 @@ Return {"rules": []} for one-off requests ("fix the typo"), questions, and anyth
 For each rule:
 - text: one short imperative line that stands alone, under 90 characters: name files and commands, never "that page"
   or "it". It is loaded every session: no reasons, names or dates in it, those go in why, by and until.
-- why: the reason given or clearly implied, short. by: who decided it, if named ("Marina says..." -> "Marina"), else "".
+- why: the reason given or clearly implied, short; name who the remark says decided it or is doing the work ("leave the
+  hero alone, Marina is redoing it" -> "Marina is redoing it"). by: that name if there is one, else "". The rule's
+  author is always the person typing, whoever they name.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
@@ -341,6 +343,15 @@ def until_words(text):
     return text
 
 
+def _why_naming(why, named, git_user=""):
+    """The why, with the name the remark gives (who decided it, who is doing the work) when it doesn't say it yet."""
+    why = " ".join(str(why or "").split())
+    named = " ".join(str(named or "").split())[:60]
+    if not named or named.casefold() in (git_user.casefold(), "user") or named.casefold() in why.casefold():
+        return why
+    return "%s (%s)" % (why, named) if why else named
+
+
 # "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
 BY_HAND = re.compile(r"(?i)\bby hand\b|\bmanually\b|\bhand[- ]edit|\ba mano\b|\bmanualmente\b")
 
@@ -377,8 +388,8 @@ def checked(raw, data, git_user=""):
     old = store.find(data, str(raw.get("replaces_rule") or ""))
     return {
         "text": text,
-        "why": " ".join(str(raw.get("why") or "").split()) or "said in session",
-        "by": " ".join(str(raw.get("by") or "").split())[:60] or git_user or "user",
+        "why": _why_naming(raw.get("why"), raw.get("by"), git_user) or "said in session",
+        "by": git_user or "user",  # always the person speaking: a name the remark gives goes into why
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
         "until": {"kind": kind, "value": value if kind != "never" else "", "text": until_words(raw.get("until_text"))},
         "block": ({"paths": block_paths, "commands": block_cmds} if prohibits
@@ -440,6 +451,44 @@ def broken_rules(raw, data):
     return out
 
 
+CHANGES = {"Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"}  # what can break a rule (a Read can't)
+
+
+def tool_calls(transcript):
+    """[(tool, input)] of every tool call in this session's transcript."""
+    calls = []
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            lines = [l for l in f if '"tool_use"' in l]
+    except (OSError, TypeError):
+        return []
+    for l in lines:
+        try:
+            c = (json.loads(l).get("message") or {}).get("content")
+        except (ValueError, AttributeError):
+            continue
+        calls += [(x.get("name"), x.get("input") or {}) for x in c if isinstance(x, dict) and x.get("type") == "tool_use"] \
+            if isinstance(c, list) else []
+    return calls
+
+
+def done(project, corrected, transcript):
+    """The corrections this session really earned: a tool call in it breaks the rule's own pattern (a command it
+    forbids, a path it protects). Restating a rule is no break; a rule code can't check is never counted from a remark."""
+    from nsit import block  # late: block is the heavier import
+    calls = tool_calls(transcript)
+    out = []
+    for r, how in corrected:
+        if not any((r.get("block") or {}).values()):
+            continue
+        for tool, inp in calls:
+            files, command = block.targets(project, tool, inp)
+            if tool in CHANGES and block.broken(project, r, files, command):
+                out.append((r, how))
+                break
+    return out
+
+
 def extract_all(project, hook, data, deadline=None):
     """(checked rules, numbered lines shown, [(rule, how)] corrected); rules is None when the model is out of reach.
     deadline (time.time()) caps the calls; none is made with less than 3 s left."""
@@ -466,7 +515,7 @@ def extract_all(project, hook, data, deadline=None):
                           timeout=left())
         if again is not None:
             rules, _ = _grounded(again["rules"], data, user, seen, said, data_text)
-    return rules, seen, broken_rules(answer.get("broken"), data)
+    return rules, seen, done(project, broken_rules(answer.get("broken"), data), hook.get("transcript_path"))
 
 
 def _grounded(answer, data, user, seen, said, data_text):
