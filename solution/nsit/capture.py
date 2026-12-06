@@ -223,38 +223,51 @@ def _exe():
     return os.environ.get("NSIT_CLAUDE", "claude")
 
 
-def _note(reason):
-    """Remember why the last call failed (None: it worked), per user, for the next SessionStart."""
+def _note(reason, slow=False):
+    """Remember why the last call failed (None: it worked), per user, for the next SessionStart. slow: it timed out,
+    which a slow network does now and then: counted, and only said when it happens twice in a row."""
     path = _status_path()
     try:
-        if reason is None:
+        try:
             with open(path, encoding="utf-8") as f:
-                if json.load(f).get("exe") == _exe():
-                    os.remove(path)
+                old = json.load(f)
+        except (OSError, ValueError):
+            old = {}
+        if reason is None:
+            if old.get("exe") == _exe():
+                os.remove(path)
             return
+        times = old.get("times", 1) + 1 if slow and old.get("slow") and old.get("exe") == _exe() else 1
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"exe": _exe(), "reason": " ".join(reason.split())[:100], "at": time.time()}, f)
+            json.dump({"exe": _exe(), "reason": " ".join(reason.split())[:100], "at": time.time(), "slow": slow,
+                       "times": times}, f)
     except (OSError, ValueError, AttributeError):
         pass
 
 
 def last_failure(max_age=STATUS_HOURS * 3600):
-    """Why the last model call failed, if it did lately; else None."""
+    """Why capture looks off, if it does lately: the last call failed outright, or timed out twice in a row."""
     try:
         with open(_status_path(), encoding="utf-8") as f:
             st = json.load(f)
         fresh = st.get("exe") == _exe() and time.time() - float(st.get("at", 0)) < max_age
-        return str(st.get("reason") or "unknown error") if fresh else None
-    except (OSError, ValueError, TypeError, AttributeError):
+        if not fresh or (st.get("slow") and st.get("times", 1) < 2):
+            return None
+        why = str(st.get("reason") or "unknown error")
+        return why + (", twice in a row" if st.get("times") == 2 else ", %d times in a row" % st["times"]
+                      if st.get("slow") else "")
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
         return None
 
 
-def ask_model(text, project, system=None, schema=None, key="rules", timeout=None):
+def ask_model(text, project, system=None, schema=None, key="rules", timeout=None, status=True):
     """The list under `key` in the model's answer, or None when it can't be reached
     (no claude, timeout, bad answer). The default question is SYSTEM / SCHEMA.
     All setting sources load (an apiKeyHelper lives there: `--setting-sources ""` lost it), hooks don't.
-    Everything sent is scrubbed first, as if it were being stored: a rule never needs a secret to make sense."""
+    Everything sent is scrubbed first, as if it were being stored: a rule never needs a secret to make sense.
+    status: this call says whether capture works (False for the background look at CLAUDE.md lines)."""
+    note = _note if status else (lambda *a, **k: None)
     text = redact.scrub(text, project)
     exe = _exe()
     env = dict(os.environ, NSIT_INNER="1")
@@ -266,11 +279,11 @@ def ask_model(text, project, system=None, schema=None, key="rules", timeout=None
              "--json-schema", json.dumps(schema or SCHEMA), "--output-format", "json"],
             cwd=project, env=env, capture_output=True, text=True, timeout=timeout or TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        _note("no answer in %d s" % (timeout or TIMEOUT))
+        note("no answer in %d s" % (timeout or TIMEOUT), slow=True)
         trace.note("model timeout")
         return None
     except (OSError, subprocess.SubprocessError):
-        _note("can't run %s" % os.path.basename(exe))
+        note("can't run %s" % os.path.basename(exe))
         trace.note("model missing")
         return None
     try:
@@ -278,11 +291,11 @@ def ask_model(text, project, system=None, schema=None, key="rules", timeout=None
         answer = reply.get("structured_output")
     except (ValueError, AttributeError):
         trace.note("model error")
-        _note(((out.stderr or "").strip().split("\n") or [""])[-1] or "claude exited with %s" % out.returncode)
+        note(((out.stderr or "").strip().split("\n") or [""])[-1] or "claude exited with %s" % out.returncode)
         return None
     if reply.get("is_error") or not isinstance(answer, dict):
         trace.note("model error")
-    _note(str(reply.get("result") or "error") if reply.get("is_error") else None)
+    note(str(reply.get("result") or "error") if reply.get("is_error") else None)
     if key is None:
         return answer if isinstance(answer, dict) and isinstance(answer.get("rules"), list) else None
     found = answer.get(key) if isinstance(answer, dict) else None
