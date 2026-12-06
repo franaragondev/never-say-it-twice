@@ -13,7 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import block, store  # noqa: E402
+from nsit import block, store, written  # noqa: E402
 
 MINE = "# Tiny Shop\n- Never edit files in generated/: they are built from src/.\n- Be kind in reviews.\n"
 LINE = "- Never edit files in generated/: they are built from src/."
@@ -98,6 +98,39 @@ class WrittenTest(unittest.TestCase):
         self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
         self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
+
+    def test_a_bullet_that_wraps_is_taken_whole_and_kept_whole(self):
+        wrapped = ("# Tiny Shop\n- Never edit files in generated/: they are built\n  from src/ by `make gen`, and a "
+                   "hand edit is lost\n  on the next build.\n- Be kind in reviews.\n")
+        self.write("CLAUDE.md", wrapped)
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True),
+                                    dict(ANSWER["lines"][0], line=3, prohibits=True)]})  # a continuation is no line
+        self.hook()
+        rules = store.load(self.p)["rules"]
+        self.assertEqual([r["text"] for r in rules], ["Never edit files in generated/: they are built from src/ by "
+                                                      "`make gen`, and a hand edit is lost on the next build."])
+        self.assertEqual(rules[0]["origin"]["line"], "- Never edit files in generated/: they are built")
+        for old in ("  on the next build.\n", "  from src/ by `make gen`, and a hand edit is lost\n"):
+            out = self.hook("PreToolUse", tool_name="Edit", tool_input={
+                "file_path": os.path.join(self.p, "CLAUDE.md"), "old_string": old, "new_string": ""})
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", old)  # rewording any of it
+        reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]  # the rule's own deny quotes it whole
+        self.assertIn('line 2 says: "Never edit files in generated/: they are built from src/ by `make gen`, and a hand '
+                      'edit is lost on the next build."', reason)
+        out = self.hook("PreToolUse", tool_name="Edit", tool_input={
+            "file_path": os.path.join(self.p, "CLAUDE.md"), "old_string": "- Be kind", "new_string": "- Be very kind"})
+        self.assertIsNone(out)
+
+    def test_a_paragraph_that_wraps_is_whole_too_and_code_stays_line_by_line(self):
+        self.write("CLAUDE.md", "# Tiny Shop\n\nThe dev server is not started because it talks\nto the live database: never "
+                                "run `make serve`\nwithout a local one.\n\n```\nmake gen\nmake test\n```\n- Be kind.\n")
+        shown, seen = written.numbered(self.p)
+        self.assertEqual(shown.split("\n"), [
+            "L1: # Tiny Shop",
+            "L3: The dev server is not started because it talks to the live database: never run `make serve` without "
+            "a local one.",
+            "L7: ```", "L8: make gen", "L9: make test", "L10: ```", "L11: - Be kind."])
+        self.assertEqual(sorted(seen), [1, 3, 7, 8, 9, 10, 11])
 
     def test_an_explicit_prohibition_denies_from_the_first_try(self):
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})

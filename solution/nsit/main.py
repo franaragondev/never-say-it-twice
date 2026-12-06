@@ -106,7 +106,7 @@ def look(hook):
         current = store.load(project)
         if not written.due(project, current):
             return None
-        shown, seen = written.claudemd.numbered(project)
+        shown, seen = written.numbered(project)
         answer = written.look_answer(project, shown, seen, timeout=written.LOOK_TIMEOUT)
         if answer is None:
             return None  # tried again next session; never said as capture being off

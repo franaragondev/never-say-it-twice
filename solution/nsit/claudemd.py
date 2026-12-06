@@ -63,6 +63,31 @@ def user_lines(project, rel="CLAUDE.md"):
     return [(i + 1, lines[i]) for i in _outside(lines) if lines[i].strip()]
 
 
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+BREAK = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s|#|```|~~~|\||>|<!--)")
+
+
+def bullets(project, rel="CLAUDE.md"):
+    """{line number of a bullet or paragraph that wraps: (it whole, as one line, [its continuation lines, stripped])}.
+    A continuation is a non-empty line right after it that starts no new bullet, heading, fence, table or quote.
+    Lines inside a code fence are never joined."""
+    lines = user_lines(project, rel)
+    out, i, fenced = {}, 0, False
+    while i < len(lines):
+        n, text = lines[i]
+        if re.match(r"^\s*(```|~~~)", text):
+            fenced = not fenced
+        more, j = [], i + 1
+        while not fenced and (BULLET.match(text) or not BREAK.match(text)) and j < len(lines) and \
+                lines[j][0] == lines[j - 1][0] + 1 and not BREAK.match(lines[j][1]):
+            more.append(lines[j][1].strip())
+            j += 1
+        if more:
+            out[n] = (" ".join([text.strip()] + more), more)
+        i = j
+    return out
+
+
 def numbered(project, rel="CLAUDE.md"):
     """What the extractor is shown, "L4: - Run tests with `npm test`." one per line, and the
     snapshot {4: "- Run tests with `npm test`."} that retire_line checks its answer against."""
