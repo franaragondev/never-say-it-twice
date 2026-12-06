@@ -36,7 +36,8 @@ class PromptHookTest(unittest.TestCase):
                                                "prompt": prompt, "transcript_path": transcript}),
                              capture_output=True, text=True,
                              env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub,
-                                      TMPDIR=self.tmp.name, **(env or {})))
+                                      TMPDIR=self.tmp.name, GIT_CONFIG_GLOBAL=os.devnull,
+                                      GIT_CONFIG_NOSYSTEM="1", **(env or {})))
         return json.loads(out.stdout) if out.stdout else None
 
     def test_a_trivial_prompt_costs_nothing_and_writes_nothing(self):
@@ -50,7 +51,7 @@ class PromptHookTest(unittest.TestCase):
                                                '.claude/rules/nsit-pages-pricing-html.md (undo: /nsit:forget r1)')
         ctx = out["hookSpecificOutput"]["additionalContext"]
         self.assertIn("they apply now", ctx)
-        self.assertIn("source: said by Marina", ctx)
+        self.assertIn("why: the redesign rewrites it (Marina) · source: said by user", ctx)  # the speaker
         with open(os.path.join(self.p, ".claude", "rules", "nsit-pages-pricing-html.md")) as f:
             self.assertIn("until: branch redesign merged", f.read())
 
@@ -101,7 +102,7 @@ class PromptHookTest(unittest.TestCase):
         self.assertIn('nsit: kept "Leave pages/pricing.html alone."', out["systemMessage"])
         data = self.ledger()
         self.assertNotIn("pending", data)
-        self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("Marina", "abc12345"))
+        self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("user", "abc12345"))
 
     def test_a_slow_model_never_takes_the_prompt_past_its_budget(self):
         import time
@@ -120,7 +121,8 @@ class PromptHookTest(unittest.TestCase):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps(dict({"hook_event_name": name, "session_id": "abc12345xyz"}, **extra)),
                              capture_output=True, text=True,
-                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=self.stub, TMPDIR=self.tmp.name))
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=self.stub, TMPDIR=self.tmp.name,
+                                      GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"))
         return json.loads(out.stdout) if out.stdout else None
 
     def test_pending_remarks_older_than_a_week_are_dropped(self):
