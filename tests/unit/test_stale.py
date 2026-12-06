@@ -212,6 +212,13 @@ class StaleTest(unittest.TestCase):
         os.remove(os.path.join(self.p, "Makefile"))
         self.assertEqual(stale.check_lines(self.p, None), [])  # no Makefile, no proof
 
+    def test_a_make_target_git_never_saw_removed_is_not_stale(self):
+        self.repo("- Run the tests with `make test`.\n", {"Makefile": ""})  # empty, or the target was never there
+        self.assertEqual(stale.check_lines(self.p, stale.history(self.p)), [])
+        self.write("Makefile", "lint:\n\truff .\n")
+        self.commit("add lint")
+        self.assertEqual(stale.check_lines(self.p, stale.history(self.p)), [])
+
     def test_a_package_manager_the_lockfile_contradicts_is_flagged_never_removed(self):
         self.repo("- Install with `npm install`.\n- Lint with `npm run gone`.\n- Use `pnpm i`, never `npm i`.\n",
                   {"package.json": PKG, "package-lock.json": "{}"})

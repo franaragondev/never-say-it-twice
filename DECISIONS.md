@@ -70,8 +70,8 @@ the contradiction scored against. **Considered:** never touching their lines; ma
 
 ## 2026-12-04 (rev. 12-06) · Stale means proven gone: git for paths, package.json scripts, Makefile targets
 No model: a path is gone only if git shows it deleted or renamed, committed or not (names commit and day); a glob
-follows its folder; a make target only when the Makefile lists all of them plainly. Renamed → rewritten in place; all
-gone → removed; partly gone, in a code block, or a package manager the lone lockfile contradicts → flagged.
+follows its folder; a make target, when git saw it leave a Makefile that lists them all plainly. Renamed → rewritten
+in place; all gone → removed; partly gone, in a code block, or a manager the lone lockfile contradicts → flagged.
 **Why:** a guess would delete good lines. **Considered:** "file missing" alone (a build output git never had).
 
 ## 2026-12-04 (rev. 12-05) · Learn from failures at Stop; one that keeps failing becomes an instruction
