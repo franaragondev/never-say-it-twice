@@ -520,7 +520,28 @@ def extract_all(project, hook, data, deadline=None):
                           timeout=left())
         if again is not None:
             rules, _ = _grounded(again["rules"], data, user, seen, said, data_text)
+    for r in rules or []:
+        r["block"]["paths"] = [_with_siblings(project, x) for x in r["block"].get("paths") or []]
+        if r["block"]["paths"] and r.get("where", {}).get("paths"):
+            r["where"]["paths"] = [_with_siblings(project, x) for x in r["where"]["paths"]]
     return rules, seen, done(project, broken_rules(answer.get("broken"), data), hook.get("transcript_path"))
+
+
+def _with_siblings(project, path):
+    """One file of a component is the component: "src/ui/Banner.tsx" becomes "src/ui/Banner.*" when files beside it
+    share its name (Banner.module.css, Banner.test.tsx), so its styles and tests are left alone too. Never a glob,
+    a folder, or a file with no such siblings."""
+    folder, name = os.path.split(path)
+    stem = name.split(".", 1)[0]
+    if not stem or "." not in name or any(c in path for c in "*?["):
+        return path
+    try:
+        names = os.listdir(os.path.join(project, folder))
+    except OSError:
+        return path
+    if name in names and any(n != name and n.startswith(stem + ".") for n in names):
+        return os.path.join(folder, stem + ".*")
+    return path
 
 
 def _grounded(answer, data, user, seen, said, data_text):

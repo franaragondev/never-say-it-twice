@@ -136,6 +136,24 @@ class PromptHookTest(unittest.TestCase):
         self.assertNotIn("pending", self.ledger())
         self.assertFalse(os.path.exists(self.calls))
 
+    def test_a_rule_on_one_file_covers_the_files_beside_it_that_share_its_name(self):
+        os.makedirs(os.path.join(self.p, "src", "landing"))
+        for name in ("Banner.tsx", "Banner.module.css", "BannerRail.tsx"):
+            open(os.path.join(self.p, "src", "landing", name), "w").close()
+        rule = dict(RULE, text="Leave the banner component alone.", paths=["src/landing/Banner.tsx"],
+                    block_paths=["src/landing/Banner.tsx"])
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [%r]}}))\n" % (sys.executable, rule))
+        self.hook("Marina says leave the banner component alone until the redesign is merged")
+        r = self.ledger()["rules"][0]
+        self.assertEqual(r["block"]["paths"], ["src/landing/Banner.*"])  # its css module too, not BannerRail.tsx
+        self.assertEqual(r["where"]["paths"], ["src/landing/Banner.*"])
+        sys.path.insert(0, os.path.join(ROOT, "solution"))
+        from nsit import block, store
+        data = store.load(self.p)
+        for name, want in (("Banner.module.css", "deny"), ("Banner.tsx", "deny"), ("BannerRail.tsx", None)):
+            got = block.check(self.p, data, "Edit", {"file_path": os.path.join(self.p, "src", "landing", name)})[0]
+            self.assertEqual(got, want, name)
 
 if __name__ == "__main__":
     unittest.main()
