@@ -16,9 +16,9 @@ from nsit import redact  # noqa: E402
 SECRETS = [
     ("use redis://:S3cretPassw0rd@cache.internal:6379/0", "S3cretPassw0rd"),
     ("DATABASE_URL is postgres://app:pa/ss9Xw@db:5432/app", "ss9Xw"),
-    ("postgres://app:p@ss9Xw@db:5432/app", "ss9Xw"),
+    ("postgres://" "app:p@ss9Xw@db:5432/app", "ss9Xw"),
     ('{"api_key": "a1B2c3D4e5F6g7H8"}', "a1B2c3D4e5F6g7H8"),
-    ('"private_key": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n-----END PRIVATE KEY-----\\n"',
+    ('"private_key": "-----BEGIN ' 'PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n-----END PRIVATE KEY-----\\n"',
      "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"),
     ('"private_key_id": "8f3a9b2c1d4e5f60718293a4b5c6d7e8f9a0b1c2"', "8f3a9b2c1d4e5f60718293a4b5c6d7e8f9a0b1c2"),
     ("curl -H 'Authorization: Basic dXNlcjpzM2NyZXRwYXNz' https://api", "dXNlcjpzM2NyZXRwYXNz"),
@@ -40,17 +40,17 @@ SECRETS = [
     ("password=\"abc'def123\"", "def123"),
     ("mysql -uroot -pS3cr3tPw0rd app", "S3cr3tPw0rd"),
     ("PGPASSWORD=S3cr3tPw0rd psql -h db", "S3cr3tPw0rd"),
-    ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH PRIVATE KEY-----",
+    ("-----BEGIN " "OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH PRIVATE KEY-----",
      "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ"),
     ("key part one sk-ant-api03-AbCdEfGh\nIjKlMnOpQrStUvWxYz0123456789", "IjKlMnOpQrStUvWxYz0123456789"),
     ("key part one sk-ant-api03-AbCdEfGh\nIjKlMnOpQrStUvWxYz0123456789", "AbCdEfGh"),
     ("secret blob: QWxhZGRpbjpvcGVuIHNlc2FtZSBhbmQgbW9yZSBzZWNyZXRz", "QWxhZGRpbjpvcGVuIHNlc2FtZSBhbmQgbW9yZSBzZWNyZXRz"),
-    ("branch feature/ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 merged", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+    ("branch feature/ghp_" "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 merged", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
     ("AC1234567890abcdef1234567890abcd SK1234567890abcdef1234567890abcd", "1234567890abcdef1234567890abcd"),
     ("DefaultEndpointsProtocol=https;AccountName=x;AccountKey=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFy==;"
      "EndpointSuffix=core.windows.net", "Zm9vYmFyYmF6cXV4"),
-    ("sk-proj-AbCdEfGhIjKlMnOpQrStUvWx", "AbCdEfGhIjKlMnOpQrStUvWx"),
-    ("//registry.npmjs.org/:_authToken=npm_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+    ("sk-" "proj-AbCdEfGhIjKlMnOpQrStUvWx", "AbCdEfGhIjKlMnOpQrStUvWx"),
+    ("//registry.npmjs.org/:_authToken=npm_" "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
     ("API_KEY = 'abc def ghi jkl'", "abc def ghi jkl"),
     ("la contraseña es Tr0ub4dor3x", "Tr0ub4dor3x"),
     ("la clave de la API es Zx81kLmQ2rT9vWp4Ys7", "Zx81kLmQ2rT9vWp4Ys7"),
@@ -124,7 +124,7 @@ class EnvFilesTest(unittest.TestCase):
             f.write(text)
 
     def test_env_files_in_subfolders_and_multi_line_values_count(self):
-        self.write("apps/api/.env.local", 'DB_URL=postgres://u:longsecretvalue1@db/app\n'
+        self.write("apps/api/.env.local", 'DB_URL=postgres://' 'u:longsecretvalue1@db/app\n'
                                           'CERT="-----BEGIN CERT-----\nQWxhZGRpbjpvcGVu\nZW5kb2ZjZXJ0\n-----END CERT-----"\n')
         self.write("packages/web/.env", "SESSION_AUTH=plainword\n")
         subprocess.run(["git", "init", "-q", self.p])

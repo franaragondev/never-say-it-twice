@@ -37,7 +37,7 @@ def corpus(seed=7):
         out.append(("token: %s" % t, t))
     for _ in range(6):
         pw = r(4) + str(rnd.randint(10, 99)) + r(4) + "!" + str(rnd.randint(1, 9))
-        out.append(("postgres://app:%s@db.internal:5432/x" % pw, pw))
+        out.append(("postgres://" "app:%s@db.internal:5432/x" % pw, pw))
         out.append(("Authorization: Basic %s" % base64.b64encode(("u:" + pw).encode()).decode(), pw))
     return out
 

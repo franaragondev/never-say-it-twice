@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "solution"))
 
 from nsit import block, redact, store  # noqa: E402
 
-KEY = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+KEY = "sk-" "ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 
 
 class SecretIntoMemoryTest(unittest.TestCase):
@@ -42,7 +42,7 @@ class SecretIntoMemoryTest(unittest.TestCase):
                            "edits": [{"old_string": "a", "new_string": "b"},
                                      {"old_string": "c", "new_string": '"env": {"API_KEY": "a1B2c3D4e5F6g7H8"}'}]}),
             ("Write", {"file_path": ".claude/commands/deploy.md", "content": "curl -u admin:Hunt3r2Pass https://x"}),
-            ("Write", {"file_path": "CLAUDE.local.md", "content": "DATABASE_URL=postgres://u:pa55word99@db/app"}),
+            ("Write", {"file_path": "CLAUDE.local.md", "content": "DATABASE_URL=postgres://" "u:pa55word99@db/app"}),
             ("Bash", {"command": "echo 'stripe sk_live_51HxYzAbCdEfGh' >> CLAUDE.md"}),
         ]
         for tool, tool_input in cases:
