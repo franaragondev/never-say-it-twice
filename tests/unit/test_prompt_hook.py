@@ -30,10 +30,10 @@ class PromptHookTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def hook(self, prompt, claude=None, env=None):
+    def hook(self, prompt, claude=None, env=None, transcript=None):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "abc12345xyz",
-                                               "prompt": prompt}),
+                                               "prompt": prompt, "transcript_path": transcript}),
                              capture_output=True, text=True,
                              env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub,
                                       TMPDIR=self.tmp.name, **(env or {})))
@@ -61,7 +61,11 @@ class PromptHookTest(unittest.TestCase):
         with open(self.stub, "w") as f:
             f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [], 'broken': "
                     "[{'rule': 'r1', 'how': 'edited generated/prices.json'}]}}))\n" % sys.executable)
-        out = self.hook("No! I told you not to touch generated/. Again?")
+        transcript = os.path.join(self.tmp.name, "t.jsonl")  # the session did write there
+        with open(transcript, "w") as f:
+            f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": {
+                "file_path": os.path.join(self.p, "generated", "prices.json")}}]}}) + "\n")
+        out = self.hook("No! I told you not to touch generated/. Again?", transcript=transcript)
         self.assertIn('r1 "Never edit generated/." was broken (you corrected it: edited generated/prices.json, 1× now)'
                       ' -> now remind', out["systemMessage"])
         self.assertEqual(self.ledger()["rules"][0]["level"], "remind")
