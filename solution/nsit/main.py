@@ -181,16 +181,19 @@ def pre_tool_use(hook):
         return notify.hook_output("PreToolUse", ended, data)
     if decision == "deny":
         seen = notify.line(("blocked",) + hits[0], data) if hits else message.split(". To end")[0]
-        if hits:  # shown on the rule's line ("blocked 2×, last ..."): a reader sees it working
-            with store.update(project) as data:
-                r = store.find(data, hits[0][0]["id"])
+
+        def count():  # shown on the rule's line ("blocked 2×, last ..."): a reader sees it working
+            with store.update(project) as d:
+                r = store.find(d, hits[0][0]["id"])
                 if r is not None:
                     r["blocked"] = r.get("blocked", 0) + 1
                     r["last_blocked"] = store.today()
-                    render.sync(project, data, session)
+                    render.sync(project, d, session)
+        # main prints the deny first, then counts: a failure there is traced and never cancels it
         return {"systemMessage": seen,
                 "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": message}}
+                                       "permissionDecisionReason": message},
+                AFTER: count if hits else None}
     moments = block.moments(data, tool, tool_input)
     if not hits:
         return notify.hook_output("PreToolUse", [], data, "\n".join(moments)) if moments else None
@@ -248,6 +251,9 @@ HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": user_prompt_submi
             "Stop": stop}
 
 
+AFTER = "_after"  # a handler's bookkeeping, run once its answer is out
+
+
 class _Late(Exception):
     """Raised by the alarm just before Claude Code would kill this hook."""
 
@@ -263,6 +269,13 @@ def _budget(event):
         return 0
 
 
+def _crash_log():
+    if os.environ.get("NSIT_DEBUG_LOG"):  # e2e only: say what broke instead of hiding it
+        import traceback
+        with open(os.environ["NSIT_DEBUG_LOG"], "a", encoding="utf-8") as f:
+            f.write("CRASH " + traceback.format_exc().replace("\n", "\n  ") + "\n")
+
+
 def main():
     from nsit import trace
     start = time.time()
@@ -275,15 +288,17 @@ def main():
         return 0
     debug_log(event)
     handler = HANDLERS.get(event)
-    result, out = "silent", None
+    result, out, after = "silent", None, None
     budget = _budget(event)
-    if budget and hasattr(signal, "SIGALRM"):
+    alarm = budget and hasattr(signal, "SIGALRM")
+    if alarm:
         def late(*_):
             raise _Late()
         signal.signal(signal.SIGALRM, late)
         signal.alarm(budget)
     try:
         out = handler(data) if handler else None
+        after = out.pop(AFTER, None) if isinstance(out, dict) else None
         result = trace.outcome(event, out)
     except _Late:
         result, out = "failed-open", None
@@ -291,20 +306,23 @@ def main():
     except Exception as e:  # fail open, see module docstring
         result, out = "failed-open", None
         trace.note("exception: " + type(e).__name__)
-        if os.environ.get("NSIT_DEBUG_LOG"):  # e2e only: say what broke instead of hiding it
-            import traceback
-            with open(os.environ["NSIT_DEBUG_LOG"], "a", encoding="utf-8") as f:
-                f.write("CRASH " + traceback.format_exc().replace("\n", "\n  ") + "\n")
-    finally:
-        if budget and hasattr(signal, "SIGALRM"):
-            signal.alarm(0)
+        _crash_log()
+    if out:  # printing nothing means "no opinion"
+        sys.stdout.write(json.dumps(out))
+        sys.stdout.flush()
+    if after:
+        try:
+            after()
+        except (Exception, _Late) as e:
+            trace.note("bookkeeping: " + type(e).__name__)
+            _crash_log()
+    if alarm:
+        signal.alarm(0)
     if handler:
         try:
             trace.write(project_dir(data), data.get("session_id"), event, result, int((time.time() - start) * 1000))
         except Exception:
             pass
-    if out:  # printing nothing means "no opinion"
-        sys.stdout.write(json.dumps(out))
     return 0
 
 

@@ -66,6 +66,11 @@ def load(project):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict) and isinstance(data.get("rules"), list):
+            good = [r for r in data["rules"] if _wellformed(r)]
+            bad = [r for r in data["rules"] if not _wellformed(r)]
+            data["rules"] = [_filled(r) for r in good]
+            if bad:  # skipped, never a crash; written back as they were (save)
+                data["_malformed"] = bad
             return data
     except FileNotFoundError:
         return empty()
@@ -73,6 +78,41 @@ def load(project):
         pass
     os.replace(path, "%s.broken-%d" % (path, int(time.time())))
     return empty()
+
+
+def _strs(x):
+    return isinstance(x, list) and all(isinstance(i, str) for i in x)
+
+
+def _wellformed(r):
+    """Can the hooks read this rule without guessing? Anything else is skipped and kept as it is."""
+    if not (isinstance(r, dict) and isinstance(r.get("id"), str) and re.match(r"^r\d+$", r["id"])
+            and isinstance(r.get("text"), str) and r["text"].strip() and isinstance(r.get("status"), str)):
+        return False
+    if r.get("level", "advise") not in LEVELS:
+        return False
+    for f in ("why", "by", "date", "session", "source"):
+        if f in r and not isinstance(r[f], str):
+            return False
+    for f in ("where", "block"):
+        v = r.get(f)
+        if v is not None and not (isinstance(v, dict) and all(_strs(v.get(k, [])) for k in ("paths", "commands"))):
+            return False
+    u = r.get("until")
+    return u is None or isinstance(u, dict) and all(isinstance(u.get(k, ""), str) for k in ("kind", "value", "text"))
+
+
+def _filled(r):
+    """The fields every reader expects, filled when a hand-made ledger left them out."""
+    for f in ("where", "block"):
+        r[f] = r.get(f) or {}
+        for k in ("paths", "commands"):
+            r[f].setdefault(k, [])
+    r.setdefault("until", {"kind": "never", "value": "", "text": ""})
+    r.setdefault("level", "advise")
+    for f in ("why", "by"):
+        r.setdefault(f, "")
+    return r
 
 
 def save(project, data):
@@ -87,7 +127,9 @@ def save(project, data):
     if not os.path.exists(ignore):
         with open(ignore, "w", encoding="utf-8") as f:
             f.write(".lock\n*.tmp\n*.broken-*\n")
-    data = dict({"_note": NOTE}, **{k: v for k, v in data.items() if k != "_note"})
+    bad = data.get("_malformed") or []
+    data = dict({"_note": NOTE}, **{k: v for k, v in data.items() if k not in ("_note", "_malformed")})
+    data["rules"] = list(data["rules"]) + list(bad)
     fsutil.write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -139,7 +181,8 @@ def find(data, rule_id):
 
 
 def _next_id(data):
-    nums = [int(r["id"][1:]) for r in data["rules"] if re.match(r"^r\d+$", r.get("id", ""))]
+    ids = [r.get("id") for r in data["rules"] + (data.get("_malformed") or []) if isinstance(r, dict)]
+    nums = [int(i[1:]) for i in ids if isinstance(i, str) and re.match(r"^r\d+$", i)]  # never reused
     return "r%d" % (max(nums, default=0) + 1)
 
 
