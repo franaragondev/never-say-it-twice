@@ -333,8 +333,8 @@ def stop(hook):
                 new = store.add(data, r, None, project)
                 events.append(("added", new))
             if line_no:  # their line said to use what just failed: same safeguards as a remark (retire_line checks)
-                rec = claudemd.retire_line(project, data, line_no, line, "a failure showed it is wrong: %s"
-                                           % new["why"].split(" (learned:")[0], new)
+                rec = claudemd.replace_line(project, data, line_no, line, "a failure showed it is wrong: %s"
+                                            % new["why"].split(" (learned:")[0], new)
                 if rec:
                     events.append(("retired", rec))
         if events:

@@ -419,7 +419,7 @@ def _old_commands(raw, text):
 
 
 def keep(project, data, rules, seen, session="", date=None):
-    """Add checked rules to the ledger; drop the person's lines they replace. Returns events.
+    """Add checked rules to the ledger; one that replaces a line of theirs is written in its place. Returns events.
     A rule that replaces one of their lines never reaches less than that line did: it stays
     project-wide (rendered in CLAUDE.md). Telling "in api/" as scope from "in paginas/img/" as
     content isn't reliable, so a folder in the remark stays in the rule's text, not its scope."""
@@ -433,8 +433,8 @@ def keep(project, data, rules, seen, session="", date=None):
         new = store.add(data, rule, date, project)
         events.append(("added", new))
         if line_no and line_no in seen:
-            rec = claudemd.retire_line(project, data, line_no, seen[line_no],
-                                       "contradicted or repeated by %s" % new["id"], new, date=date)
+            rec = claudemd.replace_line(project, data, line_no, seen[line_no],
+                                        "contradicted or repeated by %s" % new["id"], new, date=date)
             if rec:
                 events.append(("retired", rec))
     return events
