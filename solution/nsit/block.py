@@ -32,7 +32,8 @@ from nsit import bulk as reach_of, redact, render, store
 CLIMB = {"advise": ("remind", 1), "remind": ("deny", 2)}
 EDITORS = {"mv", "cp", "rm", "ln", "truncate", "dd", "patch", "install", "chmod", "touch", "tee", "ed", "ex",
            "rsync", "unlink", "shred"}
-IN_PLACE = {"sed": r"^(-[a-zA-Z]*i|--in-place)", "perl": r"^-[a-zA-Z]*i", "ruby": r"^-[a-zA-Z]*i"}
+IN_PLACE = {"sed": r"^(-[a-zA-Z]*i|--in-place)", "perl": r"^-[a-zA-Z0-9]*i", "ruby": r"^-[a-zA-Z]*i"}
+IN_PLACE["gsed"] = IN_PLACE["sed"]  # GNU sed on macOS
 GIT_WRITES = {"checkout", "restore", "reset", "apply", "mv", "rm", "stash", "am", "cherry-pick", "revert",
               "merge", "pull"}
 SCRIPTS = {"python", "python3", "node", "ruby", "perl", "php", "bash", "sh", "zsh", "deno", "bun"}
@@ -94,23 +95,55 @@ def _segments(command):
     """The simple commands in a shell line, as word lists: `a && b | c; d` -> [a], [b], [c], [d].
     A heredoc fed to a shell is read as shell; to python, node... as an inline script; to anything else
     (cat > file) as data, not commands."""
-    segs, lines, i = [], command.split("\n"), 0
-    while i < len(lines):
-        line, i = lines[i], i + 1
+    segs, pos = [], 0
+    while pos < len(command):
+        line, pos = _logical(command, pos)
         before = len(segs)
         _split_line(line, segs)
         seg = next((x for x in segs[before:] if "<<" in x), None)  # a bare << token: not a shift inside quotes
         doc = re.search(r"(?<!<)<<-?\s*(['\"]?)([\w.-]+)\1", line) if seg else None
-        end = next((j for j in range(i, len(lines)) if lines[j].strip() == doc.group(2)), None) if doc else None
+        lines = command[pos:].split("\n") if doc else []  # a heredoc's body is raw lines, quotes and all
+        end = next((j for j, l in enumerate(lines) if l.strip() == doc.group(2)), None) if doc else None
         if end is not None:  # without its end line it isn't a heredoc we can read: read every line as a command
-            body, rest = lines[i:end], end + 1
             verb = _program(seg)[0] if seg else ""
             if verb in ("bash", "sh", "zsh"):
                 continue  # its lines are commands: read them as such
             if verb in SCRIPTS and seg is not None:
-                seg.append(HEREDOC + "\n".join(body))
-            i = rest
+                seg.append(HEREDOC + "\n".join(lines[:end]))
+            pos += len("\n".join(lines[:end + 1])) + 1
     return [x for x in segs if x]
+
+
+def _logical(command, pos):
+    """(one shell line from pos, where the next starts). A newline inside quotes stays in the line (a multi-line sed or
+    perl script), a backslash-newline joins the next line, an unquoted # starts a comment. Quotes that never close:
+    the physical line, as before."""
+    out, quote, i = [], None, pos
+    while i < len(command):
+        c = command[i]
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c == "\\" and i + 1 < len(command):
+            if command[i + 1] != "\n":
+                out.append(command[i:i + 2])
+            i += 2
+            continue
+        elif quote == '"':
+            quote = None if c == '"' else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "\n":
+            return "".join(out), i + 1
+        elif c == "#" and (not out or out[-1][-1:] in " \t;&|("):
+            while i < len(command) and command[i] != "\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    if quote is None:
+        return "".join(out), len(command)
+    end = command.find("\n", pos)
+    return (command[pos:], len(command)) if end < 0 else (command[pos:end], end + 1)
 
 
 def _split_line(line, segs):
