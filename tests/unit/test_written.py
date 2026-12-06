@@ -11,7 +11,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import block, store  # noqa: E402
+from nsit import block, store, written  # noqa: E402
 
 MINE = "# Tiny Shop\n- Never edit files in generated/: they are built from src/.\n- Be kind in reviews.\n"
 LINE = "- Never edit files in generated/: they are built from src/."
@@ -83,6 +83,16 @@ class WrittenTest(unittest.TestCase):
         self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
         self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
+
+    def test_who_and_when_come_from_the_file_a_symlinked_claude_md_points_to(self):
+        os.rename(os.path.join(self.p, "CLAUDE.md"), os.path.join(self.p, "AGENTS.md"))
+        os.symlink("AGENTS.md", os.path.join(self.p, "CLAUDE.md"))
+        self.git("add", "-A")
+        subprocess.run(["git", "-c", "user.name=Ravi", "-c", "user.email=r@example.invalid", "-c", "commit.gpgsign=false",
+                        "-C", self.p, "commit", "-qm", "agents", "--date", "2026-03-04T10:00:00Z"],
+                       check=True, capture_output=True, env=dict(os.environ, GIT_COMMITTER_DATE="2026-03-04T10:00:00Z"))
+        by, when, commit = written._blame(self.p, 2)
+        self.assertEqual((by, when, len(commit)), ("Ravi", "2026-03-04", 7))  # AGENTS.md's history, not a fallback
 
     def test_an_explicit_prohibition_denies_from_the_first_try(self):
         self.answer_with({"lines": [dict(ANSWER["lines"][0], prohibits=True)]})

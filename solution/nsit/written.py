@@ -98,10 +98,14 @@ def due(project, data):
 
 
 def _blame(project, number):
-    """(author, YYYY-MM-DD, short commit) of a CLAUDE.md line from git blame, or ("", "", "")."""
+    """(author, YYYY-MM-DD, short commit) of a CLAUDE.md line from git blame, or ("", "", ""). A CLAUDE.md that
+    is a symlink (to AGENTS.md, say) is blamed in the file it points to: the symlink itself has one line."""
+    name = os.path.relpath(os.path.realpath(os.path.join(project, "CLAUDE.md")), os.path.realpath(project))
+    if name.startswith(".."):
+        return "", "", ""  # a symlink out of the project: not its history
     try:
         out = subprocess.run(["git", "-C", project, "blame", "-L", "%d,%d" % (number, number), "--porcelain",
-                              "--", "CLAUDE.md"], capture_output=True, text=True, timeout=5).stdout
+                              "--", name], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return "", "", ""
     author = re.search(r"^author (.+)$", out, re.M)
