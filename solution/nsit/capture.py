@@ -84,7 +84,8 @@ For each rule:
   Empty when it can't be checked by a path or a command.
   covers_all: true only when those paths or commands are exactly what it forbids (the whole file, folder or command);
   false when it forbids only part of a file (a section, a function, the column order, some lines), so blocking
-  every edit of that path would also stop changes the person allows. A forbidden command is always all of it.
+  every edit of that path would also stop changes the person allows. A forbidden command is always all of it, and so
+  is "don't edit X by hand": every edit you make is by hand.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "".
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
 Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it, never
@@ -340,6 +341,10 @@ def until_words(text):
     return text
 
 
+# "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
+BY_HAND = re.compile(r"(?i)\bby hand\b|\bmanually\b|\bhand[- ]edit|\ba mano\b|\bmanualmente\b")
+
+
 def checked(raw, data, git_user=""):
     """One model answer as a rule for store.add, or None when it doesn't hold up."""
     if not isinstance(raw, dict):
@@ -362,7 +367,8 @@ def checked(raw, data, git_user=""):
     # part of a file, so editing the file is the moment to remind, never a block (an over-block is worse
     # than a miss). Unsure counts as part. The file may come only as where it applies: still the moment.
     # Only content inside a file can be "part": a prohibited command is always whole (`pip install` denies).
-    part = raw.get("prohibits") is True and raw.get("covers_all") is not True and not block_cmds
+    part = raw.get("prohibits") is True and raw.get("covers_all") is not True and not block_cmds and \
+        not BY_HAND.search(text)
     if part and not (block_paths or block_cmds):
         block_paths = paths
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds)
