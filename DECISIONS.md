@@ -65,10 +65,12 @@ When CLAUDE.md changes (hash), the extractor picks lines a path or command can c
 commit, date from git blame) and enforced like ours. **Why:** a written rule the agent kept breaking could never block.
 **Considered:** moving their lines into our block; asking every session.
 
-## 2026-12-04 (rev. 12-05) · Their lines change only one at a time, named and verified: contradicted, repeated, stale
+## 2026-12-04 (rev. 12-06) · Their lines change only one at a time, named and verified: contradicted, repeated, stale
 A remark or a lesson names a line number; code checks it's the line shown and shares its subject, then it goes to history
-with why. A replacement stays project-wide; "instead of Y" watches Y. **Why:** `pnpm test` beside their `npm test` is
-the contradiction scored against. **Considered:** never touching their lines; matching quotes; narrowing scope.
+with why. A replacement is written in its place (their section and bullet, `<!-- nsit:rN -->` at the end), kept current,
+guarded, hand edits taken in; their line comes back if it ends. It stays project-wide; "instead of Y" watches Y.
+**Why:** `pnpm test` beside their `npm test` is the contradiction scored against; a reader of their "Quality gates" must
+still see how tests run. **Considered:** never touching their lines; matching quotes; narrowing scope; our block at the end.
 
 ## 2026-12-04 (rev. 12-06) · Stale means proven gone: git for paths, package.json scripts, Makefile targets
 No model: a path is gone only if git shows it deleted or renamed, committed or not (names commit and day); a glob

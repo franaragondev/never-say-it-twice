@@ -278,7 +278,7 @@ class ExtractTest(unittest.TestCase):
         events = capture.keep(self.p, data, rules, seen, "abcd1234", "2026-12-05")
         self.assertEqual([e[0] for e in events], ["added", "retired"])
         with open(os.path.join(self.p, "CLAUDE.md")) as f:
-            self.assertEqual(f.read(), "# Shop\n")
+            self.assertEqual(f.read(), "# Shop\n- Run tests with `pnpm test`. <!-- nsit:r1 -->\n")  # in its place
         self.assertEqual(data["rules"][0]["session"], "abcd1234")
 
     def replace_npm(self, **extra):

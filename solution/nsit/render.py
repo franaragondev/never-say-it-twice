@@ -206,6 +206,37 @@ def _claude_md(project, rules, changed, seen, old, folders=False, pointers=()):
     _write(path, new, changed)
 
 
+def _in_place(project, data, changed, seen):
+    """Rules written in place of a line of theirs: kept current where they are, recorded for hand edits; a rule that
+    ended gives the line back as they wrote it."""
+    path = os.path.join(project, "CLAUDE.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return
+    dirty = False
+    for r in data["rules"]:
+        inl = r.get("inline")
+        if not inl:
+            continue
+        i, _ = claudemd.inline_line(project, r["id"])
+        if r["status"] != "active":
+            if i is not None:
+                lines[i], dirty = inl["was"], True
+            del r["inline"]
+            continue
+        if i is None:
+            continue
+        want = inl["prefix"] + line(r)[2:] + claudemd.marker(r["id"])
+        if lines[i] != want:
+            lines[i], dirty = want, True
+        seen["CLAUDE.md#" + r["id"]] = {"hash": handedits.digest(claudemd.inline_body(want, inl["prefix"])),
+                                        "ids": [r["id"]], "paths": []}
+    if dirty:
+        _write(path, "\n".join(lines), changed)
+
+
 def _rules_dir(project, rules, changed, seen):
     folder = os.path.join(project, ".claude", "rules")
     groups = {}
@@ -237,6 +268,9 @@ def _rules_dir(project, rules, changed, seen):
 
 def _place(project, rule, files):
     """The one file where a reader finds an active rule."""
+    if rule.get("inline"):
+        i, _ = claudemd.inline_line(project, rule["id"])
+        return "CLAUDE.md%s (in place of your line)" % (" L%d" % (i + 1) if i is not None else "")
     if rule.get("origin"):
         n = next((i for i, t in claudemd.user_lines(project) if t.strip() == rule["origin"]["line"]), None)
         return "CLAUDE.md%s (your own line, kept as you wrote it)" % (" L%d" % n if n else "")
@@ -287,7 +321,8 @@ def render(project, data):
         return []
     redact.scrub_tree(data, project)  # hand edits and records may have brought a secret in
     changed, seen = [], {}
-    act = [r for r in store.active(data) if not r.get("origin")]  # their own lines stay where they wrote them
+    _in_place(project, data, changed, seen)
+    act = [r for r in store.active(data) if not r.get("origin") and not r.get("inline")]  # theirs stay where they are
     folder = [r for r in act if r["where"]["paths"]]
     climbed = [r for r in store.active(data) if r.get("origin") and r["level"] == "deny" and r.get("deny_since")]
     _claude_md(project, [r for r in act if not r["where"]["paths"]], changed, seen,

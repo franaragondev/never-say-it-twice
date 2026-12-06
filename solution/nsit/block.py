@@ -27,7 +27,7 @@ import shlex
 import sys
 import unicodedata
 
-from nsit import bulk as reach_of, redact, render, store
+from nsit import bulk as reach_of, claudemd, redact, render, store
 
 CLIMB = {"advise": ("remind", 1), "remind": ("deny", 2)}
 EDITORS = {"mv", "cp", "rm", "ln", "truncate", "dd", "patch", "install", "chmod", "touch", "tee", "ed", "ex",
@@ -559,6 +559,10 @@ def _kept_files(project, data):
     for r in store.active(data):
         o = r.get("origin") or {}
         f = rel(project, o.get("file") or "CLAUDE.md")
+        if r.get("inline") and main:  # a rule of ours written in place of a line of theirs
+            _, held = claudemd.inline_line(project, r["id"])
+            if held:
+                out[main].append((r["id"], held.strip()))
         if f and o.get("line"):
             out.setdefault(f, []).extend((r["id"], l.strip()) for l in [o["line"]] + list(o.get("more") or []))
     return out

@@ -38,6 +38,9 @@ def line(event, data):
     kind = event[0]
     if kind == "retired":
         rec = event[1]
+        if rec.get("replaced_by"):  # written in its place: their section still says how
+            return 'nsit: %s now stands in place of your %s line "%s" (%s) -> old line kept in %s' % (
+                rec["replaced_by"], rec["file"], _short(rec["line"].lstrip("-*+ ")), _short(rec["reason"], 110), INDEX)
         return 'nsit: removed your %s line "%s" (%s) -> kept in %s' % (
             rec["file"], _short(rec["line"].lstrip("-*+ ")), _short(rec["reason"], 110), INDEX)
     if kind == "rewrote":

@@ -62,6 +62,13 @@ class NotifyTest(unittest.TestCase):
                          'nsit: removed your CLAUDE.md line "Run tests with `npm test`." (contradicted by r4) '
                          "-> kept in .claude/nsit/RULES.md")
 
+    def test_a_line_replaced_in_place_is_announced_as_such(self):
+        r = store.add(self.data, {"text": "Run tests with `pnpm test`.", "why": "we moved", "by": "Ana"})
+        rec = claudemd.replace_line(self.p, self.data, 1, "- Run tests with `npm test`.", "contradicted by %s" % r["id"], r)
+        self.assertEqual(notify.line(("retired", rec), self.data),
+                         'nsit: %s now stands in place of your CLAUDE.md line "Run tests with `npm test`." (contradicted '
+                         'by %s) -> old line kept in .claude/nsit/RULES.md' % (r["id"], r["id"]))
+
     def test_stale_changes_are_announced(self):
         rec = claudemd.rewrite_line(self.p, self.data, 1, "- Run tests with `npm test`.", "- Run tests with `pnpm test`.",
                                     "renamed")

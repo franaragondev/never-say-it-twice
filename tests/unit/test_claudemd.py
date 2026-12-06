@@ -51,6 +51,33 @@ class RetireLineTest(unittest.TestCase):
         self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — contradicted by r1",
                       self.read(os.path.join(".claude", "nsit", "RULES.md")))
 
+    def test_a_replaced_line_is_rewritten_in_place_and_comes_back_when_the_rule_ends(self):
+        from nsit import block
+        new = self.pnpm()
+        _, seen = claudemd.numbered(self.p)
+        rec = claudemd.replace_line(self.p, self.data, 4, seen[4], "contradicted by r1", new, date="2026-12-05")
+        self.assertEqual(rec["line"], NPM)
+        render.sync(self.p, self.data)
+        lines = self.read().split("\n")
+        self.assertEqual(lines[2:5], ["## Commands",  # its own section, its own place: no block at the bottom
+                                      "- Run tests with `pnpm test`. — why: we moved to pnpm · source: said by Ana, %s "
+                                      "· id: r1 <!-- nsit:r1 -->" % new["date"], "- Lint with `npm run lint`."])
+        self.assertNotIn(render.START, self.read())
+        index = self.read(os.path.join(".claude", "nsit", "RULES.md"))
+        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~", index)
+        self.assertIn("| r1 | advise | 0× | CLAUDE.md L4 (in place of your line) |", index)
+        self.assertNotIn("L4: - Run tests with `pnpm", claudemd.numbered(self.p)[0])  # ours: not one of their lines
+        self.write(self.read().replace("`pnpm test`.", "`pnpm test -r`."))  # the person edits it: taken in
+        render.sync(self.p, self.data)
+        self.assertEqual(store.find(self.data, "r1")["text"], "Run tests with `pnpm test -r`.")
+        self.assertTrue(self.read().split("\n")[3].endswith("· id: r1 <!-- nsit:r1 -->"))
+        self.assertEqual(block.check(self.p, self.data, "Edit", {"file_path": os.path.join(self.p, "CLAUDE.md"),
+                                                                 "old_string": "pnpm test -r", "new_string": "yarn"})[0],
+                         "deny")  # Claude can't reword it
+        store.end(self.data, "r1", "forgotten")
+        render.sync(self.p, self.data)
+        self.assertEqual(self.read(), MINE)  # their line is back
+
     def test_everything_else_stays_byte_for_byte(self):
         claudemd.retire_line(self.p, self.data, 4, NPM, "duplicate", self.pnpm())
         self.assertEqual(self.read(), MINE.replace(NPM + "\n", ""))
