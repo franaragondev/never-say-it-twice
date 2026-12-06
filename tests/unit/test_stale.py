@@ -186,6 +186,55 @@ class StaleTest(unittest.TestCase):
         stale.apply(self.p, self.data)
         self.assertEqual(r["status"], "active")
 
+    MAKE = ".PHONY: test lint\ntest:\n\tpytest\nlint:\n\truff .\nbuild: src/app.py\n\tpython -m build\n"
+
+    def test_a_make_target_that_is_gone_removes_the_line_with_why(self):
+        self.repo("# Tide\n- Lint with `make lint`.\n- Test with `make test`.\n- Make sure the docs build.\n",
+                  {"Makefile": self.MAKE})
+        self.write("Makefile", self.MAKE.replace("lint:\n\truff .\n", "").replace(" lint", ""))
+        sha = self.commit("drop ruff")
+        stale.apply(self.p, self.data)
+        render.sync(self.p, self.data)
+        self.assertEqual(self.read(), "# Tide\n- Test with `make test`.\n- Make sure the docs build.\n")
+        self.assertIn("`make lint` is no longer a target in the Makefile (removed in %s" % sha,
+                      self.read(".claude/nsit/RULES.md"))
+
+    def test_make_targets_we_cant_be_sure_of_are_left_alone(self):
+        for makefile, line in [(self.MAKE, "- Release with `make -C docs release`."),
+                               ("include common.mk\ntest:\n\tpytest\n", "- Lint with `make lint`."),
+                               ("%:\n\t./run $@\n", "- Lint with `make lint`."),
+                               ("$(TOOLS):\n\tgo build\n", "- Lint with `make lint`."),
+                               (self.MAKE, "- Build with `make build`, then `make`."),
+                               (self.MAKE, "- Run `make VERBOSE=1 test`.")]:
+            self.write("Makefile", makefile)
+            self.write("CLAUDE.md", line + "\n")
+            self.assertEqual(stale.check_lines(self.p, None), [], line)
+        os.remove(os.path.join(self.p, "Makefile"))
+        self.assertEqual(stale.check_lines(self.p, None), [])  # no Makefile, no proof
+
+    def test_a_package_manager_the_lockfile_contradicts_is_flagged_never_removed(self):
+        self.repo("- Install with `npm install`.\n- Lint with `npm run gone`.\n- Use `pnpm i`, never `npm i`.\n",
+                  {"package.json": PKG, "package-lock.json": "{}"})
+        os.remove(os.path.join(self.p, "package-lock.json"))
+        self.write("pnpm-lock.yaml", "lockfileVersion: 9\n")
+        sha = self.commit("move to pnpm")
+        plan = stale.check_lines(self.p, stale.history(self.p))
+        self.assertEqual([(a, n) for a, n, *_ in plan], [("flag", 1), ("flag", 2)])
+        self.assertIn("the lockfile is pnpm-lock.yaml: this project uses pnpm, not npm (package-lock.json was deleted "
+                      "in %s" % sha, plan[0][3])
+        before = self.read()
+        stale.apply(self.p, self.data)
+        self.assertEqual(self.read(), before)
+
+    def test_no_lockfile_or_two_kinds_say_nothing_about_the_manager(self):
+        self.write("CLAUDE.md", "- Install with `yarn install`.\n")
+        self.assertEqual(stale.check_lines(self.p, None), [])
+        self.write("package-lock.json", "{}")
+        self.write("pnpm-lock.yaml", "x")
+        self.assertEqual(stale.check_lines(self.p, None), [])
+        os.remove(os.path.join(self.p, "pnpm-lock.yaml"))
+        self.assertEqual(stale.check_lines(self.p, None)[0][0], "flag")
+
     def test_paths_in_skips_what_isnt_a_project_path(self):
         self.assertEqual(stale.paths_in("See https://x.io/a/b, /etc/hosts, ~/x/y, src/*.js, @scope/pkg, "
                                         "<dir>/x, ../up/x, v1.2 and `node ./scripts/b.mjs` or README.md."),

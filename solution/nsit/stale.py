@@ -10,7 +10,11 @@ And at two kinds of reference:
     a new untracked name). A path git never had (a build output, "and/or") is never called
     stale. Without git, paths are left alone. A glob rule follows the folder it lives in;
   - a package.json script, `npm run lint`, `pnpm run e2e`, `npm test`: gone if the project's
-    package.json has scripts and this one isn't among them.
+    package.json has scripts and this one isn't among them;
+  - a make target in code, `make lint`: gone if the Makefile defines every target plainly (no include,
+    no pattern or variable targets) and not this one. `make -C x`, `make VAR=1 t`, prose "make sure" aside;
+  - a package manager, `npm install`: contradicted when the project's one kind of lockfile is another
+    manager's and the line names none of that one. Only flagged: what to write instead is the person's call.
 
 What happens (each change goes to RULES.md history with why, and is announced in the session):
   - every gone reference was renamed and git knows to what -> the line is rewritten in place,
@@ -33,6 +37,12 @@ csv graphql gql proto tf ipynb""".split())
 GLOB = set("*?[]{}")
 SCRIPT_RUN = re.compile(r"\b(npm|pnpm|yarn|bun)\s+run(?:-script)?\s+([\w:.@/-]+)")
 SCRIPT_BARE = re.compile(r"\b(npm|pnpm|yarn|bun)\s+(test|start)\b")
+MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+MAKE_RUN = re.compile(r"(?:^|[;&|(]\s*)make((?:\s+-{1,2}[\w-]+(?:=\S+)?|\s+\w+=\S*)*)((?:\s+[A-Za-z0-9_][\w.-]*)+)")
+MAKE_TARGET = re.compile(r"^([^\s#:=][^:=#]*?)\s*::?(?!=)(.*)$")
+LOCKS = {"package-lock.json": "npm", "npm-shrinkwrap.json": "npm", "pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn",
+         "bun.lockb": "bun", "bun.lock": "bun"}
+MANAGER = re.compile(r"\b(npm|pnpm|yarn|bun)\s+(?:run|install|i|ci|add|remove|test|start|exec|dlx|x|build)\b")
 
 
 def _git(project, *args):
@@ -124,6 +134,67 @@ def _scripts(project):
     return scripts if isinstance(scripts, dict) else None
 
 
+def makes_in(line, code=False):
+    """(as written, target) for each make target the line runs, in backticks (or anywhere when it is code)."""
+    out = []
+    for span in ([line] if code else re.findall(r"`([^`]+)`", line)):
+        for m in MAKE_RUN.finditer(span.strip()):
+            if re.search(r"(?:^|\s)(?:-C|-f|--directory|--file|--makefile)\b", m.group(1)):
+                continue  # another folder's Makefile
+            out += [("make %s" % t, t) for t in m.group(2).split()]
+    return out
+
+
+def _targets(project):
+    """The Makefile's targets, or None when there is none or we can't be sure of them all."""
+    try:
+        name = next(n for n in MAKEFILES if n in os.listdir(project))  # the name as it is on disk
+        with open(os.path.join(project, name), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, StopIteration, UnicodeDecodeError):
+        return None
+    found = set()
+    for line in text.replace("\\\n", " ").splitlines():
+        if line.startswith("\t"):  # a recipe
+            continue
+        if re.match(r"^-?s?include\b", line):
+            return None  # targets from another file
+        m = MAKE_TARGET.match(line)
+        if not m:
+            continue
+        names = m.group(1).split()
+        if any("%" in n or "$" in n for n in names):
+            return None
+        found.update(names)
+        if names == [".PHONY"]:
+            found.update(m.group(2).split())
+    return found, name
+
+
+def make_state(project, written, target, targets):
+    if targets is None or target in targets[0]:
+        return None
+    when = (_git(project, "log", "-1", "--format=%h %as", "-S", "%s:" % target, "--", targets[1]) or "").split()
+    return "`%s` is no longer a target in the %s%s" % (
+        written, targets[1], " (removed in %s, %s)" % tuple(when) if len(when) == 2 else ""), None
+
+
+def _lock(project):
+    """(manager, lockfile) when the project has one kind of lockfile, else None."""
+    have = {f: m for f, m in LOCKS.items() if os.path.exists(os.path.join(project, f))}
+    return (next(iter(have.values())), next(iter(have))) if len(set(have.values())) == 1 else None
+
+
+def manager_state(project, line, lock, gone):
+    """Why the line's package manager is contradicted by the lockfile, or None."""
+    named = {m.group(1) for m in MANAGER.finditer(line)}
+    if lock is None or not named or lock[0] in named:
+        return None
+    old = sorted(f for f, m in LOCKS.items() if m in named and gone and f in gone)
+    when = " (%s was deleted in %s, %s)" % (old[0], gone[old[0]][0], gone[old[0]][1]) if old else ""
+    return "the lockfile is %s: this project uses %s, not %s%s" % (lock[1], lock[0], "/".join(sorted(named)), when)
+
+
 def path_state(project, path, gone):
     """None if the path is there (or we can't prove it went); else (why, new path or None)."""
     core = path.rstrip("/")
@@ -175,17 +246,19 @@ def check_lines(project, gone, rel="CLAUDE.md"):
     """What to do with each of the person's lines that points at something gone:
     [(action, number, text, reasons, new text or None)], action = remove | rewrite | flag."""
     lines = claudemd.user_lines(project, rel)
-    scripts = _scripts(project)
+    scripts, targets, lock = _scripts(project), _targets(project), _lock(project)
     fenced = _fenced(lines)
     plan = []
     for n, text in lines:
         refs = [(p, path_state(project, p, gone)) for p in paths_in(text)]
         refs += [(w, script_state(project, w, s, scripts)) for w, s in scripts_in(text)]
+        refs += [(w, make_state(project, w, t, targets)) for w, t in makes_in(text, n in fenced)]
         dead = [(r, st) for r, st in refs if st]
-        if not dead:
+        wrong = manager_state(project, text, lock, gone)
+        if not dead and not wrong:
             continue
-        reasons = "; ".join(st[0] for _, st in dead)
-        if n in fenced:
+        reasons = "; ".join([st[0] for _, st in dead] + ([wrong] if wrong else []))
+        if n in fenced or wrong:  # a contradicted manager: flagged, whatever else the line names
             plan.append(("flag", n, text, reasons, None))
         elif all(st[1] for _, st in dead):  # every gone path was renamed and git knows to what: live ones stay
             now = text
