@@ -103,27 +103,32 @@ def take_in(project, session, found, done, corrected, park=None):
 CATCH_UP = 15  # seconds a lift deny may spend reading this session's parked messages
 
 
-def catch_up(project, session):
-    """Before a deny that would lift a rule: read this session's parked messages once (the model was slow when
-    they were said; the person may have just changed their mind). The events, or [] when nothing was read."""
-    import time
+def read_parked(project, session, deadline, only_session=False):
+    """Read parked messages (the model was out of reach when they were said) until the deadline, oldest first, or
+    only this session's newest. The events, [("read",)] when read with nothing to keep, [] when none was read."""
     from nsit import capture, store
     data = store.load(project)
-    mine = [p for p in capture.fresh_pending(data) if p.get("session") == session]
-    if not session or not mine:
-        return []
-    deadline, found, done, corrected = time.time() + CATCH_UP, [], [], []
-    for p in mine[-capture.PENDING_PER_CALL:]:
+    parked = capture.fresh_pending(data)
+    if only_session:
+        parked = [p for p in parked if session and p.get("session") == session][-capture.PENDING_PER_CALL:]
+    found, done, corrected = [], [], []
+    for p in parked:
         rules, seen, late = capture.extract_all(project, p, data, deadline)
         if rules is None:
             break
         done.append(p)
         corrected += late
         if rules:
-            found.append((rules, seen, session, p.get("date")))
+            found.append((rules, seen, p.get("session", ""), p.get("date")))
     if not done:
         return []
     return take_in(project, session, found, done, corrected)[0] or [("read",)]
+
+
+def catch_up(project, session):
+    """Before a deny that would lift a rule: read this session's parked messages once (the model was slow when
+    they were said; the person may have just changed their mind)."""
+    return read_parked(project, session, time.time() + CATCH_UP, only_session=True)
 
 
 def user_prompt_submit(hook):
@@ -136,19 +141,11 @@ def user_prompt_submit(hook):
     if not ask and not pending and not current.get("pending"):
         return None
     found, failed, done, corrected = [], False, [], []
-    if ask:
-        rules, seen, corrected = capture.extract_all(project, hook, current)
+    if ask:  # this prompt only, inside one budget: parked ones are read at Stop (or before a lift deny)
+        rules, seen, corrected = capture.extract_all(project, hook, current, time.time() + capture.BUDGET)
         failed = rules is None
         if rules:
             found.append((rules, seen, session, None))
-    for p in [] if failed else pending[:capture.PENDING_PER_CALL]:
-        rules, seen, late = capture.extract_all(project, p, current)
-        if rules is None:
-            break
-        done.append(p)
-        corrected += late
-        if rules:
-            found.append((rules, seen, p.get("session", ""), p.get("date")))
     stale = len(current.get("pending") or []) != len(pending)
     if not (found or failed or done or stale or corrected):
         return None
@@ -225,12 +222,16 @@ def stop(hook):
     from nsit import capture, learn, notify, render, store
     if hook.get("stop_hook_active"):
         return None
+    start = time.time()
     project = project_dir(hook)
-    rules = learn.look(project, hook)
-    if not rules:
-        return None
     session = (hook.get("session_id") or "")[:8]
-    events = []
+    rules = learn.look(project, hook)
+    parked = []  # what was said while the model was out of reach: read now, after the turn, with the time left
+    if capture.fresh_pending(store.load(project)):
+        parked = [e for e in read_parked(project, session, start + capture.BUDGET) if e[0] != "read"]
+    if not rules:
+        return notify.hook_output("Stop", parked, store.load(project)) if parked else None
+    events = parked
     from nsit import claudemd
     with store.update(project) as data:
         for r in rules:
