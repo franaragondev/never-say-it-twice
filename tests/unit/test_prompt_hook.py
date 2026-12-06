@@ -161,6 +161,8 @@ class PromptHookTest(unittest.TestCase):
                       why="The user stated it as a standing requirement for that folder")
         with open(self.stub, "w") as f:
             f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [%r]}}))\n" % (sys.executable, filler))
+        os.makedirs(os.path.join(self.p, "docs", "user", "stated", "standing"))  # file names are not what they said
+        open(os.path.join(self.p, "docs", "user", "stated", "standing", "requirement.md"), "w").close()
         self.hook("tests under api/ must never hit the network, mock fetch there")
         r = self.ledger()["rules"][0]
         self.assertEqual(r["why"], "")
