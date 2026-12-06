@@ -96,10 +96,11 @@ next hook (a big file took 25 s). **Considered:** a probe call each session (cos
 only our plugin; checks files. An outside model judges what was kept. **Why:** our own setup would flatter us.
 **Considered:** manual clicking; `claude plugin eval` (one session).
 
-## 2026-12-05 · We fail open, so every hook call leaves one trace line
+## 2026-12-05 (rev. 12-06) · We fail open, so every hook call leaves one trace line
 `.claude/nsit/trace.log` (git-ignored, 64 KB cap): time, session, event, outcome, ms, and a fixed word when we failed
-open (no python, timeout, model timeout, exception class). A hook stops itself 2 s before its timeout to log it.
-**Why:** a run that never reached capture left nothing to see. **Considered:** stderr (unseen); prompt text (privacy).
+open (no python, timeout, model timeout, exception class). A hook stops itself 2 s before its timeout to log it. Never
+in a project we haven't written to. **Why:** a run that never reached capture left nothing to see. **Considered:**
+stderr (unseen); prompt text (privacy); a trace folder in a clean project (an untracked `.claude/` in their status).
 
 ## 2026-12-05 (rev. 12-06) · A soft rule comes with the prompt; only a deny stops a command
 PreToolUse context reaches the model (4/4, CLI 2.1.337) but with the tool's result, after the command ran; haiku acted

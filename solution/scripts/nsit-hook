@@ -17,10 +17,9 @@ input="$(cat)"
 # trace_no_python: the one trace line python can't write (see nsit/trace.py), event and session id only.
 trace_no_python() {
   local dir="${CLAUDE_PROJECT_DIR:-}/.claude/nsit" ev sid
-  [ -n "${CLAUDE_PROJECT_DIR:-}" ] && [ -d "$CLAUDE_PROJECT_DIR" ] || return 0
+  [ -d "$dir" ] || return 0  # a project we never wrote to stays untouched (the session is told nsit is off)
   ev="$(printf '%s' "$input" | sed -n 's/.*"hook_event_name"[[:space:]]*:[[:space:]]*"\([A-Za-z]*\)".*/\1/p' | head -1)"
   sid="$(printf '%s' "$input" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9]\{0,8\}\).*/\1/p' | head -1)"
-  mkdir -p "$dir" 2>/dev/null || return 0
   grep -qx 'trace.log' "$dir/.gitignore" 2>/dev/null || echo trace.log >>"$dir/.gitignore"
   if [ -f "$dir/trace.log" ] && [ "$(wc -c <"$dir/trace.log")" -gt 65000 ]; then
     tail -c 32000 "$dir/trace.log" | sed 1d >"$dir/trace.log.tmp" && mv "$dir/trace.log.tmp" "$dir/trace.log"
