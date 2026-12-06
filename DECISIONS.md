@@ -96,3 +96,8 @@ only our plugin; checks files. An outside model judges what was kept. **Why:** o
 `.claude/nsit/trace.log` (git-ignored, 64 KB cap): time, session, event, outcome, ms, and a fixed word when we failed
 open (no python, timeout, model timeout, exception class). A hook stops itself 2 s before its timeout to log it.
 **Why:** a run that never reached capture left nothing to see. **Considered:** stderr (unseen); prompt text (privacy).
+
+## 2026-12-05 · A reminder before a command is heard, not obeyed; only a deny stops it
+Measured on CLI 2.1.337 (`moment-context`): PreToolUse context reaches the model 4/4, but with the tool's result, after
+the command ran; haiku acted on it 2/3 (once: "came back inside the command output rather than from you"), sonnet 1/1.
+So nothing that must hold rests on it: what must not happen is a deny. We register no PostToolUse hook.
