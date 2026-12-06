@@ -51,6 +51,7 @@ SCHEMA = {
 
 
 # The line itself must say no: haiku's "prohibits" alone never turns a preference into a block.
+EDIT = re.compile(r"(?i)\b(edit|touch|chang|modif|writ|delet|renam|mov)\w*")
 NEGATION = re.compile(r"(?i)\b(never|don'?t|do not|must not|no|not|nunca|jamás|prohibido)\b")
 
 
@@ -174,6 +175,10 @@ def reconcile(project, data, answer, seen, session="", date=None):
             if n is None or seen[n].lstrip().startswith("#") or not _names(item, (whole.get(n) or (seen[n],))[0]):
                 continue
         full, more = whole[n] if n in whole and whole[n][0].startswith(seen[n].strip()) else (seen[n].strip(), [])
+        verb = EDIT.search(full)
+        if verb and item.get("prohibits") is True and NEGATION.search(full) and not item.get("block_paths") and \
+                not item.get("block_commands"):  # "never edit generated/": the folder it names, if it exists
+            item = dict(item, block_paths=capture.named_paths(project, full[verb.end():])[:1])
         spec = capture.checked(dict(item, text=re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", full).strip(), why="", by="",
                                     paths=item.get("block_paths"), commands=[], prohibits=True,
                                     replaces_rule="", replaces_line=0), data)

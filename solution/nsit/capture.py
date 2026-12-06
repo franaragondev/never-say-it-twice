@@ -522,10 +522,37 @@ def extract_all(project, hook, data, deadline=None):
         if again is not None:
             rules, _ = _grounded(again["rules"], data, user, seen, said, data_text, spoken)
     for r in rules or []:
+        where = r.setdefault("where", {})
+        if not where.get("paths") and not r["block"].get("paths") and not r["block"].get("commands"):
+            where["paths"] = named_paths(project, r["text"], place=True)  # its text names a folder or file: scope is no luck
         r["block"]["paths"] = [_with_siblings(project, x) for x in r["block"].get("paths") or []]
         if r["block"]["paths"] and r.get("where", {}).get("paths"):
             r["where"]["paths"] = [_with_siblings(project, x) for x in r["where"]["paths"]]
     return rules, seen, done(project, broken_rules(answer.get("broken"), data), hook.get("transcript_path"))
+
+
+PATHISH = re.compile(r"((?:[\w.@-]+/)+[\w.@-]*|[\w@-]+\.[A-Za-z0-9]{1,5})")
+
+
+PLACE = re.compile(r"(?i)\b(in|under|inside|within|for|on|to|en|bajo|dentro de)\s+(the\s+|el\s+|la\s+)?`?$")
+
+
+def named_paths(project, text, place=False):
+    """The project folders ("api/v1/**") and files the text names that exist, in order. Never outside the project.
+    place: only those named as where it applies ("under api/v1/", "in pages/"), not in passing ("see package.json")."""
+    out, text = [], str(text or "")
+    for m in PATHISH.finditer(text):
+        t = m.group(1)
+        if place and not PLACE.search(text[max(0, m.start() - 20):m.start()]):
+            continue
+        if t.startswith("/") or ".." in t.split("/") or t.startswith("."):
+            continue
+        full = os.path.join(project, t)
+        if os.path.isdir(full) and "/" in t:
+            out.append(t.rstrip("/") + "/**")
+        elif os.path.isfile(full):
+            out.append(t)
+    return list(dict.fromkeys(out))
 
 
 def _with_siblings(project, path):
