@@ -77,6 +77,13 @@ class CannotLiftTest(unittest.TestCase):
                 self.assertIn("`/nsit:forget %s`" % rid, message, ti)
             self.assertNotIn("/nsit:forget %s`" % self.data["rules"][1]["id"], message, ti)  # only the rules it ends
 
+    def test_the_deny_says_what_each_rule_it_would_lift_is(self):
+        tracked = self.data["rules"][2]["id"]
+        for tool, ti in [("Bash", {"command": "sed -i '' 's/standard/stdlib/g' CLAUDE.md"}),
+                         ("Edit", {"file_path": "CLAUDE.md", "old_string": THEIRS, "new_string": "- Any is fine."})]:
+            message = self.decide(tool, ti)[1]
+            self.assertIn('%s is "Never add a dependency outside the standard library."' % tracked, message, tool)
+
     def test_their_other_lines_and_new_lines_can_still_be_edited(self):
         for tool, ti in [
             ("Edit", {"file_path": "CLAUDE.md", "old_string": "- Use tabs.", "new_string": "- Use tabs, width 4."}),
