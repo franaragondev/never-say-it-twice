@@ -247,6 +247,16 @@ class WrittenTest(unittest.TestCase):
         self.assertIsNone(self.hook())
         self.assertEqual(block.check(self.p, store.load(self.p), "Edit", {"file_path": "x"}), (None, "", []))
 
+    def test_a_heading_is_never_a_rule_the_line_under_it_is_when_it_names_the_pattern(self):
+        self.write("CLAUDE.md", "# Tiny Shop\n\n## Dev\n\nThe server talks to the live data,\nso never run `make serve` "
+                                "here.\n\n## Style\n\nBe kind.\n")
+        serve = dict(ANSWER["lines"][0], block_paths=[], block_commands=["^make serve"], prohibits=True, why="")
+        self.answer_with({"lines": [dict(serve, line=3), dict(serve, line=8, block_commands=["^make lint"])]})
+        self.hook()
+        rules = store.load(self.p)["rules"]
+        self.assertEqual([(r["text"], r["origin"]["line"]) for r in rules],
+                         [("The server talks to the live data, so never run `make serve` here.",
+                           "The server talks to the live data,")])  # "## Style" / "Be kind." name no make lint
 
 if __name__ == "__main__":
     unittest.main()

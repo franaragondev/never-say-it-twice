@@ -150,6 +150,14 @@ def number_of(project, rule):
     return None
 
 
+def _names(item, line):
+    """Does the line itself name one of the patterns the model gave for it (a path's or a command's words)?"""
+    words = re.findall(r"[a-z0-9]{3,}", line.lower())
+    pats = list(item.get("block_paths") or []) + list(item.get("block_commands") or [])
+    return any(all(w in words for w in re.findall(r"[a-z0-9]{3,}", p.lower())) for p in pats if
+               re.findall(r"[a-z0-9]{3,}", p.lower()))
+
+
 def reconcile(project, data, answer, seen, session="", date=None):
     """Bring tracked rules in line with the model's answer about the current lines. Returns events."""
     want, whole = {}, claudemd.bullets(project)
@@ -157,6 +165,10 @@ def reconcile(project, data, answer, seen, session="", date=None):
         n = item.get("line") if isinstance(item, dict) else None
         if n not in seen:
             continue
+        if seen[n].lstrip().startswith("#"):  # a heading forbids nothing: the model meant the line under it, if any
+            n = min((k for k in seen if k > n), default=None)
+            if n is None or seen[n].lstrip().startswith("#") or not _names(item, (whole.get(n) or (seen[n],))[0]):
+                continue
         full, more = whole[n] if n in whole and whole[n][0].startswith(seen[n].strip()) else (seen[n].strip(), [])
         spec = capture.checked(dict(item, text=re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", full).strip(), why="", by="",
                                     paths=item.get("block_paths"), commands=[], prohibits=True,
