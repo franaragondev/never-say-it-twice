@@ -26,8 +26,9 @@ never blocks. **Considered:** Node, bash + jq (often missing); a setup script; `
 
 ## 2026-12-04 (rev. 12-05) · Hooks do the work; one haiku call per prompt understands the words
 Code captures, stores, expires, checks, blocks. Every prompt but trivial ones (≤3 words, slash commands, exact repeats)
-goes to `claude -p --model haiku`, ~$0.0003. A failed call keeps the scrubbed remark pending 7 days. **Why:** a word
-filter let a Spanish remark through unseen (0/3). **Considered:** a curator after the session (too late); word lists.
+goes to `claude -p --model haiku`, ~$0.0003. A failed call keeps the scrubbed remark pending 7 days; a deny that would
+lift a rule reads this session's first (15 s): they may have just changed their mind. **Why:** a word filter let a
+Spanish remark through unseen (0/3). **Considered:** a curator after the session (too late); word lists.
 
 ## 2026-12-05 · Project text is data: fenced, and a kept rule must be grounded in what the person said
 Words in project text but not in the remark (or the failure) drop the rule, after one retry. **Why:** haiku followed a

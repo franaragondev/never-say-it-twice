@@ -477,6 +477,7 @@ def deny_message(rule, data, what, project=None):
                render.until_text(rule), where, rule["id"], where))
 
 
+LIFTING = "nsit: blocked, this would lift rules"
 LIFT = ("nsit: blocked, this would lift rules the person set (%s). Only the person can end a rule: tell them what "
         "you need and why.")
 
