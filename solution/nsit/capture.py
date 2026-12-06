@@ -186,15 +186,20 @@ def fresh_pending(data, today=None):
     return out
 
 
-def _files(project, limit=300):
+def _files(project, limit=300, prompt=""):
+    """The project's files the model sees (and a remark may name), at most limit. In a big repo the files whose path
+    holds words of the prompt come first, most words first: "the hero component" shows src/components/HomeHero.tsx
+    even when it is file 900 of 1,300. Then the rest, in order."""
     out = _run(["git", "ls-files"], project).splitlines()
     if not out:
         for folder, dirs, files in os.walk(project):
             dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "dist", "build")]
             out += [os.path.relpath(os.path.join(folder, f), project) for f in files]
-            if len(out) > limit:
+            if len(out) > 5000:
                 break
-    return sorted(out)[:limit]
+    words = set(re.findall(r"[a-z0-9]{4,}", str(prompt or "").lower()))
+    score = {f: sum(w in f.lower() for w in words) for f in out} if words and len(out) > limit else {}
+    return sorted(out, key=lambda f: (-score.get(f, 0), f))[:limit]
 
 
 def context(project, hook, data):
@@ -205,7 +210,7 @@ def context(project, hook, data):
     rules = ["%s: %s" % (r["id"], r["text"]) for r in store.active(data)]
     parts = [
         "Recent turns:\n" + untrusted.fence("turns", "\n".join(turns_of(hook))),
-        "Project files:\n" + untrusted.fence("files", "\n".join(_files(project))),
+        "Project files:\n" + untrusted.fence("files", "\n".join(_files(project, prompt=hook.get("prompt")))),
         "Branches: " + untrusted.fence("branches", "%s (current: %s)" % (", ".join(branches) or "(no git)",
                                                                          current or "-")),
         "Our rules:\n" + untrusted.fence("rules", "\n".join(rules)),
@@ -437,7 +442,7 @@ def extract_all(project, hook, data, deadline=None):
         return None, seen, []
     user = _run(["git", "config", "user.name"], project).strip()
     # What the person said, plus the names a rule may resolve "that page" to: files and branches.
-    said = redact.scrub("\n".join([hook.get("prompt", "")] + turns_of(hook) + _files(project) +
+    said = redact.scrub("\n".join([hook.get("prompt", "")] + turns_of(hook) + _files(project, prompt=hook.get("prompt")) +
                                    _run(["git", "branch", "-a", "--format=%(refname:short)"], project).split()), project)
     data_text = "\n".join(list(seen.values()) + [r["text"] for r in store.active(data)])
     rules, refused = _grounded(answer["rules"], data, user, seen, said, data_text)
