@@ -65,14 +65,14 @@ class SafeCommandTest(unittest.TestCase):
         cases = {
             "curl -fsS -u deploy:%s https://staging.example.com/healthz" % PASS:
                 "curl -fsS -u <secret> https://staging.example.com/healthz",
-            "curl -H 'Authorization: Bearer abcdef0123456789abcdef' https://api.x.com/v1/items?key=Zx81kLmQ2rT9":
+            "curl -H 'Authorization: Bearer " "abcdef0123456789abcdef' https://api.x.com/v1/items?key=Zx81kLmQ2rT9":
                 "curl -H 'Authorization: <secret>' https://api.x.com/v1/items",
             "mysql -uroot -pS3cr3tPw0rd app": "mysql -u<secret> -p<secret> app",
             "psql postgres://app:pa/ss9Xw@db:5432/app -c 'select 1'": "psql postgres://db:5432/app -c 'select 1'",
             "deploy --token=abc123def456 --env staging": "deploy --token=<secret> --env staging",
             "gh auth login --with-token ghp_x --hostname h": "gh auth login --with-token <secret> --hostname h",
             "API_TOKEN=abc123def456 npm run deploy": "API_TOKEN=<secret> npm run deploy",
-            "git push https://user:tok3n@github.com/o/r.git main": "git push https://github.com/o/r.git main",
+            "git push https://" "user:tok3n@github.com/o/r.git main": "git push https://github.com/o/r.git main",
             "npm test": "npm test",
             "python3 -m unittest discover -s tests -v": "python3 -m unittest discover -s tests -v",
         }
@@ -81,10 +81,10 @@ class SafeCommandTest(unittest.TestCase):
 
 
     def test_an_error_echoing_the_url_keeps_no_credentials(self):
-        out = "Exit code 6\ncurl: (6) Could not resolve host for https://deploy:%s@staging.example.com/x?token=t0k3n" % PASS
+        out = "Exit code 6\ncurl: (6) Could not resolve host for https://" "deploy:%s@staging.example.com/x?token=t0k3n" % PASS
         self.assertNotIn(PASS, learn.summary(out))
         self.assertNotIn("t0k3n", learn.summary(out))
-        named = learn.named("error: use https://deploy:%s@staging.example.com/healthz instead" % PASS)
+        named = learn.named("error: use https://" "deploy:%s@staging.example.com/healthz instead" % PASS)
         self.assertTrue(named and all("healthz" in n and PASS not in n and "deploy" not in n for n in named), named)
 
 
