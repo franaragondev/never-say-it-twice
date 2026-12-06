@@ -382,5 +382,21 @@ class NestedCallTest(unittest.TestCase):
         self.assertEqual(capture.last_failure(), "can't run missing")
 
 
+class FilesShownTest(unittest.TestCase):
+    def test_in_a_big_repo_the_files_the_remark_names_are_shown_and_ground_it(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as p:
+            for k in range(400):
+                os.makedirs(os.path.join(p, "app", "f%03d" % k))
+                open(os.path.join(p, "app", "f%03d" % k, "x.ts"), "w").close()
+            os.makedirs(os.path.join(p, "src", "components", "landing"))
+            open(os.path.join(p, "src", "components", "landing", "Banner.tsx"), "w").close()
+            subprocess.run(["git", "init", "-q"], cwd=p, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=p, check=True)
+            shown = capture._files(p, prompt="leave the banner component alone, marina is redoing it")
+            self.assertLessEqual(len(shown), 300)
+            self.assertEqual(shown[0], "src/components/landing/Banner.tsx")  # named by the remark: first
+            self.assertEqual(shown[1:3], ["app/f000/x.ts", "app/f001/x.ts"])  # then the rest, as before
+
 if __name__ == "__main__":
     unittest.main()
