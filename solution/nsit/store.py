@@ -234,6 +234,7 @@ def _normalize(rule, date):
         "text": (rule.get("text") or "").strip(),
         "why": (rule.get("why") or "").strip(),
         "by": (rule.get("by") or "user").strip(),
+        **({"decided_by": rule["decided_by"].strip()} if (rule.get("decided_by") or "").strip() else {}),
         "date": rule.get("date") or date,
         "session": (rule.get("session") or "")[:8],
         "source": rule.get("source") or "said",
@@ -275,7 +276,7 @@ def add(data, rule, date=None, project=None):
     same = next((r for r in active(data) if key(r["text"]) == key(new["text"])), None)
     if same is not None and (old is None or old is same):
         # Only what the new remark actually says overwrites; defaults ("user", "never") don't.
-        for field in ("why", "by", "date", "session", "where", "until", "block"):
+        for field in ("why", "by", "decided_by", "date", "session", "where", "until", "block"):
             given = rule.get(field)
             if isinstance(given, dict):
                 given = any(given.values())
