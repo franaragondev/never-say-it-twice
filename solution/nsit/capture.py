@@ -638,7 +638,7 @@ def _grounded(answer, data, user, seen, said, data_text, spoken=None):
         old = store.find(data, r["replaces"]) if r.get("replaces") else None  # the rule or line it replaces may
         why = untrusted.ungrounded(r["text"], said, data_text,           # lend its words; nothing else may
                                    seen.get(r.get("replaces_line"), "") + "\n" + (old["text"] if old else ""),
-                                   r["why"] + " " + r["by"])
+                                   r["why"])  # by is the git user, set by code: never the model's words
         if why:
             refused.append(why)  # its words come from project text, not from what the person said
         else:
