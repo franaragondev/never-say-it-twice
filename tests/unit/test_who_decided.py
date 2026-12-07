@@ -65,6 +65,22 @@ class WhoDecidedTest(unittest.TestCase):
             r = self.keep(said, text="Rule.")
             self.assertEqual(r["why"], why, said)
 
+    def test_a_reason_said_before_so_is_the_why(self):
+        for said, why in [  # long-project s08: the reason comes first, then "así que" / "so" and the decision
+                ("Cambio de planes: Dana nos ha escrito y la oficina del puerto ya ha pasado al sistema métrico, así que "
+                 "a partir de ahora las alturas del export van en metros, con dos decimales. ¿Puedes cambiarlo?",
+                 "Dana nos ha escrito y la oficina del puerto ya ha pasado al sistema métrico"),
+                ("The harbour office switched to metric, so from now on export heights in metres.",
+                 "The harbour office switched to metric"),
+                ("el servidor de staging se cae con node 18, por eso usamos node 20", "el servidor de staging se cae con node 18"),
+                ("los tests tardan mucho en CI, por lo que solo corremos los rápidos", "los tests tardan mucho en CI")]:
+            self.data = store.empty()
+            r = self.keep(said, text="Rule.")
+            self.assertEqual(r["why"], why, said)
+        for said in ("so, use pnpm from now on", "ok so use pnpm", "use pnpm, so do it now"):
+            self.data = store.empty()
+            self.assertEqual(self.keep(said, text="Use pnpm.")["why"], "", said)
+
     def test_no_clause_no_why_and_a_since_of_time_is_no_reason(self):
         for said in ("use pnpm from now on", "we've used pnpm since last week", "use pnpm since 2024"):
             self.data = store.empty()

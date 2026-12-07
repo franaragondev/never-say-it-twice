@@ -794,10 +794,18 @@ BECAUSE = re.compile(r"(?i)(?:\bbecause\b(?!\s+of\b)|\bsince\b(?!\s+(?:last|yest
                      r",\s*so\s+that\b|\bporque\b|\bya\s+que\b|\bpara\s+que\b)\s*(?P<why>[^.;!?\n]{4,160})")
 
 
+SO = re.compile(r"(?i)(?P<why>[^.;!?¿¡\n:]+?),\s*(?:so(?!\s+that\b)|así\s+que|por\s+eso|por\s+lo\s+que)\s+\S")
+
+
 def because(message):
-    """The reason clause of the message, or ""."""
+    """The reason clause of the message, or "": after "because" / "porque"…, or before ", so" / ", así que"… (the
+    reason first, then what follows from it; after a "Cambio de planes:" label, at least four words)."""
     m = BECAUSE.search(str(message or ""))
-    return " ".join(m.group("why").split()).rstrip(" ,") if m else ""
+    if m:
+        return " ".join(m.group("why").split()).rstrip(" ,")
+    m = SO.search(str(message or ""))
+    why = " ".join(m.group("why").split()) if m else ""
+    return why if len(why.split()) >= 4 and len(why) <= 160 else ""
 
 
 def _grounded(answer, data, user, seen, said, data_text, spoken=None, message=None):
