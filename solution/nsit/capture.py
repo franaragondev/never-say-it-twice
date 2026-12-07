@@ -55,6 +55,7 @@ SCHEMA = {
             "covers_all": {"type": "boolean"},
             "block_paths": {"type": "array", "items": {"type": "string"}},
             "block_commands": {"type": "array", "items": {"type": "string"}},
+            "block_content": {"type": "array", "items": {"type": "string"}},
             "replaces_rule": {"type": "string"},
             "same_subject": {"type": "boolean"},
             "replaces_line": {"type": "integer"}, "repeats_line": {"type": "integer"},
@@ -88,6 +89,9 @@ For each rule:
   block_paths: the globs that must not be edited; block_commands: regexes for commands that must not run,
   also Y in "use X instead of Y" (never X), even when prohibits is false.
   Empty when it can't be checked by a path or a command.
+  block_content: what it forbids using in code, as the person wrote it: a package or module ("moment", "lodash") or
+  a call ("console.log"); [] otherwise. Then paths is where it applies (src/ in "never call console.log in src/") and
+  block_paths stays [], so the files themselves stay editable.
   covers_all: true only when those paths or commands are exactly what it forbids (the whole file, folder or command);
   false when it forbids only part of a file (a section, a function, the column order, some lines), so blocking
   every edit of that path would also stop changes the person allows. A forbidden command is always all of it, and so
@@ -439,6 +443,10 @@ def checked(raw, data, git_user=""):
     paths = list(dict.fromkeys(p for p in map(_inside, raw.get("paths") or []) if p))  # `./a` and `a`: once
     block_paths = list(dict.fromkeys(p for p in map(_inside, raw.get("block_paths") or []) if p))
     block_cmds = _regexes(raw.get("block_commands"))
+    content = list(dict.fromkeys(c.strip() for c in raw.get("block_content") or []
+                                 if isinstance(c, str) and re.fullmatch(r"[@\w./-]{2,60}", c.strip())))
+    if content:  # what code may not use: the folder it applies in stays editable, only that use is blocked
+        paths, block_paths = paths or block_paths, []
     kind = raw.get("until_kind") if raw.get("until_kind") in UNTIL else "never"
     value = str(raw.get("until_value") or "").strip()
     if kind == "date" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
@@ -452,10 +460,10 @@ def checked(raw, data, git_user=""):
     # than a miss). Unsure counts as part. The file may come only as where it applies: still the moment.
     # Only content inside a file can be "part": a prohibited command is always whole (`pip install` denies).
     part = raw.get("prohibits") is True and raw.get("covers_all") is not True and not block_cmds and \
-        not BY_HAND.search(text)
+        not BY_HAND.search(text) and not content
     if part and not (block_paths or block_cmds):
         block_paths = paths
-    prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds)
+    prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds or content)
     part = part and prohibits
     instead = [] if prohibits else _old_commands(block_cmds, text)
     old = store.find(data, str(raw.get("replaces_rule") or ""))
@@ -468,7 +476,8 @@ def checked(raw, data, git_user=""):
         "by": git_user or "user",  # always the person speaking: a name the remark gives goes into why
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
         "until": {"kind": kind, "value": value if kind != "never" else "", "text": until_words(raw.get("until_text"))},
-        "block": ({"paths": block_paths, "commands": block_cmds} if prohibits
+        "block": (dict({"paths": block_paths, "commands": block_cmds}, **({"content": content} if content else {}))
+                  if prohibits
                   else {"paths": [], "commands": instead} if instead else {}),
         # A prohibition the person stated, that code can check, is enforced from the start. Running the
         # old command of "use X instead of Y" is the moment to say so: reminded at once, then denied.
@@ -631,7 +640,7 @@ def done(project, corrected, transcript):
             continue
         for tool, inp in calls:
             files, command = block.targets(project, tool, inp)
-            if tool in CHANGES and block.broken(project, r, files, command):
+            if tool in CHANGES and block.broken(project, r, files, command, tool, inp):
                 out.append((r, how))
                 break
     return out
@@ -734,6 +743,12 @@ def only_a_name(why, said):
                                          re.search(r"(?<!\w)%s(?!\w)" % re.escape(n), said or "") for n in names)
 
 
+def _wrote(name, words):
+    """Did the person write this name, whole ("moment" in "dont use moment", never in "a moment-timezone")?"""
+    name = str(name or "").strip()
+    return bool(name) and bool(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), str(words or ""), re.I))
+
+
 def _grounded(answer, data, user, seen, said, data_text, spoken=None):
     """(checked rules grounded in what the person said, [why others were refused]). spoken: their words alone (the
     message and recent turns), what a why is checked against: file and branch names are no reason they gave."""
@@ -742,6 +757,8 @@ def _grounded(answer, data, user, seen, said, data_text, spoken=None):
         if isinstance(a, dict) and (foreign_why(a.get("why"), said if spoken is None else spoken) or
                                     only_a_name(a.get("why"), said if spoken is None else spoken)):
             a = dict(a, why="")  # a reason they didn't give ("the user stated it as…") is no reason: not given
+        if isinstance(a, dict) and a.get("block_content"):  # a name the person never wrote blocks nothing
+            a = dict(a, block_content=[c for c in a["block_content"] if _wrote(c, said if spoken is None else spoken)])
         r = checked(a, data, user)
         if not r or _same_block(r, data):
             continue
