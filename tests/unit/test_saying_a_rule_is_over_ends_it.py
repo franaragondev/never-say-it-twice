@@ -63,10 +63,15 @@ class SayingItIsOverTest(unittest.TestCase):
                   "commands": [], "until_kind": "never", "until_value": "", "until_text": "", "prohibits": False,
                   "covers_all": True, "block_paths": [], "block_commands": [], "block_content": [],
                   "replaces_rule": self.freeze, "same_subject": True, "replaces_line": 0, "repeats_line": 0}
-        rules, _ = self.say("Quick update: the auditors finished early, so the payments freeze ended yesterday.",
-                            [lifted])
-        self.assertEqual(rules[self.freeze]["status"], "ended")
-        self.assertEqual([r["id"] for r in rules.values() if r["status"] == "active"], [self.lasting])
+        for text in ("Changes under payments/ are allowed again; the code freeze has ended.",
+                     "Files under payments/ may be changed again; the freeze is over.",  # seen after the first fix
+                     "You may edit files in payments/ again.",
+                     "Ya se puede tocar payments/ de nuevo."):
+            self.setUp()
+            rules, _ = self.say("Quick update: the auditors finished early, so the payments freeze ended "
+                                "yesterday.", [dict(lifted, text=text, replaces_rule=self.freeze)])
+            self.assertEqual(rules[self.freeze]["status"], "ended", text)
+            self.assertEqual([r["id"] for r in rules.values() if r["status"] == "active"], [self.lasting], text)
 
     def test_in_spanish_too_and_a_lasting_rule_only_when_lifted(self):
         rules, _ = self.say("Lo del freeze de payments se acabó, ya podéis tocarlo.")

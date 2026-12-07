@@ -699,10 +699,10 @@ def only_ends(rule, data, message):
     old = store.find(data, str(rule.get("replaces") or ""))
     if old is None or old.get("status") != "active" or rule.get("level") == "deny" or not ends(message, old):
         return False
-    return ends(rule.get("text") or "", old) or bool(AGAIN.search(rule.get("text") or ""))
+    return bool(AGAIN.search(rule.get("text") or "") or ENDS.search(rule.get("text") or ""))
 
 
-AGAIN = re.compile(r"(?i)\b(?:allowed|permitted|open|fine|ok)\s+again\b|\bse\s+puede\w*\s+(?:de\s+nuevo|otra\s+vez)\b")
+AGAIN = re.compile(r"(?i)\bagain\b|\bde\s+nuevo\b|\botra\s+vez\b|\bya\s+se\s+puede\b")
 
 
 def lasting_only(rules, data, seen, message):
