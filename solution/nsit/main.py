@@ -111,6 +111,7 @@ def look(hook):
         answer = written.look_answer(project, shown, seen, timeout=written.LOOK_TIMEOUT)
         if answer is None:
             return None  # tried again next session; never said as capture being off
+        answer = written.filled(project, answer, seen)
         if not answer and not written.tracked(current):
             if written.digest(project) == asked:  # never note lines the model didn't see
                 written.nothing_to_watch(project)  # nothing checkable: noted in the ledger, if there is one
@@ -213,10 +214,29 @@ def _context(event, text):
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}} if text else None
 
 
+LOOK_WAIT = 15  # seconds the prompt waits for a look still reading their lines (the hook's timeout is 40)
+
+
+def _await_look(project, until):
+    """Wait, until `until`, for the background look at their CLAUDE.md lines started at SessionStart. Without it a
+    first edit can come before the rule exists, and that break is never counted (written-rule, 1 run in 3)."""
+    from nsit import written
+    mark = written.looking_file(project)
+    while mark and time.time() < until:
+        try:
+            if time.time() - os.path.getmtime(mark) >= written.LOOK_TIMEOUT + 30:
+                return  # left by a look that died
+        except OSError:
+            return  # done
+        time.sleep(0.1)
+
+
 def user_prompt_submit(hook):
     from nsit import block, capture, expire, notify, quiet, render, store, trace
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
+    start = time.time()
+    _await_look(project, start + LOOK_WAIT)  # their written rules exist before Claude acts on this prompt
     current = store.load(project)
     pending = capture.fresh_pending(current)
     raw = hook.get("prompt") or ""
@@ -236,7 +256,7 @@ def user_prompt_submit(hook):
         return _context("UserPromptSubmit", before)
     found, failed, done, corrected = [], False, [], []
     if ask:  # this prompt only, inside one budget: parked ones are read at Stop (or before a lift deny)
-        rules, seen, corrected = capture.extract_all(project, hook, current, time.time() + capture.BUDGET)
+        rules, seen, corrected = capture.extract_all(project, hook, current, start + capture.BUDGET)
         failed = rules is None
         if rules:
             found.append((rules, seen, session, None))
