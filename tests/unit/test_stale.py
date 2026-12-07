@@ -140,6 +140,108 @@ class StaleTest(unittest.TestCase):
         self.assertIn("was deleted in", dead["ended"]["reason"])
         self.assertEqual(sorted(e[0] for e in events), ["ended", "moved"])
 
+    def test_an_uncommitted_git_mv_counts(self):
+        self.repo("- Run `scripts/deploy.sh` to ship.\n", {"scripts/deploy.sh": "x"})
+        self.git("mv", "scripts/deploy.sh", "scripts/release.sh")
+        stale.apply(self.p, self.data)
+        self.assertIn("- Run `scripts/release.sh` to ship.", self.read())
+        self.assertIn("uncommitted", json.dumps(self.data))
+
+    def test_a_plain_mv_and_a_plain_rm_count(self):
+        self.repo("- Run `scripts/deploy.sh` to ship.\n- See docs/old.md first.\n",
+                  {"scripts/deploy.sh": "echo deploy\n", "docs/old.md": "old"})
+        os.rename(os.path.join(self.p, "scripts/deploy.sh"), os.path.join(self.p, "scripts/release.sh"))
+        os.remove(os.path.join(self.p, "docs/old.md"))
+        stale.apply(self.p, self.data)
+        text = self.read()
+        self.assertIn("- Run `scripts/release.sh` to ship.", text)
+        self.assertNotIn("docs/old.md", text)
+
+    def test_a_missing_file_git_never_had_is_still_not_stale(self):
+        self.repo("- Build output goes to dist/app.js.\n", {"src/a.js": "1"})
+        stale.apply(self.p, self.data)
+        self.assertIn("dist/app.js", self.read())
+
+    def test_a_glob_rule_follows_its_renamed_folder_and_ends_with_it(self):
+        self.repo("", {"generated/a.json": "1", "generated/sub/b.json": "2", "vendor/x.js": "3"})
+        follow = store.add(self.data, {"text": "Never edit generated/** by hand.", "where": {"paths": ["generated/**"]},
+                                       "block": {"paths": ["generated/**"]}})
+        gone = store.add(self.data, {"text": "Leave vendor/*.js alone.", "where": {"paths": ["vendor/*.js"]},
+                                     "block": {"paths": ["vendor/*.js"]}})
+        os.makedirs(os.path.join(self.p, "build"))
+        self.git("mv", "generated", "build/gen")
+        self.git("rm", "-rq", "vendor")
+        self.commit("move")
+        stale.apply(self.p, self.data)
+        self.assertEqual(follow["block"]["paths"], ["build/gen/**"])
+        self.assertEqual(follow["where"]["paths"], ["build/gen/**"])
+        self.assertEqual(follow["text"], "Never edit build/gen/** by hand.")
+        self.assertEqual(gone["status"], "ended")
+
+    def test_a_glob_with_no_folder_is_left_alone(self):
+        self.repo("", {"a.md": "1"})
+        r = store.add(self.data, {"text": "Keep *.md short.", "where": {"paths": ["*.md"]}})
+        self.git("rm", "-q", "a.md")
+        self.commit("rm")
+        stale.apply(self.p, self.data)
+        self.assertEqual(r["status"], "active")
+
+    MAKE = ".PHONY: test lint\ntest:\n\tpytest\nlint:\n\truff .\nbuild: src/app.py\n\tpython -m build\n"
+
+    def test_a_make_target_that_is_gone_removes_the_line_with_why(self):
+        self.repo("# Tide\n- Lint with `make lint`.\n- Test with `make test`.\n- Make sure the docs build.\n",
+                  {"Makefile": self.MAKE})
+        self.write("Makefile", self.MAKE.replace("lint:\n\truff .\n", "").replace(" lint", ""))
+        sha = self.commit("drop ruff")
+        stale.apply(self.p, self.data)
+        render.sync(self.p, self.data)
+        self.assertEqual(self.read(), "# Tide\n- Test with `make test`.\n- Make sure the docs build.\n")
+        self.assertIn("`make lint` is no longer a target in the Makefile (removed in %s" % sha,
+                      self.read(".claude/nsit/RULES.md"))
+
+    def test_make_targets_we_cant_be_sure_of_are_left_alone(self):
+        for makefile, line in [(self.MAKE, "- Release with `make -C docs release`."),
+                               ("include common.mk\ntest:\n\tpytest\n", "- Lint with `make lint`."),
+                               ("%:\n\t./run $@\n", "- Lint with `make lint`."),
+                               ("$(TOOLS):\n\tgo build\n", "- Lint with `make lint`."),
+                               (self.MAKE, "- Build with `make build`, then `make`."),
+                               (self.MAKE, "- Run `make VERBOSE=1 test`.")]:
+            self.write("Makefile", makefile)
+            self.write("CLAUDE.md", line + "\n")
+            self.assertEqual(stale.check_lines(self.p, None), [], line)
+        os.remove(os.path.join(self.p, "Makefile"))
+        self.assertEqual(stale.check_lines(self.p, None), [])  # no Makefile, no proof
+
+    def test_a_make_target_git_never_saw_removed_is_not_stale(self):
+        self.repo("- Run the tests with `make test`.\n", {"Makefile": ""})  # empty, or the target was never there
+        self.assertEqual(stale.check_lines(self.p, stale.history(self.p)), [])
+        self.write("Makefile", "lint:\n\truff .\n")
+        self.commit("add lint")
+        self.assertEqual(stale.check_lines(self.p, stale.history(self.p)), [])
+
+    def test_a_package_manager_the_lockfile_contradicts_is_flagged_never_removed(self):
+        self.repo("- Install with `npm install`.\n- Lint with `npm run gone`.\n- Use `pnpm i`, never `npm i`.\n",
+                  {"package.json": PKG, "package-lock.json": "{}"})
+        os.remove(os.path.join(self.p, "package-lock.json"))
+        self.write("pnpm-lock.yaml", "lockfileVersion: 9\n")
+        sha = self.commit("move to pnpm")
+        plan = stale.check_lines(self.p, stale.history(self.p))
+        self.assertEqual([(a, n) for a, n, *_ in plan], [("flag", 1), ("flag", 2)])
+        self.assertIn("the lockfile is pnpm-lock.yaml: this project uses pnpm, not npm (package-lock.json was deleted "
+                      "in %s" % sha, plan[0][3])
+        before = self.read()
+        stale.apply(self.p, self.data)
+        self.assertEqual(self.read(), before)
+
+    def test_no_lockfile_or_two_kinds_say_nothing_about_the_manager(self):
+        self.write("CLAUDE.md", "- Install with `yarn install`.\n")
+        self.assertEqual(stale.check_lines(self.p, None), [])
+        self.write("package-lock.json", "{}")
+        self.write("pnpm-lock.yaml", "x")
+        self.assertEqual(stale.check_lines(self.p, None), [])
+        os.remove(os.path.join(self.p, "pnpm-lock.yaml"))
+        self.assertEqual(stale.check_lines(self.p, None)[0][0], "flag")
+
     def test_paths_in_skips_what_isnt_a_project_path(self):
         self.assertEqual(stale.paths_in("See https://x.io/a/b, /etc/hosts, ~/x/y, src/*.js, @scope/pkg, "
                                         "<dir>/x, ../up/x, v1.2 and `node ./scripts/b.mjs` or README.md."),

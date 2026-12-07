@@ -33,12 +33,12 @@ class SessionStartHookTest(unittest.TestCase):
             json.dump({"exe": exe or self.no_model, "reason": "Not logged in",
                        "at": time.time() - hours_ago * 3600}, f)
 
-    def test_nothing_stale_writes_nothing_and_says_capture_is_off_when_the_model_cant_be_reached(self):
+    def test_nothing_stale_writes_nothing_and_a_failed_look_at_their_lines_says_nothing(self):
         with tempfile.TemporaryDirectory() as p:
             with open(os.path.join(p, "CLAUDE.md"), "w") as f:
-                f.write("- Be nice.\n")  # changed, so the look-over asks the model, which isn't there
-            self.assertEqual(self.run_hook(p), {"systemMessage": "nsit: capture is off (can't run claude): "
-                                                                 "rules already kept are still enforced"})
+                f.write("- Be nice.\n")  # changed, so the look-over asks the model (in the background), which isn't there
+            self.assertIsNone(self.run_hook(p))
+            time.sleep(0.5)
             self.assertEqual(sorted(os.listdir(p)), ["CLAUDE.md"])
 
     def test_a_recent_failure_is_said_at_the_next_session_without_a_model_call(self):

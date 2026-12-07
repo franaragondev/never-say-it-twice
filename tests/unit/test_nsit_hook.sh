@@ -6,6 +6,9 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 hook="$repo/solution/scripts/nsit-hook"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nsit-unit.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+# The hook writes its trace into the project: never let that be the folder this runs from.
+export CLAUDE_PROJECT_DIR="$tmp/project"
+mkdir -p "$CLAUDE_PROJECT_DIR"
 fails=0
 ok()  { printf '  PASS  %s\n' "$1"; }
 bad() { printf '  FAIL  %s\n' "$1"; fails=$((fails + 1)); }
@@ -69,5 +72,13 @@ mkdir -p "$tmp/t9"
 echo '{"session_id":"../../evil","hook_event_name":"SessionStart"}' | TMPDIR="$tmp/t9" NSIT_DEBUG_LOG="$tmp/e.log" "$hook"
 [ ! -e "$tmp/evil" ] && [ -z "$(find "$tmp/t9" -name 'python-*' 2>/dev/null)" ] && grep -q SessionStart "$tmp/e.log" &&
   ok "unsafe session id: no cache file, hook still runs" || bad "unsafe session id: no cache file, hook still runs"
+
+# 10. No working python3: SessionStart says the plugin is off, once; every other hook stays silent.
+mkdir -p "$tmp/t10"
+start="$(echo '{"session_id":"sess-10","hook_event_name":"SessionStart"}' | TMPDIR="$tmp/t10" PATH="$tmp/broken:$PATH" "$hook")"
+rest="$(for e in UserPromptSubmit PreToolUse Stop; do
+  echo '{"session_id":"sess-10","hook_event_name":"'$e'"}' | TMPDIR="$tmp/t10" PATH="$tmp/broken:$PATH" "$hook"; done)"
+[ "$start" = '{"systemMessage": "nsit is off: no working python3 3.8+ found"}' ] && [ -z "$rest" ] &&
+  ok "no python3: one off notice at SessionStart, nothing else" || bad "no python3: notice '$start', rest '$rest'"
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

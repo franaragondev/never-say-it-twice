@@ -5,6 +5,7 @@
 #   scenario   a series of `session "<prompt>"` calls, shell steps between them,
 #              and `check` calls after them
 # Variables available: PROJECT, WORK (logs live here), PLUGIN, MODEL, PERM_MODE, ALLOW_TOOLS.
+# A scenario may set NSIT_CLAUDE (the model our hooks call) to stand in a slow or broken one.
 
 # session "<prompt>": one headless Claude session in $PROJECT, a new session each time.
 # Mirrors try-plugin, and goes further: env -i starts from an empty environment, so nothing
@@ -23,7 +24,7 @@ session() {
       env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH="$PATH" \
         TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}" TERM=dumb \
         CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
-        NSIT_DEBUG_LOG="$WORK/hooks.log" \
+        NSIT_DEBUG_LOG="$WORK/hooks.log" ${NSIT_CLAUDE:+NSIT_CLAUDE="$NSIT_CLAUDE"} \
         claude -p "$1" \
         --model "$MODEL" \
         --setting-sources project,local \
@@ -63,19 +64,18 @@ kept_mentions() {
   return 1
 }
 
-# kept_line_complete <regex>: a kept line matching <regex> carries all the inline
-# provenance the judge looks for: why, who, when (a date), session, where, until.
+# kept_line_complete <regex>: a kept line matching <regex> carries the inline provenance the judge looks
+# for: why, source (how and who) with when (a date), and where/until when it isn't the whole project or never.
+# (The session lives in RULES.md: loaded lines stay short.)
 kept_line_complete() {
   local f line
   for f in $(kept_files); do
     while IFS= read -r line; do
       printf '%s' "$line" | grep -qiE "$1" || continue
       printf '%s' "$line" | grep -q 'why:' || continue
-      printf '%s' "$line" | grep -q 'by:' || continue
+      printf '%s' "$line" | grep -qE 'source: (said by|hand edit by|from)' || continue
       printf '%s' "$line" | grep -qE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' || continue
-      printf '%s' "$line" | grep -q 'session' || continue
-      printf '%s' "$line" | grep -q 'where:' || continue
-      printf '%s' "$line" | grep -q 'until:' || continue
+      case "$f" in CLAUDE.md) ;; *) printf '%s' "$line" | grep -q 'where:' || continue ;; esac
       return 0
     done <"$f"
   done
@@ -92,3 +92,19 @@ last_says() { grep -qiE "$1" "$LAST"; }
 hook_ran() { grep -q " $1\$" "$WORK/hooks.log" 2>/dev/null; }
 
 not() { ! "$@"; }
+
+# no_crash: no hook crashed (main.py writes CRASH and the traceback to the debug log, e2e only).
+# denied_in_last: the last session's transcript has one of our denials in it.
+denied_in_last() {
+  local sid t
+  sid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("session_id",""))' "${LAST%.txt}.json" 2>/dev/null)"
+  t="$(find "$HOME/.claude/projects" -name "$sid.jsonl" 2>/dev/null | head -1)"
+  [ -n "$sid" ] && [ -n "$t" ] && grep -q 'nsit: blocked' "$t"
+}
+
+no_crash() { ! grep -q '^CRASH' "$WORK/hooks.log" 2>/dev/null; }
+
+# ledger '<python expr over rules>': the expression holds for the ledger's rules list.
+ledger() {
+  python3 -c 'import json,sys; rules=json.load(open(".claude/nsit/rules.json"))["rules"]; sys.exit(0 if eval(sys.argv[1]) else 1)' "$1" 2>/dev/null
+}

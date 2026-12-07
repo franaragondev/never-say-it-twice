@@ -41,7 +41,7 @@ class NotifyTest(unittest.TestCase):
 
     def test_a_command_rule_says_when_it_comes_up(self):
         r = self.kept({"text": "Publish only from CI.", "where": {"commands": ["npm publish"]}})
-        self.assertIn("-> before `npm publish`", notify.line(("added", r), self.data))
+        self.assertIn("-> CLAUDE.md, and before `npm publish`", notify.line(("added", r), self.data))
 
     def test_replaced_names_the_old_rule(self):
         self.kept({"text": "Use pnpm.", "why": "lockfile"})
@@ -61,6 +61,13 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(notify.line(("retired", rec), self.data),
                          'nsit: removed your CLAUDE.md line "Run tests with `npm test`." (contradicted by r4) '
                          "-> kept in .claude/nsit/RULES.md")
+
+    def test_a_line_replaced_in_place_is_announced_as_such(self):
+        r = store.add(self.data, {"text": "Run tests with `pnpm test`.", "why": "we moved", "by": "Ana"})
+        rec = claudemd.replace_line(self.p, self.data, 1, "- Run tests with `npm test`.", "contradicted by %s" % r["id"], r)
+        self.assertEqual(notify.line(("retired", rec), self.data),
+                         'nsit: %s now stands in place of your CLAUDE.md line "Run tests with `npm test`." (contradicted '
+                         'by %s) -> old line kept in .claude/nsit/RULES.md' % (r["id"], r["id"]))
 
     def test_stale_changes_are_announced(self):
         rec = claudemd.rewrite_line(self.p, self.data, 1, "- Run tests with `npm test`.", "- Run tests with `pnpm test`.",

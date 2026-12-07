@@ -4,9 +4,10 @@ Checked at SessionStart for every rule, and at PreToolUse for a rule about to bl
 merge in the middle of a session lifts the block at once). No model.
 
   branch-merged  the branch's tip is in the default branch (origin/HEAD, else main or master,
-                 else HEAD). Not while you are on that branch. A branch is only called merged
-                 once we have seen it unmerged, or when its tip came in through a merge commit,
-                 so a new branch with no commits of its own doesn't end the rule. Its tip is
+                 else HEAD), or its changes are (a squash or rebase merge: same patch-ids). Not
+                 while you are on that branch. A branch is only called merged by ancestry once
+                 we have seen it unmerged, or when its tip came in through a merge commit, so a
+                 new branch with no commits of its own doesn't end the rule. Its tip is
                  remembered, so a branch deleted after merging still counts.
   tag            the tag exists ("until 2.0 ships").
   file-exists    the path exists; file-absent: it doesn't.
@@ -26,6 +27,34 @@ def _git(project, *args):
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() if out.returncode == 0 else None
+
+
+def _patch_ids(project, *args):
+    """The stable patch-ids of `git <args>` output (a diff, or log -p): what a change is, whoever committed it."""
+    try:
+        diff = subprocess.run(["git", "-C", project] + list(args), capture_output=True, timeout=5,
+                              env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
+        ids = subprocess.run(["git", "-C", project, "patch-id", "--stable"], input=diff.stdout, capture_output=True,
+                             timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {l.split()[0] for l in ids.stdout.decode("utf-8", "replace").splitlines() if l.strip()}
+
+
+def _landed(project, tip, target):
+    """Did the branch's changes come in without its commits: squashed into one, or rebased / cherry-picked?
+    Read only: patch-ids of the branch (as one diff, and commit by commit) against the target's own commits."""
+    base = _git(project, "merge-base", tip, target)
+    if not base or not _git(project, "rev-list", "--max-count=1", "%s..%s" % (base, tip)):
+        return False
+    theirs = _patch_ids(project, "log", "-p", "--no-merges", "--max-count=500", "--format=commit %H",
+                        "%s..%s" % (base, target))
+    if not theirs:
+        return False
+    if _patch_ids(project, "diff", base, tip) & theirs:
+        return True
+    own = _patch_ids(project, "log", "-p", "--no-merges", "--format=commit %H", "%s..%s" % (base, tip))
+    return bool(own) and own <= theirs
 
 
 def _sha(project, ref):
@@ -52,6 +81,9 @@ def _branch(project, rule):
     target = default_branch(project)
     merged = _git(project, "merge-base", "--is-ancestor", tip, target) is not None
     remember = {"tip": tip} if tip != until.get("tip") else {}
+    if not merged and _landed(project, tip, target):  # squashed or rebased in: its commits never will be
+        into = target if target != "HEAD" else (_git(project, "branch", "--show-current") or "HEAD")
+        return "branch %s was merged into %s (squashed, %s)" % (name, into, tip[:7]), remember
     if not merged:
         return None, dict(remember, seen_unmerged=True) if not until.get("seen_unmerged") else remember
     first_parents = (_git(project, "rev-list", "--first-parent", target) or "").split()

@@ -5,9 +5,11 @@ SessionStart, when CLAUDE.md changed since we last looked (by hash), its lines g
 extractor once. The ones that forbid something code can check (a path, a command) are tracked
 as rules with that pattern:
   - the line stays where the person wrote it; we never render it again;
-  - who and when come from git blame (else the git user and today); why: "written in CLAUDE.md";
-  - it starts at advise (it is CLAUDE.md advice) and climbs the ladder like our own rules,
-    broken by the agent (PreToolUse) or named in a correction from the person (capture);
+  - who, when and the commit come from git blame (else the git user and today); why: only the
+    reason their line or its section states, else none ("why: not given");
+  - an explicit prohibition ("never edit data/reference/") denies from the first try, like a remark
+    that forbids something; anything softer starts at advise and climbs the ladder, broken by the
+    agent (PreToolUse) or named in a correction from the person (capture);
   - a deny quotes their line and says where it lives;
   - when the line is changed or removed, the tracked rule follows or ends.
 If the model can't be reached, nothing is saved and the next session tries again.
@@ -19,13 +21,17 @@ import subprocess
 import tempfile
 import time
 
-from nsit import capture, claudemd, redact, store
+from nsit import capture, claudemd, redact, store, untrusted
 
-SYSTEM = """You read the person's CLAUDE.md lines (numbered L1, L2, ...) and pick the ones that forbid something
+SYSTEM = untrusted.NOTE + """You read the person's CLAUDE.md lines (numbered L1, L2, ...) and pick the ones that forbid something
 code can check: editing certain files or folders, or running certain commands. For each, return its L number,
 block_paths (project globs, like "generated/**" or "pages/pricing.html") and block_commands (regexes, like
 "^npm publish"), and when it ends (until_kind: never, branch-merged, tag, file-exists, file-absent, date; until_value;
-until_text in words, "" if never). Skip advice, style and anything a path or a command can't check.
+until_text: their words for the end, at most 10, no comment of yours; "" if never), and why: the reason the line or
+its section states, in their words, or "" when none is stated (never make one up), and prohibits: true when the line plainly forbids it ("never", "don't", "do not",
+"no"), false for a preference ("prefer", "use X"), and covers_all: true only when block_paths/block_commands are
+exactly what it forbids ("never edit X by hand" is all of X: every edit you make is by hand), false when it forbids
+only part of a file (a section, a function, some lines). Skip advice, style and anything a path or a command can't check.
 Return {"lines": []} when there are none."""
 SCHEMA = {
     "type": "object",
@@ -35,10 +41,18 @@ SCHEMA = {
                        "block_paths": {"type": "array", "items": {"type": "string"}},
                        "block_commands": {"type": "array", "items": {"type": "string"}},
                        "until_kind": {"enum": list(capture.UNTIL)},
-                       "until_value": {"type": "string"}, "until_text": {"type": "string"}},
-        "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text"]}}},
+                       "until_value": {"type": "string"}, "until_text": {"type": "string"},
+                       "why": {"type": "string"}, "prohibits": {"type": "boolean"},
+                       "covers_all": {"type": "boolean"}},
+        "required": ["line", "block_paths", "block_commands", "until_kind", "until_value", "until_text", "why",
+                     "prohibits", "covers_all"]}}},
     "required": ["lines"],
 }
+
+
+# The line itself must say no: haiku's "prohibits" alone never turns a preference into a block.
+EDIT = re.compile(r"(?i)\b(edit|touch|chang|modif|writ|delet|renam|mov)\w*")
+NEGATION = re.compile(r"(?i)\b(never|don'?t|do not|must not|no|not|nunca|jamás|prohibido)\b")
 
 
 def digest(project):
@@ -86,17 +100,51 @@ def due(project, data):
 
 
 def _blame(project, number):
-    """(author, YYYY-MM-DD) of a CLAUDE.md line from git blame, or ("", "")."""
+    """(author, YYYY-MM-DD, short commit) of a CLAUDE.md line from git blame, or ("", "", ""). A CLAUDE.md that
+    is a symlink (to AGENTS.md, say) is blamed in the file it points to: the symlink itself has one line."""
+    name = os.path.relpath(os.path.realpath(os.path.join(project, "CLAUDE.md")), os.path.realpath(project))
+    if name.startswith(".."):
+        return "", "", ""  # a symlink out of the project: not its history
     try:
         out = subprocess.run(["git", "-C", project, "blame", "-L", "%d,%d" % (number, number), "--porcelain",
-                              "--", "CLAUDE.md"], capture_output=True, text=True, timeout=5).stdout
+                              "--", name], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        return "", ""
+        return "", "", ""
     author = re.search(r"^author (.+)$", out, re.M)
     when = re.search(r"^author-time (\d+)$", out, re.M)
     if not author or author.group(1) == "Not Committed Yet":
-        return "", ""
-    return author.group(1), time.strftime("%Y-%m-%d", time.gmtime(int(when.group(1)))) if when else ""
+        return "", "", ""
+    return (author.group(1), time.strftime("%Y-%m-%d", time.gmtime(int(when.group(1)))) if when else "",
+            out.split(" ", 1)[0][:7])
+
+
+def section(project, number):
+    """The line's section: its heading and the lines under it, where a reason may be stated."""
+    lines = claudemd.user_lines(project)
+    i = next((k for k, (n, _) in enumerate(lines) if n == number), None)
+    if i is None:
+        return ""
+    start = max([k for k in range(i + 1) if lines[k][1].lstrip().startswith("#")] or [0])
+    end = next((k for k in range(i + 1, len(lines)) if lines[k][1].lstrip().startswith("#")), len(lines))
+    return "\n".join(t for _, t in lines[start:end])
+
+
+def stated_why(project, number, answer):
+    """The model's reason for a line only if it is in the line's own section; else "" (rendered "not given")."""
+    why = " ".join(str(answer or "").split())
+    if not why or untrusted.foreign(why, section(project, number)) > 1:  # their words, at most one changed
+        return ""
+    return why
+
+
+def numbered(project):
+    """What the model is shown: each bullet whole, on the number of its first line (a bullet that wraps over several
+    lines is one rule, not fragments), and the snapshot of those first lines."""
+    whole = claudemd.bullets(project)
+    skip = {n + k + 1 for n, (_, more) in whole.items() for k in range(len(more))}
+    lines = [(n, whole[n][0] if n in whole else t) for n, t in claudemd.user_lines(project) if n not in skip]
+    seen = {n: t for n, t in claudemd.user_lines(project) if n not in skip}
+    return "\n".join("L%d: %s" % (n, t) for n, t in lines), seen
 
 
 def number_of(project, rule):
@@ -107,20 +155,50 @@ def number_of(project, rule):
     return None
 
 
+def _names(item, line):
+    """Does the line itself name one of the patterns the model gave for it (a path's or a command's words)?"""
+    words = re.findall(r"[a-z0-9]{3,}", line.lower())
+    pats = list(item.get("block_paths") or []) + list(item.get("block_commands") or [])
+    return any(all(w in words for w in re.findall(r"[a-z0-9]{3,}", p.lower())) for p in pats if
+               re.findall(r"[a-z0-9]{3,}", p.lower()))
+
+
 def reconcile(project, data, answer, seen, session="", date=None):
     """Bring tracked rules in line with the model's answer about the current lines. Returns events."""
-    want = {}
+    want, whole = {}, claudemd.bullets(project)
     for item in answer:
         n = item.get("line") if isinstance(item, dict) else None
         if n not in seen:
             continue
-        spec = capture.checked(dict(item, text=seen[n].strip().lstrip("-*+ ").strip(), why="", by="",
+        if seen[n].lstrip().startswith("#"):  # a heading forbids nothing: the model meant the line under it, if any
+            n = min((k for k in seen if k > n), default=None)
+            if n is None or seen[n].lstrip().startswith("#") or not _names(item, (whole.get(n) or (seen[n],))[0]):
+                continue
+        full, more = whole[n] if n in whole and whole[n][0].startswith(seen[n].strip()) else (seen[n].strip(), [])
+        verb = EDIT.search(full)
+        if verb and item.get("prohibits") is True and NEGATION.search(full) and not item.get("block_paths") and \
+                not item.get("block_commands"):  # "never edit generated/": the folder it names, if it exists
+            item = dict(item, block_paths=capture.named_paths(project, full[verb.end():])[:1])
+        spec = capture.checked(dict(item, text=re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", full).strip(), why="", by="",
                                     paths=item.get("block_paths"), commands=[], prohibits=True,
                                     replaces_rule="", replaces_line=0), data)
+        if spec and spec["block"] and untrusted.ungrounded(" ".join(spec["block"]["paths"] + spec["block"]["commands"]),
+                                                            full):
+            continue  # a pattern the line itself doesn't name
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
-            want[seen[n].strip()] = (n, spec)
+            forbids = item.get("prohibits") is True and bool(NEGATION.search(full))
+            # a prohibition of part of a file: remind when it's edited, never deny (preferences climb as before)
+            part = forbids and item.get("covers_all") is not True and not spec["block"]["commands"] and \
+                not capture.BY_HAND.search(full)  # a command, or "by hand" (all of Claude's edits): whole
+            want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part, more=more,
+                                             level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []
+    here = {line.strip() for line in seen.values()}
     for r in tracked(data):
+        # A line of theirs ends only when it is gone from the file (or the person stopped it with /nsit:forget).
+        # The model not returning it on a re-read ends nothing: the rule keeps what it had.
+        if r["origin"]["line"] not in want and r["origin"]["line"] in here:
+            continue
         if r["origin"]["line"] not in want:
             why = "your CLAUDE.md line changed or was removed"
             if store.end(data, r["id"], why, date):
@@ -129,22 +207,36 @@ def reconcile(project, data, answer, seen, session="", date=None):
     user = capture._run(["git", "config", "user.name"], project).strip()
     for line, (n, spec) in want.items():
         r = have.get(line)
+        why = stated_why(project, n, spec.get("stated"))
         if r is not None:
             r["block"], r["until"], r["where"]["paths"] = spec["block"], spec["until"], spec["block"]["paths"]
+            r["why"], r["text"] = why, spec["text"]
+            r["origin"]["more"] = spec["more"]
             continue
-        by, when = _blame(project, n)
-        r = store.add(data, dict(spec, why="written in CLAUDE.md", by=by or user or "user", date=when or date,
-                                 level="advise", source="claude-md", session=session,
+        by, when, commit = _blame(project, n)
+        r = store.add(data, dict(spec, why=why, by=by or user or "user", date=when or date,
+                                 source="claude-md", session=session,
                                  where={"paths": spec["block"]["paths"]}), date, project)
-        r["origin"] = {"file": "CLAUDE.md", "line": line}
+        r["origin"] = dict({"file": "CLAUDE.md", "line": line, "more": spec["more"]},  # more: its continuation lines
+                           **({"commit": commit} if commit else {}))
         events.append(("tracked", r))
     data["claude_md"] = {"hash": digest(project)}
     return events
 
 
-def look_answer(project, shown, seen):
-    """The model's answer about the numbered lines ([] when there are none), or None when it can't be reached."""
+LOOK_TIMEOUT = int(os.environ.get("NSIT_LOOK_TIMEOUT") or 90)  # in the background: a big file may take a while
+
+
+def look_answer(project, shown, seen, timeout=None):
+    """The model's answer about the numbered lines ([] when there are none), or None when it can't be reached.
+    Its failures are not capture's: they never say capture is off (the look just runs again next session)."""
     if not seen:
         return []
-    return capture.ask_model(redact.scrub("The person's CLAUDE.md lines:\n" + shown, project),
-                             project, SYSTEM, SCHEMA, "lines")
+    return capture.ask_model(redact.scrub("The person's CLAUDE.md lines:\n" + untrusted.fence("claudemd", shown), project),
+                             project, SYSTEM, SCHEMA, "lines", timeout=timeout, status=False)
+
+
+def looking_file(project):
+    """Marks a background look in progress, so two sessions starting together don't both ask."""
+    seen = _seen_file(project)
+    return seen + ".looking" if seen else None

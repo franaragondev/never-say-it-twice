@@ -86,6 +86,72 @@ class BranchTest(Repo):
         expire.apply(self.p, self.data)
         self.assertEqual(r["status"], "ended")
 
+    def two_commits(self):
+        self.git("checkout", "-qb", "redesign")
+        self.write("pages/pricing.html", "new design")
+        self.commit("redesign 1")
+        self.write("pages/style.css", "body {}")
+        self.commit("redesign 2")
+        self.git("checkout", "-q", "main")
+        self.write("README.md", "x")
+        self.commit("other work")
+
+    def test_a_squash_merge_counts(self):
+        self.two_commits()
+        r = self.freeze()
+        expire.apply(self.p, self.data)
+        self.git("merge", "-q", "--squash", "redesign")
+        self.git("commit", "-qm", "Redesign (#12)")
+        expire.apply(self.p, self.data)
+        self.assertEqual(r["status"], "ended")
+        self.assertRegex(r["ended"]["reason"], r"^branch redesign was merged into main \(squashed, [0-9a-f]{7}\)$")
+
+    def test_a_squash_merge_then_the_branch_deleted_counts(self):
+        self.two_commits()
+        r = self.freeze()
+        expire.apply(self.p, self.data)
+        self.git("merge", "-q", "--squash", "redesign")
+        self.git("commit", "-qm", "Redesign (#12)")
+        self.git("branch", "-qD", "redesign")
+        expire.apply(self.p, self.data)
+        self.assertEqual(r["status"], "ended")
+
+    def test_a_rebase_merge_counts(self):
+        self.two_commits()
+        r = self.freeze()
+        expire.apply(self.p, self.data)
+        self.git("cherry-pick", "main..redesign")
+        expire.apply(self.p, self.data)
+        self.assertEqual(r["status"], "ended")
+
+    def test_a_squash_of_only_part_of_it_does_not(self):
+        self.two_commits()
+        r = self.freeze()
+        expire.apply(self.p, self.data)
+        self.git("checkout", "-q", "redesign", "--", "pages/pricing.html")
+        self.commit("only the page")
+        expire.apply(self.p, self.data)
+        self.assertEqual(r["status"], "active")
+
+    def test_a_deleted_branch_that_never_came_in_waits(self):
+        self.two_commits()
+        r = self.freeze()
+        expire.apply(self.p, self.data)
+        self.git("branch", "-qD", "redesign")
+        expire.apply(self.p, self.data)
+        self.assertEqual(r["status"], "active")
+
+    def test_a_merge_commit_then_the_branch_deleted_and_main_moved_on(self):
+        self.two_commits()
+        r = self.freeze()
+        expire.apply(self.p, self.data)
+        self.git("merge", "-q", "--no-ff", "--no-edit", "redesign")
+        self.git("branch", "-qd", "redesign")
+        self.write("pages/pricing.html", "edited after")
+        self.commit("after")
+        expire.apply(self.p, self.data)
+        self.assertEqual(r["status"], "ended")
+
     def test_a_new_branch_with_nothing_of_its_own_is_not_merged(self):
         self.git("branch", "redesign")
         r = self.freeze()

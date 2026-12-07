@@ -5,10 +5,16 @@ Run at SessionStart, with no model. It looks at two things:
   - the paths our own rules apply to.
 And at two kinds of reference:
   - a path, `scripts/deploy.sh` or docs/setup/: gone only if git shows it was deleted or
-    renamed (that is the proof, and it gives the why: which commit, which day). A path git
-    never had (a build output, "and/or") is never called stale. Without git, paths are left alone;
+    renamed (that is the proof, and it gives the why: which commit, which day), committed or
+    not: an uncommitted git mv / rm, a plain rm of a tracked file, a plain mv (same content under
+    a new untracked name). A path git never had (a build output, "and/or") is never called
+    stale. Without git, paths are left alone. A glob rule follows the folder it lives in;
   - a package.json script, `npm run lint`, `pnpm run e2e`, `npm test`: gone if the project's
-    package.json has scripts and this one isn't among them.
+    package.json has scripts and this one isn't among them;
+  - a make target in code, `make lint`: gone if the Makefile defines every target plainly (no include,
+    no pattern or variable targets), not this one, and git shows it was removed. `make -C x`, `make VAR=1 t`, prose "make sure" aside;
+  - a package manager, `npm install`: contradicted when the project's one kind of lockfile is another
+    manager's and the line names none of that one. Only flagged: what to write instead is the person's call.
 
 What happens (each change goes to RULES.md history with why, and is announced in the session):
   - every gone reference was renamed and git knows to what -> the line is rewritten in place,
@@ -31,6 +37,12 @@ csv graphql gql proto tf ipynb""".split())
 GLOB = set("*?[]{}")
 SCRIPT_RUN = re.compile(r"\b(npm|pnpm|yarn|bun)\s+run(?:-script)?\s+([\w:.@/-]+)")
 SCRIPT_BARE = re.compile(r"\b(npm|pnpm|yarn|bun)\s+(test|start)\b")
+MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+MAKE_RUN = re.compile(r"(?:^|[;&|(]\s*)make((?:\s+-{1,2}[\w-]+(?:=\S+)?|\s+\w+=\S*)*)((?:\s+[A-Za-z0-9_][\w.-]*)+)")
+MAKE_TARGET = re.compile(r"^([^\s#:=][^:=#]*?)\s*::?(?!=)(.*)$")
+LOCKS = {"package-lock.json": "npm", "npm-shrinkwrap.json": "npm", "pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn",
+         "bun.lockb": "bun", "bun.lock": "bun"}
+MANAGER = re.compile(r"\b(npm|pnpm|yarn|bun)\s+(?:run|install|i|ci|add|remove|test|start|exec|dlx|x|build)\b")
 
 
 def _git(project, *args):
@@ -50,13 +62,42 @@ def history(project, depth=500):
                "--format=@%h %as", "-n", str(depth))
     if out is None:
         return None
-    gone, sha, date = {}, "", ""
+    gone, sha, date = _uncommitted(project), "", ""
     for l in out.splitlines():
         if l.startswith("@"):
             sha, date = l[1:].split(" ", 1)
         elif l[:1] in "DR" and "\t" in l:
             parts = l.split("\t")
             gone.setdefault(parts[1], (sha, date, parts[2] if l[0] == "R" and len(parts) > 2 else None))
+    return gone
+
+
+UNCOMMITTED = "your uncommitted changes"
+
+
+def _uncommitted(project):
+    """{old path: (UNCOMMITTED, today, new path or None)} for files git tracks that are gone from the working tree
+    now: a `git mv` or `git rm` not yet committed, a plain `rm`, or a plain `mv` (the new file is untracked but has
+    the same content). A path git never had is still never ours to call gone."""
+    out = _git(project, "diff", "HEAD", "--relative", "-M", "--diff-filter=DR", "--name-status")
+    if not out:
+        return {}
+    today = store.today()
+    gone, deleted = {}, []
+    for l in out.splitlines():
+        parts = l.split("\t")
+        if l[:1] == "R" and len(parts) > 2:
+            gone[parts[1]] = (UNCOMMITTED, today, parts[2])
+        elif l[:1] == "D" and len(parts) > 1:
+            deleted.append(parts[1])
+    if deleted:  # a plain mv: same content under a new, untracked name
+        new = (_git(project, "ls-files", "--others", "--exclude-standard") or "").splitlines()[:200]
+        blobs = {}
+        if new:
+            hashed = _git(project, "hash-object", "--", *new) or ""
+            blobs = dict(zip(hashed.splitlines(), new))
+        for d in deleted:
+            gone[d] = (UNCOMMITTED, today, blobs.get((_git(project, "rev-parse", "HEAD:" + d) or "").strip()))
     return gone
 
 
@@ -91,6 +132,69 @@ def _scripts(project):
     except (OSError, ValueError, AttributeError):
         return None
     return scripts if isinstance(scripts, dict) else None
+
+
+def makes_in(line, code=False):
+    """(as written, target) for each make target the line runs, in backticks (or anywhere when it is code)."""
+    out = []
+    for span in ([line] if code else re.findall(r"`([^`]+)`", line)):
+        for m in MAKE_RUN.finditer(span.strip()):
+            if re.search(r"(?:^|\s)(?:-C|-f|--directory|--file|--makefile)\b", m.group(1)):
+                continue  # another folder's Makefile
+            out += [("make %s" % t, t) for t in m.group(2).split()]
+    return out
+
+
+def _targets(project):
+    """The Makefile's targets, or None when there is none or we can't be sure of them all."""
+    try:
+        name = next(n for n in MAKEFILES if n in os.listdir(project))  # the name as it is on disk
+        with open(os.path.join(project, name), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, StopIteration, UnicodeDecodeError):
+        return None
+    found = set()
+    for line in text.replace("\\\n", " ").splitlines():
+        if line.startswith("\t"):  # a recipe
+            continue
+        if re.match(r"^-?s?include\b", line):
+            return None  # targets from another file
+        m = MAKE_TARGET.match(line)
+        if not m:
+            continue
+        names = m.group(1).split()
+        if any("%" in n or "$" in n for n in names):
+            return None
+        found.update(names)
+        if names == [".PHONY"]:
+            found.update(m.group(2).split())
+    return found, name
+
+
+def make_state(project, written, target, targets):
+    if targets is None or target in targets[0]:
+        return None
+    # proof: git saw it leave the Makefile (an empty Makefile, or a target never there, is no proof)
+    when = (_git(project, "log", "-1", "--format=%h %as", "-S", "%s:" % target, "--", targets[1]) or "").split()
+    if len(when) != 2:
+        return None
+    return "`%s` is no longer a target in the %s (removed in %s, %s)" % ((written, targets[1]) + tuple(when)), None
+
+
+def _lock(project):
+    """(manager, lockfile) when the project has one kind of lockfile, else None."""
+    have = {f: m for f, m in LOCKS.items() if os.path.exists(os.path.join(project, f))}
+    return (next(iter(have.values())), next(iter(have))) if len(set(have.values())) == 1 else None
+
+
+def manager_state(project, line, lock, gone):
+    """Why the line's package manager is contradicted by the lockfile, or None."""
+    named = {m.group(1) for m in MANAGER.finditer(line)}
+    if lock is None or not named or lock[0] in named:
+        return None
+    old = sorted(f for f, m in LOCKS.items() if m in named and gone and f in gone)
+    when = " (%s was deleted in %s, %s)" % (old[0], gone[old[0]][0], gone[old[0]][1]) if old else ""
+    return "the lockfile is %s: this project uses %s, not %s%s" % (lock[1], lock[0], "/".join(sorted(named)), when)
 
 
 def path_state(project, path, gone):
@@ -144,17 +248,19 @@ def check_lines(project, gone, rel="CLAUDE.md"):
     """What to do with each of the person's lines that points at something gone:
     [(action, number, text, reasons, new text or None)], action = remove | rewrite | flag."""
     lines = claudemd.user_lines(project, rel)
-    scripts = _scripts(project)
+    scripts, targets, lock = _scripts(project), _targets(project), _lock(project)
     fenced = _fenced(lines)
     plan = []
     for n, text in lines:
         refs = [(p, path_state(project, p, gone)) for p in paths_in(text)]
         refs += [(w, script_state(project, w, s, scripts)) for w, s in scripts_in(text)]
+        refs += [(w, make_state(project, w, t, targets)) for w, t in makes_in(text, n in fenced)]
         dead = [(r, st) for r, st in refs if st]
-        if not dead:
+        wrong = manager_state(project, text, lock, gone)
+        if not dead and not wrong:
             continue
-        reasons = "; ".join(st[0] for _, st in dead)
-        if n in fenced:
+        reasons = "; ".join([st[0] for _, st in dead] + ([wrong] if wrong else []))
+        if n in fenced or wrong:  # a contradicted manager: flagged, whatever else the line names
             plan.append(("flag", n, text, reasons, None))
         elif all(st[1] for _, st in dead):  # every gone path was renamed and git knows to what: live ones stay
             now = text
@@ -173,8 +279,10 @@ def check_rules(project, data, gone):
     plan = []
     for r in store.active(data):
         for p in dict.fromkeys(r["where"]["paths"] + r["block"]["paths"]):
-            if GLOB & set(p):
-                continue
+            if GLOB & set(p):  # a glob follows the folder it lives in: generated/** -> generated
+                p = p[:min(p.index(c) for c in GLOB if c in p)].rsplit("/", 1)[0] if "/" in p else ""
+                if not p or GLOB & set(p):
+                    continue
             st = path_state(project, p, gone)
             if st:
                 plan.append((r, st[0], st[1], p.rstrip("/")))
@@ -206,7 +314,8 @@ def apply(project, data, date=None):
     for r, why, new, old in rules:
         if new:
             for field in ("where", "block"):
-                r[field]["paths"] = [new if p.rstrip("/") == old else p for p in r[field]["paths"]]
+                r[field]["paths"] = [new if p.rstrip("/") == old else new.rstrip("/") + p[len(old):]
+                                     if p.startswith(old + "/") else p for p in r[field]["paths"]]
             r["text"] = r["text"].replace(old, new)
             events.append(("moved", r, why))
         elif store.end(data, r["id"], why, date):

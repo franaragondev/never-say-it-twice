@@ -39,6 +39,9 @@ def parse_line(text):
 def body_of(project, rel, start, end):
     """The part of a rendered file that is ours, or None if it's gone. For CLAUDE.md that is the
     text between our markers; markers broken by hand count as "not readable" (False)."""
+    if "#" in rel:  # "CLAUDE.md#r3": a rule written in place of a line of theirs
+        from nsit import claudemd
+        return claudemd.inline_body(claudemd.inline_line(project, rel.split("#")[1])[1])
     try:
         with open(os.path.join(project, rel), encoding="utf-8") as f:
             text = f.read()
@@ -57,17 +60,21 @@ def body_of(project, rel, start, end):
 def absorb(project, data, start, end, session="", date=None):
     """Fold hand edits into the ledger. Returns events: (what, rule, detail) tuples."""
     events = []
+    if store.recovering(project, data):  # those files are not this ledger's to read back
+        return events
     for rel, rec in sorted((data.get("rendered") or {}).items()):
         body = body_of(project, rel, start, end)
         if body is False or (body is not None and digest(body) == rec.get("hash")):
             continue
-        lines = [parse_line(l) for l in (body or "").splitlines() if l.startswith("- ")]
+        # "- Enforces CLAUDE.md L7, ..." only points at a line of theirs: not a rule to read back
+        lines = [parse_line(l) for l in (body or "").splitlines()
+                 if l.startswith("- ") and not l.startswith("- Enforces CLAUDE.md")]
         seen = {l.get("id") for l in lines}
         for rid in rec.get("ids", []):
             if rid not in seen:
-                r = store.end(data, rid, "removed by hand from %s" % rel, date)
+                r = store.end(data, rid, "removed by hand from %s" % rel.split("#")[0], date)
                 if r:
-                    events.append(("ended", r, "removed by hand from %s" % rel))
+                    events.append(("ended", r, "removed by hand from %s" % rel.split("#")[0]))
         for l in lines:
             r = store.find(data, l.get("id") or "")
             if r is not None and r.get("status") == "active" and r["id"] in rec.get("ids", []):
@@ -86,10 +93,11 @@ def _take_edit(rule, line):
     changed = False
     if line["text"] and line["text"] != rule["text"]:
         rule["text"], changed = line["text"], True
-    if line.get("why") and line["why"] not in (rule["why"], "not given"):
+    from nsit import render  # late import: render imports us
+    if line.get("why") and line["why"] not in (rule["why"], "not given", render.short_why(rule)):
         rule["why"], changed = line["why"], True
     until = line.get("until")
-    if until and until != (rule["until"].get("text") or _until_default(rule)):
+    if until and until not in (rule["until"].get("text"), _until_default(rule), render.until_shown(rule)):
         rule["until"] = {"kind": "never", "value": "", "text": until}
         changed = True
     return changed

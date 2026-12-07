@@ -48,8 +48,35 @@ class RetireLineTest(unittest.TestCase):
         self.assertNotIn("`npm test`", text)
         self.assertIn("Run tests with `pnpm test`.", text)
         self.assertEqual(rec["line"], NPM)
-        self.assertIn("- ~~Run tests with `npm test`.~~ — removed from CLAUDE.md 2026-12-05: contradicted by r1"
-                      " · replaced by r1", self.read(os.path.join(".claude", "nsit", "RULES.md")))
+        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — contradicted by r1",
+                      self.read(os.path.join(".claude", "nsit", "RULES.md")))
+
+    def test_a_replaced_line_is_rewritten_in_place_and_comes_back_when_the_rule_ends(self):
+        from nsit import block
+        new = self.pnpm()
+        _, seen = claudemd.numbered(self.p)
+        rec = claudemd.replace_line(self.p, self.data, 4, seen[4], "contradicted by r1", new, date="2026-12-05")
+        self.assertEqual(rec["line"], NPM)
+        render.sync(self.p, self.data)
+        lines = self.read().split("\n")
+        self.assertEqual(lines[2:5], ["## Commands",  # its own section, its own place: no block at the bottom
+                                      "- Run tests with `pnpm test`. — why: we moved to pnpm · source: said by Ana, %s "
+                                      "· id: r1 <!-- nsit:r1 -->" % new["date"], "- Lint with `npm run lint`."])
+        self.assertNotIn(render.START, self.read())
+        index = self.read(os.path.join(".claude", "nsit", "RULES.md"))
+        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~", index)
+        self.assertIn("| r1 | advise | 0× | CLAUDE.md L4 (in place of your line) |", index)
+        self.assertNotIn("L4: - Run tests with `pnpm", claudemd.numbered(self.p)[0])  # ours: not one of their lines
+        self.write(self.read().replace("`pnpm test`.", "`pnpm test -r`."))  # the person edits it: taken in
+        render.sync(self.p, self.data)
+        self.assertEqual(store.find(self.data, "r1")["text"], "Run tests with `pnpm test -r`.")
+        self.assertTrue(self.read().split("\n")[3].endswith("· id: r1 <!-- nsit:r1 -->"))
+        self.assertEqual(block.check(self.p, self.data, "Edit", {"file_path": os.path.join(self.p, "CLAUDE.md"),
+                                                                 "old_string": "pnpm test -r", "new_string": "yarn"})[0],
+                         "deny")  # Claude can't reword it
+        store.end(self.data, "r1", "forgotten")
+        render.sync(self.p, self.data)
+        self.assertEqual(self.read(), MINE)  # their line is back
 
     def test_everything_else_stays_byte_for_byte(self):
         claudemd.retire_line(self.p, self.data, 4, NPM, "duplicate", self.pnpm())
@@ -83,6 +110,14 @@ class RetireLineTest(unittest.TestCase):
         self.assertTrue(claudemd.covers(rule, "- pricing.html can be edited freely"))
         self.assertFalse(claudemd.covers(rule, "- The guide in docs/ explains pricing, deploys, caching and tests."))
         self.assertFalse(claudemd.covers(rule, "Be nice."))
+
+    def test_an_identical_path_is_enough_a_similar_one_is_not(self):
+        metres = {"text": "Exportar las alturas de marea en metros, en tidewatch/export.py", "where": {"paths": [], "commands": []}}
+        self.assertTrue(claudemd.covers(metres, "Export tide heights in feet, rounded to two decimals, in tidewatch/export.py"))
+        freeze = {"text": "Do not edit anything under paginas/ until the redesign is merged.",
+                  "where": {"paths": ["paginas/**"], "commands": []}}
+        self.assertFalse(claudemd.covers(freeze, "Guardar las imágenes en paginas/img/ con texto alternativo."))
+        self.assertEqual(claudemd.anchors("Run tests with `npm test`, e.g. in src/app_main.py"), {"npm test", "src/app_main.py"})
 
     def test_lines_inside_our_block_are_not_the_persons(self):
         store.add(self.data, {"text": "Use pnpm.", "why": "lockfile"})

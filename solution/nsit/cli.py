@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from nsit import expire, notify, render, stale, store  # noqa: E402
+from nsit import expire, notify, quiet, render, stale, store  # noqa: E402
 
 USAGE = "usage: /nsit:forget <rule id, like r3>  ·  /nsit:review"
 
@@ -61,6 +61,11 @@ def review(project):
         out += ["- your CLAUDE.md line %d: %s (%s)" % (n, reasons, action) for action, n, _, reasons, _ in lines]
         out += ["- %s: %s" % (r["id"], why) for r, why, _, _ in rules]
         out += ["- %s: its condition is met: %s" % (r["id"], why) for r, why in due]
+    hush = quiet.quiet(project, data)
+    if hush:
+        out += ["", "Not come up in %d+ sessions on this machine (still needed? /nsit:forget <id> ends one; we end "
+                    "none ourselves):" % quiet.QUIET]
+        out += ["- %s (%d sessions): %s" % (r["id"], n, r["text"]) for r, n in hush]
     if data.get("pending"):
         out += ["", "%d remark(s) waiting for the model (it couldn't be reached)." % len(data["pending"])]
     old = [r for r in data["rules"] if r.get("status") != "active"][-5:]

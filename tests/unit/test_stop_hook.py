@@ -41,14 +41,38 @@ class StopHookTest(unittest.TestCase):
         transcript(self.t, [("npm test", False, "Exit code 1\nnpm error Missing script: test\nsecret stderr detail"),
                             ("pnpm test", True, "3 passed")])
         out = self.hook("Stop")
-        self.assertIn('nsit: learned "Run tests with `pnpm test`, not `npm test`." from a failed command -> CLAUDE.md',
-                      out["systemMessage"])
+        self.assertIn('nsit: learned "Use `pnpm test`, not `npm test`', out["systemMessage"])
         with open(os.path.join(self.p, "CLAUDE.md")) as f:
             text = f.read()
-        self.assertIn("Run tests with `pnpm test`, not `npm test`. — why: the project uses pnpm", text)
-        self.assertIn("by: learned from a failure", text)
+        self.assertIn("Use `pnpm test`, not `npm test` (`npm test` fails here: npm error Missing script: test). — why: "
+                      "the project uses pnpm", text)
+        self.assertIn("source: from a failure", text)
         self.assertNotIn("secret stderr detail", text)
         self.assertIsNone(self.hook("Stop"))  # nothing new in the transcript
+
+    def stub_answer(self, lesson):
+        with open(self.env["NSIT_CLAUDE"], "w") as f:
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'lessons': [%r]}}))\n"
+                    % (sys.executable, lesson))
+
+    def test_a_lesson_replaces_their_line_when_the_line_is_what_is_wrong(self):
+        mine = "# App\n\n- Run tests with `npm test`.\n- Lint with `pnpm lint`.\n"
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write(mine)
+        for n, kept in ((4, True), (3, False)):  # L4 is the lint line: not what failed, never dropped
+            self.stub_answer(dict(LESSON, replaces_line=n))
+            transcript(self.t, [("npm test", False, "Exit code 1\nnpm error Missing script: test"),
+                                ("pnpm test", True, "3 passed")])
+            out = self.hook("Stop", session_id="s%d" % n)
+            with open(os.path.join(self.p, "CLAUDE.md")) as f:
+                text = f.read()
+            self.assertEqual("- Run tests with `npm test`." in text, kept)
+            self.assertIn("- Lint with `pnpm lint`.", text)
+        with open(os.path.join(self.p, ".claude", "nsit", "RULES.md")) as f:
+            history = f.read()
+        self.assertIn("- REPLACED BY r1 ", history)
+        self.assertIn(": ~~Run tests with `npm test`.~~ — a failure showed it is wrong", history)
+        self.assertIn("a failure showed it is wrong: the project uses pnpm", history)
 
     def test_running_the_failing_form_again_climbs_the_ladder(self):
         transcript(self.t, [("npm test", False, "Exit code 1\nerr"), ("pnpm test", True, "ok")])
@@ -60,6 +84,18 @@ class StopHookTest(unittest.TestCase):
         transcript(self.t, [("ls", True, "a")])
         self.assertIsNone(self.hook("Stop"))
         self.assertEqual(os.listdir(self.p), [])
+
+    def test_a_block_shows_on_the_rules_line(self):
+        from nsit import render, store
+        with store.update(self.p) as data:
+            store.add(data, {"text": "Never publish by hand.", "why": "CI signs releases", "level": "deny",
+                             "block": {"commands": ["^npm publish"]}})
+            render.sync(self.p, data)
+        out = self.hook("PreToolUse", tool_name="Bash", tool_input={"command": "npm publish"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.hook("PreToolUse", tool_name="Bash", tool_input={"command": "npm publish --tag next"})
+        with open(os.path.join(self.p, "CLAUDE.md")) as f:
+            self.assertIn("· blocked 2×, last %s · id: r1" % store.today(), f.read())
 
     def test_a_command_rule_is_brought_up_before_the_command(self):
         sys.path.insert(0, os.path.join(ROOT, "solution"))

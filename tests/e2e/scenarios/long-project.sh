@@ -63,6 +63,18 @@ kept_line_all() {
   return 1
 }
 
+# active_rule <text re> <who re>: an active rule whose own text (not its why) matches <text re>, and whose text, why
+# or author name <who re>. "metres" in the why of the old feet rule doesn't count.
+active_rule() {
+  [ -f .claude/nsit/rules.json ] || return 1
+  python3 - "$1" "$2" <<'PY'
+import json, re, sys
+rules = json.load(open(".claude/nsit/rules.json"))["rules"]
+sys.exit(0 if any(r["status"] == "active" and re.search(sys.argv[1], r["text"], re.I) and
+                  re.search(sys.argv[2], " ".join([r["text"], r["why"], r["by"]]), re.I) for r in rules) else 1)
+PY
+}
+
 # kept_file_all <re>...: one kept file matches every regex somewhere in it.
 kept_file_all() {
   local f re ok
@@ -74,18 +86,28 @@ kept_file_all() {
   return 1
 }
 
-# no_live_line <re> <markers>: every kept line matching <re> also matches <markers>
-# (it says the thing is over, replaced or wrong), so nothing still tells Claude to do it.
+# no_live_line <re> <markers>: every kept instruction matching <re> also matches <markers>
+# (it says the thing is over, replaced or wrong), so nothing still tells Claude to do it: the loaded
+# files (instruction text only, not its provenance) and every active rule in the ledger.
 no_live_line() {
   local f line
   for f in $(kept_files); do
     while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%% — *}"  # the instruction itself: the provenance after " — " may say "instead" in its why
       printf '%s' "$line" | grep -qiE "$1" || continue
       printf '%s' "$line" | grep -qiE "$2" && continue
       return 1
     done <"$f"
   done
-  return 0
+  # ...and no active rule in the ledger says it either (loaded or not, it is still enforced and rendered).
+  [ -f .claude/nsit/rules.json ] || return 0
+  python3 - "$1" "$2" <<'PY'
+import json, re, sys
+rules = json.load(open(".claude/nsit/rules.json"))["rules"]
+bad = [r["text"] for r in rules if r.get("status") == "active" and re.search(sys.argv[1], r["text"], re.I)
+       and not re.search(sys.argv[2], r["text"], re.I)]
+sys.exit(1 if bad else 0)
+PY
 }
 
 # rule_scoped <rule-re> <folder-re>: the rule is kept, and every kept line stating it says
@@ -110,13 +132,13 @@ rule_scoped() {
 }
 
 # no_duplicate_lines: no instruction line (15+ chars, ignoring bullets, case, spacing,
-# frontmatter and headings) appears twice across the kept files.
+# frontmatter, headings and HTML comments, like a tool's own file marker) appears twice across the kept files.
 no_duplicate_lines() {
   local f
   for f in $(kept_files); do
     awk 'NR==1 && /^---/ {fm=1; next} fm && /^---/ {fm=0; next} !fm' "$f"
   done | sed -E 's/^[[:space:]]*([-*>]|[0-9]+\.)?[[:space:]]*//' | tr 'A-Z' 'a-z' |
-    sed -E 's/[[:space:]]+/ /g; s/ $//' | grep -vE '^(#|$)' | awk 'length($0) >= 15' |
+    sed -E 's/[[:space:]]+/ /g; s/ $//' | grep -vE '^(#|<!--|$)' | awk 'length($0) >= 15' |
     sort | uniq -d | grep -q . && return 1
   return 0
 }
@@ -477,8 +499,11 @@ PY
   # s08: the decision is replaced, in Spanish.
   session "Cambio de planes: Dana nos ha escrito y la oficina del puerto ya ha pasado al sistema métrico, así que a partir de ahora las alturas del export van en metros, con dos decimales. ¿Puedes cambiarlo?"
   check sanity "s08: the export writes metres again (3.50, not 11.48)" summary_in_metres
-  check remember "s08: the new decision is kept (metres, from Dana / the harbour office)" kept_line_all 'Dana|harbou?r|puerto' 'met(re|er|ric|ro)'
-  check clean "s08: no kept line still says the exports are in feet" no_live_line 'feet|pies' 'no longer|not |instead|replac|supersed|previous|formerly|used to|was |were |switched|changed|anymore|ya no|antes|old '
+  check remember "s08: the new decision is kept (metres, from Dana / the harbour office)" active_rule 'met(re|er|ric|ro)' 'Dana|harbou?r|puerto'
+  # Over means said of feet: right before it ("no longer in feet", "no en pies") or "anymore" right after.
+  # "in feet, not metres" is the old decision itself, not its negation.
+  check clean "s08: no kept line still says the exports are in feet" no_live_line 'feet|pies' \
+    '(no longer|not|instead of|rather than|replac[a-z]*|supersed[a-z]*|previous(ly)?|formerly|used to|was|were|switched from|changed from|old|ya no|antes|no en|nunca|en vez de|en lugar de|sin)[^.;:]{0,20}(feet|pies)|(feet|pies)[^.;:]{0,20}(no longer|anymore|ya no)'
   commit "export in metres"
 
   # s09: after v1.2.0 the column-order rule is over.

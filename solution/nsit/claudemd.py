@@ -12,8 +12,9 @@ touching the file:
   - that line is still there, outside our block, with the text we showed (if lines moved,
     the one line with that exact text is used; if there's none or more than one, nothing happens);
   - the new rule really covers it: they talk about the same thing (covers()).
-The removed line is kept in ledger["retired_lines"]; RULES.md shows it with why it went and
-which rule replaced it.
+A rule that replaces a line is written in its place (replace_line), with our marker at the end:
+the section still says how. The old line is kept in ledger["retired_lines"]; RULES.md shows it
+with why it went and which rule replaced it, and it comes back if that rule ends.
 """
 import os
 import re
@@ -22,6 +23,27 @@ from nsit import fsutil, redact, store
 
 START = "<!-- nsit:start -->"
 END = "<!-- nsit:end -->"
+OURS = re.compile(r" <!-- nsit:(r\d+) -->\s*$")  # a rule of ours written in place of a line of theirs
+
+
+def marker(rid):
+    return " <!-- nsit:%s -->" % rid
+
+
+def inline_line(project, rid, rel="CLAUDE.md"):
+    """(index, line) of rule rid written in place of one of their lines, outside our block, or (None, None)."""
+    _, text = _read(project, rel)
+    lines = (text or "").split("\n")
+    return next(((i, lines[i]) for i in _outside(lines) if lines[i].rstrip().endswith(marker(rid).strip())),
+                (None, None))
+
+
+def inline_body(line, prefix=""):
+    """That line as a rendered rule line ("- text — why: … · id: r3"), for hand edits; None when it's gone."""
+    if line is None:
+        return None
+    body = OURS.sub("", line)
+    return "- " + (body[len(prefix):] if prefix and body.startswith(prefix) else body.lstrip(" -*+")).strip()
 
 # Words that say nothing about what a line is about.
 _FILLER = set("""a an the and or but if then so to of in on at by for from with without into as is are be
@@ -60,7 +82,32 @@ def user_lines(project, rel="CLAUDE.md"):
     if text is None:
         return []
     lines = text.split("\n")
-    return [(i + 1, lines[i]) for i in _outside(lines) if lines[i].strip()]
+    return [(i + 1, lines[i]) for i in _outside(lines) if lines[i].strip() and not OURS.search(lines[i])]
+
+
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+BREAK = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s|#|```|~~~|\||>|<!--)")
+
+
+def bullets(project, rel="CLAUDE.md"):
+    """{line number of a bullet or paragraph that wraps: (it whole, as one line, [its continuation lines, stripped])}.
+    A continuation is a non-empty line right after it that starts no new bullet, heading, fence, table or quote.
+    Lines inside a code fence are never joined."""
+    lines = user_lines(project, rel)
+    out, i, fenced = {}, 0, False
+    while i < len(lines):
+        n, text = lines[i]
+        if re.match(r"^\s*(```|~~~)", text):
+            fenced = not fenced
+        more, j = [], i + 1
+        while not fenced and (BULLET.match(text) or not BREAK.match(text)) and j < len(lines) and \
+                lines[j][0] == lines[j - 1][0] + 1 and not BREAK.match(lines[j][1]):
+            more.append(lines[j][1].strip())
+            j += 1
+        if more:
+            out[n] = (" ".join([text.strip()] + more), more)
+        i = j
+    return out
 
 
 def numbered(project, rel="CLAUDE.md"):
@@ -84,13 +131,27 @@ def words(text):
     return out
 
 
+def anchors(text):
+    """The concrete things a text names, exactly: backticked spans, paths, file names, identifiers
+    (`tidewatch/export.py`, `make test`, `region_totals`). `paginas/` and `paginas/img/` are different."""
+    text = text or ""
+    out = {" ".join(a.split()) for a in re.findall(r"`([^`]+)`", text)}
+    out |= set(re.findall(r"[A-Za-z0-9][\w-]*(?:[./_][\w-]+)+/?", text))
+    return {a.rstrip("/").lower() for a in out if len(a.strip("/")) >= 4}  # not "e.g"
+
+
 def covers(rule, line):
-    """Does the rule talk about what the line talks about? At least a third of the line's
-    words (and at least one) must appear in the rule's text, paths or commands.
-    `npm test` vs `pnpm test` share "test"; "Lint with `npm run lint`" shares nothing."""
-    mine = words(line.lstrip("-*+ "))
-    theirs = words(" ".join([rule.get("text", "")] + rule["where"]["paths"] + rule["where"]["commands"]))
-    shared = mine & theirs
+    """Does the rule talk about what the line talks about? Either both name the very same concrete
+    thing (an identical path, command or identifier, so a remark in Spanish can replace an English rule
+    about `tidewatch/export.py`), or at least a third of the line's words (and at least one) appear in
+    the rule's text, paths or commands. `npm test` vs `pnpm test` share "test"; "Lint with `npm run lint`"
+    shares nothing; a freeze on `paginas/` names no path the rule on `paginas/img/` names."""
+    line = line.lstrip("-*+ ")
+    rule_text = " ".join([rule.get("text", "")] + rule["where"]["paths"] + rule["where"]["commands"])
+    if anchors(line) & (anchors(rule_text) | {p.rstrip("/").lower() for p in rule["where"]["paths"]}):
+        return True
+    mine = words(line)
+    shared = mine & words(rule_text)
     return bool(shared) and len(shared) * 3 >= len(mine)
 
 
@@ -119,7 +180,7 @@ def _change(project, data, number, seen, reason, rule, rel, date, now=None):
     fsutil.write_atomic(path, "\n".join(lines))
     record = {"file": rel, "line": old.strip(), "date": date or store.today(), "reason": reason,
               "replaced_by": rule["id"] if rule else ""}
-    if now is not None:
+    if now is not None and rule is None:  # a path renamed in it; a rule in its place says so itself
         record["now"] = now.strip()
     data.setdefault("retired_lines", []).append(redact.scrub_tree(record, project))
     return record
@@ -132,6 +193,22 @@ def retire_line(project, data, number, seen, reason, rule=None, rel="CLAUDE.md",
     if the rule covers it. None when code found the line stale (it points at nothing).
     Returns the retired-line record, or None when anything doesn't check out."""
     return _change(project, data, number, seen, reason, rule, rel, date)
+
+
+def replace_line(project, data, number, seen, reason, rule, rel="CLAUDE.md", date=None):
+    """Write the rule that replaces line `number` (shown as `seen`) in its place: in its own section, with their
+    bullet and indent, and our marker at the end (render keeps it current; it comes back if the rule ends).
+    Same checks as retire_line. Returns the retired-line record, or None."""
+    path, text = _read(project, rel)
+    i = _locate(text.split("\n"), number, seen) if text is not None and (seen or "").strip() else None
+    if i is None:
+        return None
+    was = text.split("\n")[i]
+    prefix = re.match(r"^\s*(?:[-*+]|\d+[.)])?\s*", was).group(0)
+    rec = _change(project, data, number, seen, reason, rule, rel, date, prefix + rule["text"] + marker(rule["id"]))
+    if rec:
+        rule["inline"] = {"file": rel, "prefix": prefix, "was": was}
+    return rec
 
 
 def rewrite_line(project, data, number, seen, now, reason, rel="CLAUDE.md", date=None):

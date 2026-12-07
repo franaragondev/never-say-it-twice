@@ -60,10 +60,132 @@ class PartsTest(unittest.TestCase):
                        ("./tools/check | tail", True, "Ran 2 tests\nOK")])
         seq, _ = learn.calls(t)
         self.assertEqual([ok for _, ok, _ in seq], [None, None, True, True])
-        self.assertEqual([p[0] for p in learn.pairs(seq)], ["./run-tests.sh 2>&1 | tail -60", "python3 -m pytest -q | tail"])
+        self.assertEqual([p[0] for p in learn.pairs(seq)], ["./run-tests.sh", "python3 -m pytest -q"])
         self.assertEqual(learn.pairs(seq)[0][3], ["./tools/check"])
         for _ in range(3):
             self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
+
+    def test_error_lines_are_found_wide_and_without_case(self):
+        for line in ("401 Unauthorized: token expired, aborting", "FATAL: no config", "Traceback (most recent call last):",
+                     "make: *** [test] Error 2", "2 failed, 3 passed", "exit=3", "Permission denied", "lib: not found"):
+            self.assertTrue(learn.CLEAR_ERROR.search(line), line)
+        for line in ("12 passed, 0 failed", "no errors found", "errors: 0", "all good"):
+            self.assertFalse(learn.CLEAR_ERROR.search(line), line)
+
+    def test_test_runners_and_printed_exit_codes_count_too(self):
+        for line in ("PIPESTATUS: 1", "PIPESTATUS=(0 2)", "rc=2", "RC: 127", "returncode=1", "exit_code: 3",
+                     "npm ERR! code ELIFECYCLE", " ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL", "AssertionError: 1 != 2",
+                     "E   ModuleNotFoundError: No module named 'x'", "3 tests failing", "  1 failing",
+                     "Tests: 2 failures", "  ✗ hero renders the title", "❌ lint", "returned 127",
+                     "process exited with 2", "make: *** [all] Error 1"):
+            self.assertTrue(learn.CLEAR_ERROR.search(line), line)
+        for line in ("PIPESTATUS: 0 0", "rc=0", "exit_code: 0", "12 passing, 0 failing", "0 failures", "✓ hero renders",
+                     "status=200", "returned 0", "all 5 suites ok",
+                     "err_count = len(errs)"):
+            self.assertFalse(learn.CLEAR_ERROR.search(line), line)
+
+    def test_a_cleaned_command_keeps_only_what_runs_and_stays_well_formed(self):
+        for raw, clean in (("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", "./run-tests.sh"),
+                           ("(python3 -m pytest -q 2>&1 | tail -80)", "python3 -m pytest -q"),
+                           ("./tools/check 2>&1 | tail -5 && python3 report.py data/sales.csv",
+                            "./tools/check && python3 report.py data/sales.csv"),
+                           ("cd /x; ./bin/runtests --all 2>&1 | tail -20 || echo broke", "./bin/runtests --all"),
+                           ("cat README.md", "cat README.md")):
+            self.assertEqual(learn.clean_command(raw), clean, raw)
+
+    def test_a_command_only_reads_when_every_part_of_it_reads(self):
+        for c in ("cat run-tests.sh", "cat a && echo ---- && grep -n x b | head -5", "git log --oneline | head",
+                  "cd app; sed -n 1,20p x.py", "find . -name '*.py' | wc -l"):
+            self.assertTrue(learn.read_only(c), c)
+        for c in ("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", "cat x > y",
+                  "find . -name '*.pyc' -delete", "git status && npm test", "sed -i s/a/b/ x", ""):
+            self.assertFalse(learn.read_only(c), c)
+
+    def test_a_runner_hidden_behind_a_cat_is_still_a_case(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", True,
+                        "#!/bin/sh\n----\nerror: this runner was removed. Use ./tools/check instead."),
+                       ("cat README.md", True, "error: is a word in docs"), ("./tools/check", True, "OK")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([ok for _, ok, _ in seq], [None, True, True])
+
+    def test_a_compound_command_that_hid_a_failure_is_a_case(self):
+        seq = [("cd app; ./bin/runtests; echo done", True, "401 Unauthorized\naborting\ndone"),
+               ("python3 -m pytest -q", True, "4 passed")]
+        calls = [(c, None if learn.CLEAR_ERROR.search(o) else True, o) for c, _, o in seq]
+        self.assertEqual(learn.pairs(calls)[0][:3], ("./bin/runtests", "401 Unauthorized / aborting", ["python3 -m pytest -q"]))
+
+    def test_the_other_parts_of_the_same_call_are_fix_candidates(self):
+        out = ("runtests: fetching CI profile ...\nruntests: 401 Unauthorized (token revoked)\n"
+               "runtests: aborting, no tests were run\nexit=1\n---\nRan 4 tests in 0.01s\n\nOK")
+        cmd = 'sh tools/runtests.sh; echo "exit=$?"; echo ---; python3 -m unittest discover -s tests -v 2>&1 | tail -5'
+        found = learn.pairs([(cmd, None, out)])
+        self.assertEqual(found[0][0], "sh tools/runtests.sh")
+        self.assertEqual(found[0][2], ["python3 -m unittest discover -s tests -v"])
+        # the fix ran first in the call: the error still says which part failed
+        found = learn.pairs([("python3 -m unittest discover -s tests; sh tools/runtests.sh", None, out)])
+        self.assertEqual(found[0][:1] + (found[0][2],), ("sh tools/runtests.sh", ["python3 -m unittest discover -s tests"]))
+        # and code still checks the pattern catches the failing part and spares the fix
+        raw = {"case": 1, "fix": "python3 -m unittest discover -s tests -v", "failed_pattern": "runtests|unittest",
+               "text": "Run tests with `python3 -m unittest discover -s tests -v`, not `sh tools/runtests.sh`.",
+               "why": "the CI profile token was revoked (401)"}
+        self.assertEqual(learn.lesson_rule(raw, *learn.pairs([(cmd, None, out)])[0])["block"], {})
+        raw["failed_pattern"] = "runtests\\.sh"
+        self.assertEqual(learn.lesson_rule(raw, *learn.pairs([(cmd, None, out)])[0])["block"],
+                         {"commands": ["runtests\\.sh"]})
+
+    def test_a_case_says_when_their_claude_md_gives_the_failed_command(self):
+        seen = {3: "## Testing", 4: "- Run the tests with `sh tools/runtests.sh`."}
+        self.assertIn("their CLAUDE.md L4 says to run it", learn._given("sh tools/runtests.sh", seen))
+        self.assertEqual(learn._given("npm test", seen), "")
+
+    def test_a_lesson_only_replaces_the_line_that_gives_the_failed_command(self):
+        seen = {4: "- Run the tests with `npm test`.", 5: "- Lint with `pnpm lint`."}
+        r = learn.lesson_rule(dict(LESSON, replaces_line=4), "npm test", "e", ["pnpm test"], seen=seen)
+        self.assertEqual(r["replaces_line"], 4)
+        r = learn.lesson_rule(dict(LESSON, replaces_line=5), "npm test", "e", ["pnpm test"], seen=seen)
+        self.assertNotIn("replaces_line", r)
+
+    def test_commands_are_kept_as_a_person_would_type_them(self):
+        self.assertEqual(learn.clean_command("cd /tmp/x && ./tools/check 2>&1 | tail -40; echo done"), "./tools/check")
+        self.assertEqual(learn.clean_command("python3 -m unittest discover -s tests | head -5"),
+                         "python3 -m unittest discover -s tests")
+        for bad in ("cat run-tests.sh; echo ---; cat tests/test_report.py; ls -R ...", "x" * 120, "a\nb"):
+            self.assertIsNone(learn.clean_command(bad))
+
+    def test_a_lesson_always_reads_use_x_not_y_with_the_error(self):
+        r = learn.lesson_rule(dict(LESSON, text="Prefer pnpm.", fix="python3 -m unittest discover -s tests",
+                                   failed_pattern=r"runtests\.sh", why="its CI token was revoked"),
+                              "sh tools/runtests.sh",
+                              "runtests: 401 Unauthorized (token [redacted] revoked) / runtests: aborting, no tests were run",
+                              ["python3 -m unittest discover -s tests"])
+        self.assertEqual(r["text"], "Use `python3 -m unittest discover -s tests`, not `sh tools/runtests.sh` "
+                                    "(`sh tools/runtests.sh` fails here: runtests: 401 Unauthorized (token [redacted] revoked)).")
+        self.assertEqual(learn.lesson_text("pnpm test", "npm test", "exit 1: npm error Missing script: test"),
+                         "Use `pnpm test`, not `npm test` (`npm test` fails here: npm error Missing script: test).")
+        self.assertEqual(learn.lesson_text("./tools/check", "./run-tests.sh", ""),
+                         "Use `./tools/check`, not `./run-tests.sh` (`./run-tests.sh` fails here).")
+
+    def test_a_why_that_restates_the_rule_is_no_why(self):
+        self.assertTrue(learn.restates("Use pnpm test instead of npm test.", "Run tests with `pnpm test`, not `npm test`."))
+        self.assertFalse(learn.restates("there is no npm lockfile; the project uses pnpm", "Run tests with `pnpm test`."))
+        self.assertIsNone(learn.lesson_rule(dict(LESSON, why="Run tests with pnpm test"), "npm test", "e", ["pnpm test"]))
+
+    def test_a_restating_why_is_asked_once_more_then_dropped(self):
+        answers = iter([[dict(LESSON, why="run tests with pnpm test, not npm test")], [LESSON]])
+        with mock.patch.object(learn.capture, "ask_model", side_effect=lambda *a, **k: next(answers)) as ask:
+            rules = learn.look(self.tmp.name, self.turn([("npm test", False, "Exit code 1\nerr"), ("pnpm test", True, "")]))
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn("there is no npm lockfile", rules[0]["why"])
+        answers = iter([[dict(LESSON, why="run tests with pnpm test")]] * 2)
+        with mock.patch.object(learn.capture, "ask_model", side_effect=lambda *a, **k: next(answers)):
+            self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "x"), ("pnpm test", True, "")],
+                                                                 "s2")), [])
+
+    def turn(self, calls, session="s1"):
+        t = os.path.join(self.tmp.name, "t-%s.jsonl" % session)
+        transcript(t, calls)
+        return {"session_id": session, "transcript_path": t}
 
     def test_a_call_our_own_hook_refused_is_not_a_failure(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
@@ -76,11 +198,29 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(learn.pairs(seq), [])
         self.assertEqual(learn.keeps_failing(self.tmp.name, seq, "s1"), [])
 
+    def test_a_refused_permission_is_no_failure_and_never_keeps_failing(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        refusals = [
+            "This Bash command contains multiple operations. The following part requires approval: "
+            "python3 -m unittest discover -s tests 2>&1",
+            "This Bash command contains multiple operations. The following parts require approval: "
+            "python3 -m unittest discover -s tests, echo \"done\"",
+            "This command requires approval",
+            "Claude requested permissions to write to /tmp/x/calc.py, but you haven't granted it yet.",
+            "The user doesn't want to proceed with this tool use. The tool use was rejected."]
+        transcript(t, [("python3 -m unittest discover -s tests 2>&1", False, r) for r in refusals])
+        seq, _ = learn.calls(t)
+        self.assertEqual(seq, [])
+        for s in ("s1", "s2", "s3"):
+            self.assertEqual(learn.keeps_failing(self.tmp.name, seq, s), [])
+        transcript(t, [("python3 -m unittest discover -s tests", False, "Exit code 1\nFAILED (failures=1)")])
+        self.assertEqual(len(learn.calls(t)[0]), 1)  # a real failure still counts
+
     def test_a_failure_offers_every_command_that_worked_after_it_and_what_its_error_names(self):
         seq = [("./run-tests.sh", False, "Exit code 1\nerror: this runner was removed. Use ./tools/check instead."),
                ("ls tools", True, "check"), ("./tools/check", True, "ok"), ("./tools/check", True, "ok")]
         self.assertEqual(learn.pairs(seq), [("./run-tests.sh", "exit 1: error: this runner was removed. Use "
-                                             "./tools/check instead.", ["ls tools", "./tools/check"], ["./tools/check"])])
+                                             "./tools/check instead.", ["./tools/check"], ["./tools/check"])])  # `ls` only reads
         self.assertEqual(learn.pairs([("npm test", False, "x")]), [])
         self.assertEqual(learn.named("Unknown command. Did you mean `pnpm test`?\nsee 'docs/TESTING.md'"),
                          ["pnpm test", "docs/TESTING.md"])
@@ -88,13 +228,14 @@ class PartsTest(unittest.TestCase):
     def test_the_fix_must_be_a_candidate_and_the_pattern_must_catch_the_failure_and_spare_it(self):
         r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["ls", "pnpm test"])
         self.assertEqual(r["block"], {"commands": ["^npm test"]})
-        self.assertIn("learned: `npm test` failed, exit 1: err; `pnpm test` worked", r["why"])
+        self.assertEqual(r["learned"], "`npm test` failed, exit 1: err; `pnpm test` worked")
+        self.assertNotIn("failed", r["why"])  # loaded every session: the detail lives in RULES.md
         self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="test"), "npm test", "e", ["pnpm test"])["block"], {})
         self.assertEqual(learn.lesson_rule(dict(LESSON, failed_pattern="(("), "npm test", "e", ["pnpm test"])["block"], {})
         self.assertIsNone(learn.lesson_rule(dict(LESSON, fix="yarn test"), "npm test", "e", ["pnpm test"]))
         named = learn.lesson_rule(dict(LESSON, fix="./tools/check", failed_pattern="run-tests"), "./run-tests.sh", "e",
                                   ["ls tools"], ["./tools/check"])
-        self.assertIn("`./tools/check` named in the error", named["why"])
+        self.assertIn("`./tools/check` named in the error", named["learned"])
 
     def test_a_command_that_keeps_failing_becomes_an_instruction_once(self):
         fail = [("npm run e2e", False, "Exit code 1\nError: no browser")]
@@ -103,8 +244,8 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(due, [("npm run e2e", "exit 1: Error: no browser", 3, 2)])
         self.assertEqual(learn.keeps_failing(self.tmp.name, fail, "s3"), [])
         r = learn.instruction(*due[0])
-        self.assertEqual(r["text"], "`npm run e2e` keeps failing here (exit 1: Error: no browser): "
-                                    "find out why before running it again.")
+        self.assertEqual(r["text"], "`npm run e2e` keeps failing here: find out why before running it again.")
+        self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
 
     def test_a_success_resets_the_count(self):
         learn.keeps_failing(self.tmp.name, [("make docs", False, "e")] * 2, "s1")

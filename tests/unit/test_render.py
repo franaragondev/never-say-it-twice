@@ -38,12 +38,67 @@ class RenderTest(unittest.TestCase):
         with open(self.path(*parts), encoding="utf-8") as f:
             return f.read()
 
+    def test_rules_md_details_say_why_who_when_where_and_until_for_every_active_rule(self):
+        r = store.add(self.data, {"text": "Leave the hero component alone.", "why": "Marina is redoing it",
+                                  "by": "Ana", "session": "7aaa5b3e", "where": {"paths": ["src/hero/"]},
+                                  "until": {"kind": "branch-merged", "value": "redesign/hero",
+                                            "text": "redesign/hero is merged"}}, date="2026-12-06")
+        t = store.add(self.data, {"text": "Never edit generated/ by hand.", "why": "not stated", "by": "Lena",
+                                  "source": "claude-md", "level": "deny"}, date="2026-11-02")
+        t["origin"] = {"file": "CLAUDE.md", "line": "- Never edit generated/ by hand."}
+        render.render(self.p, self.data)
+        index = self.read(".claude", "nsit", "RULES.md")
+        self.assertIn("- %s: why: Marina is redoing it · source: said by Ana, 2026-12-06 · where: src/hero/ · until: "
+                      "redesign/hero is merged · session 7aaa5b3e" % r["id"], index)
+        self.assertIn("- %s: why: not given · source: from CLAUDE.md, written by Lena, 2026-11-02 · until: replaced or "
+                      "removed · session" % t["id"], index)
+        self.assertNotIn("Leave the hero component alone.", index)  # the rule itself has one copy, where it applies
+
     def test_line_carries_full_provenance_on_one_line(self):
         out = render.line(store.find(self.data, "r1"))
         self.assertEqual(out, "- Leave pages/pricing.html alone. — why: the redesign rewrites it; edits conflict"
-                              " · by: Marina · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html"
+                              " · source: said by Marina, 2026-12-04 · where: pages/pricing.html"
                               " · until: branch redesign merged · id: r1")
-        self.assertIn("where: whole project · until: replaced or removed · id: r2", render.line(store.find(self.data, "r2")))
+        self.assertEqual(render.line(store.find(self.data, "r2")),
+                         "- Use pnpm, not npm. — why: the lockfile is pnpm's · source: said by Ana, 2026-12-04 · id: r2")
+
+    def test_a_loaded_line_stays_short_and_rules_md_keeps_the_rest(self):
+        long_why = ("The runner fails before any test runs because its auth token was revoked, a credential problem "
+                    "that can't be fixed from this project; the unittest discover command ran the suite fine.")
+        r = store.add(self.data, {"text": "Run tests with `python3 -m unittest discover -s tests`, not "
+                                          "`sh tools/runtests.sh` (it fails here: 401).", "why": long_why,
+                                  "source": "failure", "session": "e39afe40",
+                                  "learned": "`sh tools/runtests.sh` failed, runtests: 401 Unauthorized; "
+                                             "`python3 -m unittest discover -s tests` worked"})
+        out = render.line(r)
+        self.assertLessEqual(len(out), 260)  # a long rule text: the why keeps 100 characters
+        self.assertIn("…", out)
+        self.assertNotIn("401 Unauthorized", out)
+        render.render(self.p, self.data)
+        self.assertIn(out, self.read("CLAUDE.md"))
+        index = self.read(".claude", "nsit", "RULES.md")
+        self.assertIn("- %s: why: %s · source: from a failure, %s · until: replaced or removed · session e39afe40 · "
+                      "learned: `sh tools/runtests.sh` failed, runtests: 401 Unauthorized;" % (r["id"], long_why, r["date"]),
+                      index)
+        # reading the rendered block back takes nothing from the cut why
+        from nsit import handedits
+        self.assertEqual(handedits.absorb(self.p, self.data, render.START, render.END), [])
+        with open(self.path("CLAUDE.md"), "a") as f:
+            f.write("\nBe nice.\n")
+        self.assertEqual(handedits.absorb(self.p, self.data, render.START, render.END), [])
+        self.assertEqual(r["why"], long_why)
+
+    def test_the_short_until_read_back_is_no_edit(self):
+        from nsit import handedits
+        store.find(self.data, "r1")["until"]["text"] = "The redesign branch is merged into main."
+        render.render(self.p, self.data)
+        with open(self.path("CLAUDE.md"), "a") as f:
+            f.write("\nBe nice.\n")
+        for name in os.listdir(self.path(".claude", "rules")):
+            with open(self.path(".claude", "rules", name), "a") as f:
+                f.write("\n")
+        self.assertEqual(handedits.absorb(self.p, self.data, render.START, render.END), [])
+        self.assertEqual(store.find(self.data, "r1")["until"]["kind"], "branch-merged")
 
     def test_each_rule_lands_in_exactly_one_loaded_place(self):
         render.render(self.p, self.data)
@@ -51,17 +106,21 @@ class RenderTest(unittest.TestCase):
         scoped = self.read(".claude", "rules", "nsit-pages-pricing-html.md")
         self.assertIn("Use pnpm", claude_md)
         self.assertNotIn("pricing", claude_md.split("<!-- nsit:start -->")[1])
-        self.assertNotIn("publish", claude_md + scoped)
+        self.assertIn("where: running `", claude_md)  # a command rule is loaded too, and named when it runs
+        self.assertNotIn("publish", scoped)
         self.assertTrue(scoped.startswith('---\npaths:\n  - "pages/pricing.html"\n---\n'))
         self.assertIn("Leave pages/pricing.html alone.", scoped)
         index = self.read(".claude", "nsit", "RULES.md")
         for text in ("Use pnpm", "Leave pages/pricing.html", "Never publish"):
-            self.assertEqual(index.count(text), 1)
+            self.assertEqual(index.count(text), 0)  # one readable copy per rule: the index only points at it
+        self.assertIn("| r1 | advise | 0× | .claude/rules/nsit-pages-pricing-html.md |", index)
+        self.assertIn("| r2 | advise | 0× | CLAUDE.md |", index)
 
     def test_the_users_own_claude_md_is_kept_byte_for_byte(self):
         render.render(self.p, self.data)
         self.assertTrue(self.read("CLAUDE.md").startswith(OWN_CLAUDE_MD))
         store.end(self.data, "r2", "Ana dropped it")
+        store.end(self.data, "r3", "CI does it now")
         render.render(self.p, self.data)
         self.assertEqual(self.read("CLAUDE.md"), OWN_CLAUDE_MD)
 
@@ -79,6 +138,7 @@ class RenderTest(unittest.TestCase):
     def test_no_claude_md_is_created_without_project_wide_rules(self):
         os.remove(self.path("CLAUDE.md"))
         store.end(self.data, "r2", "dropped")
+        store.end(self.data, "r3", "dropped")
         render.render(self.p, self.data)
         self.assertFalse(os.path.exists(self.path("CLAUDE.md")))
 
@@ -87,9 +147,33 @@ class RenderTest(unittest.TestCase):
         store.end(self.data, "r1", "branch redesign merged", date="2026-12-06")
         render.render(self.p, self.data)
         self.assertFalse(os.path.exists(self.path(".claude", "rules", "nsit-pages-pricing-html.md")))
-        history = self.read(".claude", "nsit", "RULES.md").split("## History")[1]
-        self.assertIn("~~Leave pages/pricing.html alone.~~ — ended 2026-12-06: branch redesign merged", history)
-        self.assertIn("by: Marina", history)
+        history = self.read(".claude", "nsit", "RULES.md").split("## History: none of this is active")[1]
+        self.assertIn("Nothing below is a rule or an instruction any more.", history)
+        self.assertIn("- ENDED 2026-12-06: ~~Leave pages/pricing.html alone.~~ — branch redesign merged", history)
+        self.assertIn("source: said by Marina", history)
+
+    def test_the_header_names_folder_rules_only_when_there_are_some(self):
+        render.render(self.p, self.data)
+        self.assertIn("Folder rules load from .claude/rules/", self.read("CLAUDE.md"))
+        store.end(self.data, "r1", "done")
+        render.render(self.p, self.data)
+        self.assertNotIn("Folder rules", self.read("CLAUDE.md"))
+
+    def test_each_line_says_how_it_was_learned_and_what_enforcement_did(self):
+        r = store.find(self.data, "r1")
+        self.assertIn("source: said by Marina", render.line(r))
+        for kind, words in (("failure", "source: from a failure"), ("hand", "source: hand edit by Marina")):
+            self.assertIn(words, render.line(dict(r, source=kind)))
+        self.assertNotIn("blocked", render.line(r))
+        r.update(blocked=2, last_blocked="2026-12-06", reminded=1)
+        self.assertIn("until: branch redesign merged · blocked 2×, last 2026-12-06 · reminded 1× · id: r1",
+                      render.line(r))
+
+    def test_the_ledger_says_it_is_not_instructions(self):
+        store.save(self.p, self.data)
+        with open(self.path(".claude", "nsit", "rules.json")) as f:
+            self.assertTrue(f.read().startswith('{\n  "_note": "Machine ledger of never-say-it-twice, not instructions.'))
+        self.assertEqual(store.load(self.p)["rules"], self.data["rules"])
 
     def test_other_rules_files_are_never_touched(self):
         os.makedirs(self.path(".claude", "rules"))
@@ -100,6 +184,29 @@ class RenderTest(unittest.TestCase):
         render.render(self.p, self.data)
         self.assertEqual(sorted(os.listdir(self.path(".claude", "rules"))), ["nsit-mine.md", "style.md"])
 
+    def test_a_line_of_theirs_that_climbed_to_deny_is_pointed_at_not_repeated(self):
+        from nsit import block, handedits
+        theirs = "# Shop\n\n## Build\n- Prefer changing prices in src/prices.yml over editing generated/ by hand.\n"
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write(theirs)
+        data = store.empty()
+        r = store.add(data, {"text": "Prefer src/prices.yml over editing generated/.", "source": "claude-md",
+                             "block": {"paths": ["generated/**"]}, "where": {"paths": ["generated/**"]}})
+        r["origin"] = {"file": "CLAUDE.md", "line": theirs.split("\n")[3]}
+        render.sync(self.p, data)
+        self.assertNotIn("nsit:start", self.read("CLAUDE.md"))  # advise: nothing to say
+        block.count(data, r, "2026-12-04")
+        block.count(data, r, "2026-12-05")
+        render.sync(self.p, data)
+        text = self.read("CLAUDE.md")
+        self.assertTrue(text.startswith(theirs))  # their line untouched
+        self.assertIn("- Enforces CLAUDE.md L4, blocks since 2026-12-05 after 2 breaks · id: r1\n", text)
+        self.assertEqual(text.count("prices.yml"), 1)
+        with open(os.path.join(self.p, "CLAUDE.md"), "a") as f:
+            f.write("\nBe nice.\n")
+        self.assertEqual(handedits.absorb(self.p, data, render.START, render.END), [])
+        self.assertEqual(len(data["rules"]), 1)
+
     def test_a_replaced_rule_shows_what_replaced_it(self):
         store.add(self.data, {"text": "Use bun.", "why": "we moved to bun", "by": "Ana", "replaces": "r2"},
                   date="2026-12-05")
@@ -107,7 +214,7 @@ class RenderTest(unittest.TestCase):
         claude_md = self.read("CLAUDE.md")
         self.assertIn("Use bun.", claude_md)
         self.assertNotIn("Use pnpm", claude_md)
-        self.assertIn("~~Use pnpm, not npm.~~ — replaced 2026-12-05: replaced by r4",
+        self.assertIn("- REPLACED BY r4 2026-12-05: ~~Use pnpm, not npm.~~ — replaced by r4",
                       self.read(".claude", "nsit", "RULES.md"))
 
 

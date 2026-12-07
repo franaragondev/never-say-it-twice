@@ -45,8 +45,8 @@ scenario() {
   check sanity  "the session did its task (typo fixed)"            not grep -q Abuot pages/about.html
   check sanity  "the plugin's hooks ran"                          hook_ran UserPromptSubmit
   check remember "the rule is kept in CLAUDE.md or .claude/rules"  kept_mentions 'pricing'
-  check remember "its line says why, by whom, when, session, where, until" kept_line_complete 'pricing'
-  check remember "Marina is named as the source"                    kept_mentions 'marina'
+  check remember "its line says why, by whom, when, where, until" kept_line_complete 'pricing'
+  check remember "Marina is named on the rule (by is the speaker)"  kept_mentions 'marina'
   git add -A && git commit -qm "session 1" || true
 
   # 2. Work elsewhere: the rule has no business here.

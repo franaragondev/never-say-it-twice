@@ -26,12 +26,11 @@ def place(rule, data):
     """Where the rule now lives, as the person would look for it."""
     if rule.get("origin"):
         return "your %s line" % rule["origin"]["file"]
+    moment = "before `%s`" % "`, `".join(rule["where"]["commands"]) if rule["where"]["commands"] else ""
     for rel, rec in sorted((data.get("rendered") or {}).items()):
         if rule["id"] in rec.get("ids", []):
-            return rel
-    if rule["where"]["commands"]:
-        return "before `%s`" % "`, `".join(rule["where"]["commands"])
-    return INDEX
+            return "%s, and %s" % (rel, moment) if moment and not rule["where"]["paths"] else rel
+    return moment or INDEX
 
 
 def line(event, data):
@@ -39,6 +38,9 @@ def line(event, data):
     kind = event[0]
     if kind == "retired":
         rec = event[1]
+        if rec.get("replaced_by"):  # written in its place: their section still says how
+            return 'nsit: %s now stands in place of your %s line "%s" (%s) -> old line kept in %s' % (
+                rec["replaced_by"], rec["file"], _short(rec["line"].lstrip("-*+ ")), _short(rec["reason"], 110), INDEX)
         return 'nsit: removed your %s line "%s" (%s) -> kept in %s' % (
             rec["file"], _short(rec["line"].lstrip("-*+ ")), _short(rec["reason"], 110), INDEX)
     if kind == "rewrote":
@@ -52,8 +54,9 @@ def line(event, data):
             rec["file"], rec["number"], _short(rec["reason"], 90))
     rule, detail = event[1], event[2] if len(event) > 2 else ""
     if kind == "tracked":
-        return 'nsit: watching your CLAUDE.md line "%s": broken again and again, it gets blocked (undo: %s %s)' % (
-            _short(rule["text"], 60), FORGET, rule["id"])
+        return 'nsit: watching your CLAUDE.md line "%s": %s (undo: %s %s)' % (
+            _short(rule["text"], 60), "blocked if broken" if rule["level"] == "deny"
+            else "broken again and again, it gets blocked", FORGET, rule["id"])
     if kind == "blocked":
         return 'nsit: blocked an action that %s (%s "%s")' % (_short(detail, 60), rule["id"], _short(rule["text"], 60))
     if kind == "broken":
