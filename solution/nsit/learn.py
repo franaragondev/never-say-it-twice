@@ -260,6 +260,41 @@ def clean_command(command):
     return c if c and len(c) <= 100 else None
 
 
+def segments(command):
+    """Every part of a call that does something and can be shown, each on its own, split outside quotes: a part
+    that can't be shown (too long, cut off) is left out, not the whole call.
+    `x 2>&1; echo "EXIT=$?"; python3 report.py a.csv; python3 -c "<long>"` -> [`x`, `python3 report.py a.csv`]."""
+    c = safe_command(command or "")
+    if "\u2026" in c:
+        return []
+    out, cur, quote = [], "", None
+    i = 0
+    while i < len(c):
+        ch = c[i]
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif c.startswith("&&", i) or ch in ";\n":
+            out.append(cur)
+            cur, i = "", i + (2 if ch == "&" else 1)
+            continue
+        cur += ch
+        i += 1
+    out.append(cur)
+    found = []
+    for p in out:
+        for pattern in NOISE:
+            p = re.sub(pattern, " ", p)
+        if "$(" not in p:
+            p = re.sub(r"(^|[\s;&|])\(\s*|\s*\)(?=$|[\s;&|])", r"\1 ", p)
+        p = " ".join(p.split())
+        if p and len(p) <= 100 and "..." not in p and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
+                and not read_only(p) and p not in found:
+            found.append(p)
+    return found
+
+
 def culprit(parts, output):
     """Which part of a call printed the error: the one whose script or command name the error lines mention
     (`runtests: 401 Unauthorized` -> `sh tools/runtests.sh`), else the first."""
@@ -296,9 +331,13 @@ def pairs(seq, project=None):
         # pattern catches the failing part and spares the fix)
         worked = [p for p in parts if p != mine and not read_only(p)]
         for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
-            c = clean_command(redact.scrub(c, project))
-            if good and c and c != mine and c not in worked and not read_only(c):  # reading a file fixes nothing
-                worked.append(c)
+            if not good:
+                continue
+            c = redact.scrub(c, project)
+            whole = clean_command(c)  # the call as typed, then each of its parts: one ran fine if the call did
+            for w in ([whole] if whole else []) + segments(c):
+                if w != mine and w not in worked and not read_only(w):  # reading a file fixes nothing
+                    worked.append(w)
         names = named(output, project)
         if worked or names:
             out.append((mine, summary(output, project), worked, names))
@@ -318,7 +357,7 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
         return None
     # Code writes the text, always the same shape: it reads right at every level, a deny on Y included.
     text = lesson_text(fix, failed, error)
-    ran = fix in worked
+    ran = fix in worked or any(fix in segments(w) for w in worked)  # `a && b` worked: so did a
     if not ran and not any(fix == n or fix in n or n in fix for n in names):
         return None
     from nsit import block  # the same matching the hook uses: a pattern it can't hit is no block

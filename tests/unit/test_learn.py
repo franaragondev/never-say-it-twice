@@ -239,6 +239,29 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(learn.named("Unknown command. Did you mean `pnpm test`?\nsee 'docs/TESTING.md'"),
                          ["pnpm test", "docs/TESTING.md"])
 
+    def test_a_fix_that_ran_in_a_chain_is_matched_segment_by_segment(self):
+        unittest_ = "python3 -m unittest discover -s tests -t . -q"
+        failed = ('./run-tests.sh 2>&1; echo "EXIT=$?"', None,
+                  "docker: Error response from daemon: no such host\nEXIT=125")
+        chain = unittest_ + ' 2>&1; echo "EXIT=$?"; python3 report.py data/sales.csv; git diff --stat'
+        raw = {"case": 1, "fix": unittest_, "failed_pattern": "run-tests\\.sh", "replaces_line": 0,
+               "text": "Run tests with `%s`, not `./run-tests.sh`." % unittest_,
+               "why": "run-tests.sh pulls a CI docker image this machine cannot reach"}
+        found = learn.pairs([failed, (chain, True, "Ran 2 tests\n\nOK\nEXIT=0\nmug\t29.56")])
+        self.assertIn(unittest_, found[0][2])
+        self.assertIsNotNone(learn.lesson_rule(raw, *found[0]))
+        # offered as the whole line only, the way it was: every segment before the last ran fine
+        self.assertIsNotNone(learn.lesson_rule(raw, "./run-tests.sh", "e",
+                                               [unittest_ + " && python3 report.py data/sales.csv"]))
+        # a part that can't be shown beside it (a long python3 -c) no longer hides the whole call
+        long = (unittest_ + " 2>&1 | tail -5; python3 -c \"import ast,sys; t=ast.parse(open('report.py').read()); "
+                "print({n.module if isinstance(n, ast.ImportFrom) else n.names[0].name for n in ast.walk(t) "
+                "if isinstance(n, (ast.Import, ast.ImportFrom))})\"")
+        self.assertIn(unittest_, learn.pairs([failed, (long, True, "OK\n{'csv', 'sys'}")])[0][2])
+        # what never ran is still no fix
+        self.assertIsNone(learn.lesson_rule(dict(raw, fix="python3 -m pytest"), "./run-tests.sh", "e",
+                                            [unittest_ + " && python3 report.py data/sales.csv"]))
+
     def test_the_fix_must_be_a_candidate_and_the_pattern_must_catch_the_failure_and_spare_it(self):
         r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["ls", "pnpm test"])
         self.assertEqual(r["block"], {"commands": ["^npm test"]})
