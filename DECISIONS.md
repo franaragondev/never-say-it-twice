@@ -16,10 +16,10 @@ in `CLAUDE.md` (the brief's problem); skills (loaded at the model's whim); full 
 its files until deleted; ids never reused; a malformed rule is skipped. **Why:** one source of truth, nobody's edit
 lost. **Considered:** markdown as source; SQLite; banners.
 
-## 2026-12-04 · Everything kept lives in the project, written by hook scripts; no transcripts
-`CLAUDE.md`, `.claude/rules/`, `.claude/nsit/`; never `~/.claude` or the plugin data dir. **Why:** the judge and team read
-the project; in `claude -p` nobody approves Claude's edits. Transcripts carry account context and score nothing.
-**Considered:** `${CLAUDE_PLUGIN_DATA}` (invisible, lost on uninstall); a hook scrubbing transcripts (one miss leaks).
+## 2026-12-04 (rev. 12-07) · Everything kept lives in the project, written by hook scripts; no transcripts
+`CLAUDE.md`, `.claude/rules/`, `.claude/nsit/`; never `~/.claude` or the plugin data dir. Nothing about a project in the
+temp folder may outlive it: a re-clone at the same path got its prompts skipped as repeats. **Why:** the judge reads
+the project and re-clones. **Considered:** `${CLAUDE_PLUGIN_DATA}` (lost on uninstall); temp notes keyed on content.
 
 ## 2026-12-04 · Runtime: python3 stdlib, fail open; one command to install
 `scripts/nsit-hook` + Python 3.8+ with `-I`, trusted after one 3 s run; any failure exits 0. `claude plugin install nsit
@@ -27,7 +27,7 @@ the project; in `claude -p` nobody approves Claude's edits. Transcripts carry ac
 never blocks. **Considered:** Node, bash + jq (often missing); a setup script; `--plugin-dir`.
 
 ## 2026-12-04 (rev. 12-05) · Hooks do the work; one haiku call per prompt understands the words
-Code captures, stores, expires, checks, blocks. Every prompt but trivial ones (≤3 words, slash commands, exact repeats)
+Code captures, stores, expires, checks, blocks. Every prompt but trivial ones (≤3 words, slash commands, a repeat in one session)
 goes to `claude -p --model haiku`, ~$0.0003, all calls of a hook within 30 s. A failed call parks the scrubbed remark,
 read at Stop (or, this session's, before a deny that would lift a rule). **Why:** a word filter let a Spanish remark
 through unseen (0/3). **Considered:** a curator after the session (too late); word lists.
@@ -65,12 +65,11 @@ When CLAUDE.md changes (hash), the extractor picks lines a path or command can c
 commit, date from git blame) and enforced like ours. **Why:** a written rule the agent kept breaking could never block.
 **Considered:** moving their lines into our block; asking every session.
 
-## 2026-12-04 (rev. 12-06) · Their lines change only one at a time, named and verified: contradicted, repeated, stale
-A remark or a lesson names a line number; code checks it's the line shown and shares its subject, then it goes to history
-with why. A replacement is written in its place (their section and bullet, `<!-- nsit:rN -->` at the end), kept current,
-guarded, hand edits taken in; their line comes back if it ends. It stays project-wide; "instead of Y" watches Y.
-**Why:** `pnpm test` beside their `npm test` is the contradiction scored against; a reader of their "Quality gates" must
-still see how tests run. **Considered:** never touching their lines; matching quotes; narrowing scope; our block at the end.
+## 2026-12-04 (rev. 12-07) · Their lines change only one at a time, named and verified: contradicted or stale
+A line a remark or lesson contradicts (code checks it's the line shown, same subject) goes to history with why; the rule is
+written in its place, guarded, current, project-wide; their line comes back if it ends. A repeat (their line already forbids
+what the rule blocks) leaves it byte for byte: watched, the new reason in RULES.md. **Why:** `pnpm test` beside `npm test`
+is scored against; a line said again must not lose what only they wrote. **Considered:** never touching their lines; quotes.
 
 ## 2026-12-04 (rev. 12-06) · Stale means proven gone: git for paths, package.json scripts, Makefile targets
 No model: a path is gone only if git shows it deleted or renamed, committed or not (names commit and day); a glob

@@ -3,7 +3,7 @@ session uses what worked instead of failing the same way.
 
 At the end of each turn (Stop) the transcript's new Bash calls are read in order:
   - a failed call (or one that exited 0 but printed a clear error line, as `x | tail` hides the
-    exit code) is a case when calls worked in the next few calls, or other parts of the same call ran
+    exit code; a call with a pipe is read from its output and a printed PIPESTATUS only) is a case when calls worked in the next few calls, or other parts of the same call ran
     (`./broken; ./works`: the part the error names failed, the others are candidates), or its error names something
     ("Use ./tools/check instead"): the model is asked whether it is a lasting lesson and picks the
     fix among those; code checks the fix is one of them and that the "failing" pattern matches the
@@ -14,7 +14,8 @@ At the end of each turn (Stop) the transcript's new Bash calls are read in order
   - a command that keeps failing with no fix found (3 times, in 2 sessions or more) becomes an
     instruction on its own: "`X` keeps failing here (...): find out why before running it again".
 Only a one-line summary of an error is kept, scrubbed of secrets; raw stderr is never kept.
-What was read and the failure counts live in a per-user temp folder, not in the project.
+How far this session's transcript was read lives in a per-user temp folder (per session id); the failure counts
+live in the project, git-ignored.
 """
 import hashlib
 import json
@@ -22,7 +23,7 @@ import os
 import re
 import tempfile
 
-from nsit import block, capture, claudemd, redact, store, untrusted
+from nsit import block, capture, claudemd, fsutil, redact, store, untrusted
 
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
@@ -71,15 +72,25 @@ CLEAR_ERROR = re.compile(r"(?im)^.*(?<!\b0 )(?<!\bno )\b(?:error|errors|failed|f
                          r"(?-i:\bERR!|\bERR_[A-Z][A-Z_]+|\b[A-Z]\w*(?:Error|Exception)\b)|[✗✘✖❌]")
 # What these print is a file's content, not a result: an "error" in it is no failure.
 READERS = {"cat", "less", "more", "head", "tail", "grep", "rg", "awk", "ls", "find", "wc", "diff", "cd", "echo",
-           "printf", "pwd", "true"}
+           "printf", "pwd", "true", "test", "[", "[[", "read", "sort", "uniq", "tr", "cut", "file", "stat", "which"}
 RUNNERS = {"sh", "bash", "zsh", "python", "python3", "node", "npx", "ruby", "perl", "env", "sudo", "exec"}
-GIT_READERS = {"show", "log", "diff", "blame", "grep", "status"}
+GIT_READERS = {"show", "log", "diff", "blame", "grep", "status", "ls-files", "rev-parse"}
+
+
+SHELL_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}  # read past: the command follows
+SHELL_ENDS = {"done", "fi", "esac", "}"}
 
 
 def read_only(command):
-    """Every simple command in the line only reads (split as blocking splits it): `cat a && ./run.sh` doesn't."""
+    """Every simple command in the line only reads (split as blocking splits it): `cat a && ./run.sh` doesn't.
+    The shell's own words are no command: `for f in *.py; do cat "$f"; done` only reads, `...; done > all.txt` doesn't."""
     segs = block._segments(command)
     for seg in segs:
+        writes = any(t in (">", ">>") and seg[i + 1:i + 2] != ["/dev/null"] for i, t in enumerate(seg))
+        while seg and seg[0] in SHELL_WORDS:
+            seg = seg[1:]
+        if not seg or seg[0] == "for" or (seg[0] in SHELL_ENDS and not writes):
+            continue  # a loop's list: what it runs is in its body, and a $(...) in it is split apart
         name = os.path.basename(seg[0])
         ok = (name in READERS or (name == "sed" and "-n" in seg) or
               (name == "git" and len(seg) > 1 and seg[1] in GIT_READERS))
@@ -116,9 +127,40 @@ def _save(path, value):
     os.replace(tmp, path)
 
 
-def summary(output, project=None):
-    """One scrubbed line saying what went wrong: never the raw output."""
-    lines = [l.strip() for l in str(output or "").splitlines() if l.strip() and not l.startswith("Exit code")]
+PRINTERS = {"cat", "head", "tail", "less", "more", "nl", "bat"}  # what they print is a file, as it is
+
+
+def echoed(command, project=None):
+    """Output lines that are no result of the call: the command itself, echoed back (`+ x`, `$ x`), and every line of a
+    file a reader in the same call printed (`cat run-tests.sh && ./run-tests.sh`: the script's source is not its error)."""
+    lines, segs = set(), block._segments(command or "")
+    if command:
+        lines |= {" ".join(command.split())} | {" ".join(seg) for seg in segs}
+    root = os.path.realpath(project) if project else None
+    for seg in segs if root else []:
+        name, args = os.path.basename(seg[0]), [a for a in seg[1:] if not a.startswith("-")]
+        if name == "sed" and "-n" in seg:
+            args = args[1:]  # its first word is the script
+        elif name not in PRINTERS:
+            continue
+        for a in args:
+            path = os.path.realpath(os.path.join(root, a))
+            if not path.startswith(root + os.sep) or not os.path.isfile(path) or os.path.getsize(path) > 512 * 1024:
+                continue
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    lines |= {l.strip() for l in f if l.strip()}
+            except OSError:
+                continue
+    return lines
+
+
+def summary(output, project=None, command=None):
+    """One scrubbed line saying what went wrong: never the raw output, never a line that is the command itself or a
+    file's source printed in the same call."""
+    shown = echoed(command, project)
+    lines = [l.strip() for l in str(output or "").splitlines() if l.strip() and not l.startswith("Exit code") and
+             l.strip() not in shown and " ".join(re.sub(r"^[$+>]+\s+", "", l.strip()).split()) not in shown]
     picked = [l for l in lines if CLEAR_ERROR.search(l) or re.search(
         r"(?i)error|not found|no such|cannot|can't|denied|missing|fail|unknown|invalid|refus|abort|unauthori", l)]
     pick = " / ".join(picked[:3]) or (lines[0] if lines else "")  # a few lines: "401" alone reads as a one-off
@@ -155,9 +197,34 @@ def calls(transcript, start=0):
                 if x.get("is_error") and DENIED.search(text):
                     continue  # a hook said no: the command never ran, there is nothing to learn
                 ok = not x.get("is_error")
+                if not read_only(cmd) and PIPE.search(cmd):
+                    out.append((cmd, piped(cmd, text, ok), text))
+                    continue
                 hidden = ok and not read_only(cmd) and CLEAR_ERROR.search(text)
                 out.append((cmd, None if hidden else ok, text))
     return out, len(lines)
+
+
+PIPE = re.compile(r"(?<!\|)\|(?![|&])")
+
+
+def piped(cmd, text, ok):
+    """How a call with a pipe went, from what it printed, not from its last exit code: `x | tail` exits with
+    tail's code, and `x | tail; git diff --quiet` with git's. A printed PIPESTATUS with a non-zero, or an error
+    line, is a failure (None when the call exited 0); a call that printed something and neither is a success."""
+    body = re.sub(r"^Exit code \d+\s*", "", str(text or ""))
+    status = pipestatus(cmd, body)
+    if (status and any(status)) or CLEAR_ERROR.search(body):
+        return None if ok else False
+    return True if body.strip() else ok
+
+
+def pipestatus(cmd, body):
+    """The last PIPESTATUS the call printed ([125, 0]), when it printed one: `echo "${PIPESTATUS[@]}"`."""
+    if "PIPESTATUS" not in cmd:
+        return None
+    found = re.findall(r"(?im)^\s*(?:pipestatus\S*\s*[=:]?\s*)?\(?((?:\d+\s+)+\d+)\)?\s*$", body)
+    return [int(n) for n in found[-1].split()] if found else None
 
 
 def signature(command):
@@ -234,6 +301,41 @@ def clean_command(command):
     return c if c and len(c) <= 100 else None
 
 
+def segments(command):
+    """Every part of a call that does something and can be shown, each on its own, split outside quotes: a part
+    that can't be shown (too long, cut off) is left out, not the whole call.
+    `x 2>&1; echo "EXIT=$?"; python3 report.py a.csv; python3 -c "<long>"` -> [`x`, `python3 report.py a.csv`]."""
+    c = safe_command(command or "")
+    if "\u2026" in c:
+        return []
+    out, cur, quote = [], "", None
+    i = 0
+    while i < len(c):
+        ch = c[i]
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif c.startswith("&&", i) or ch in ";\n":
+            out.append(cur)
+            cur, i = "", i + (2 if ch == "&" else 1)
+            continue
+        cur += ch
+        i += 1
+    out.append(cur)
+    found = []
+    for p in out:
+        for pattern in NOISE:
+            p = re.sub(pattern, " ", p)
+        if "$(" not in p:
+            p = re.sub(r"(^|[\s;&|])\(\s*|\s*\)(?=$|[\s;&|])", r"\1 ", p)
+        p = " ".join(p.split())
+        if p and len(p) <= 100 and "..." not in p and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
+                and not read_only(p) and p not in found:
+            found.append(p)
+    return found
+
+
 def culprit(parts, output):
     """Which part of a call printed the error: the one whose script or command name the error lines mention
     (`runtests: 401 Unauthorized` -> `sh tools/runtests.sh`), else the first."""
@@ -270,12 +372,16 @@ def pairs(seq, project=None):
         # pattern catches the failing part and spares the fix)
         worked = [p for p in parts if p != mine and not read_only(p)]
         for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
-            c = clean_command(redact.scrub(c, project))
-            if good and c and c != mine and c not in worked and not read_only(c):  # reading a file fixes nothing
-                worked.append(c)
+            if not good:
+                continue
+            c = redact.scrub(c, project)
+            whole = clean_command(c)  # the call as typed, then each of its parts: one ran fine if the call did
+            for w in ([whole] if whole else []) + segments(c):
+                if w != mine and w not in worked and not read_only(w):  # reading a file fixes nothing
+                    worked.append(w)
         names = named(output, project)
         if worked or names:
-            out.append((mine, summary(output, project), worked, names))
+            out.append((mine, summary(output, project, cmd), worked, names))
     return out[-MAX_CASES:]
 
 
@@ -292,7 +398,7 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
         return None
     # Code writes the text, always the same shape: it reads right at every level, a deny on Y included.
     text = lesson_text(fix, failed, error)
-    ran = fix in worked
+    ran = fix in worked or any(fix in segments(w) for w in worked)  # `a && b` worked: so did a
     if not ran and not any(fix == n or fix in n or n in fix for n in names):
         return None
     from nsit import block  # the same matching the hook uses: a pattern it can't hit is no block
@@ -325,9 +431,16 @@ def _replaced(raw, failed, text, seen):
     return {"replaces_line": n, "replaces_text": line}
 
 
+FAILURES = "failures.json"
+
+
 def keeps_failing(project, seq, session, date=None):
-    """Count failures by signature across sessions; [(signature, error, count)] that are now due."""
-    path = _cache(project, session, "counts")
+    """Count failures by signature across sessions; [(signature, error, count)] that are now due. Counted in the
+    project (git-ignored), only one we already keep something in: a wiped and re-cloned project counts from zero."""
+    folder = os.path.dirname(store.ledger_path(project))
+    if not os.path.isdir(folder):
+        return []
+    path = os.path.join(folder, FAILURES)
     counts = _load(path, {})
     due = []
     for cmd, ok, output in seq:
@@ -341,12 +454,13 @@ def keeps_failing(project, seq, session, date=None):
             continue  # only looked like a failure: the model may learn from it, the count doesn't
         c = counts.setdefault(sig, {"n": 0, "sessions": [], "error": ""})
         c["n"] += 1
-        c["error"] = summary(output, project)
+        c["error"] = summary(output, project, cmd)
         if session not in c["sessions"]:
             c["sessions"].append(session)
         if c["n"] >= KEEPS_FAILING and len(c["sessions"]) >= SESSIONS and not c.get("kept"):
             c["kept"] = date or store.today()
             due.append((sig, c["error"], c["n"], len(c["sessions"])))
+    fsutil.ignore(folder, FAILURES)
     _save(path, counts)
     return due
 

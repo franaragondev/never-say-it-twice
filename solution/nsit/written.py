@@ -65,8 +65,9 @@ def tracked(data):
     return [r for r in store.active(data) if r.get("origin")]
 
 
-def _seen_file(project):
-    """Where we note "looked, nothing to watch" without writing into the project: a per-user temp folder."""
+def _marks(project):
+    """The per-user temp folder path for this project's "a look is running" marker. Only that marker: nothing
+    there may outlive the look (a wiped and re-cloned project at the same path must start from nothing)."""
     folder = os.path.join(tempfile.gettempdir(), "nsit-%d" % os.getuid())
     os.makedirs(folder, mode=0o700, exist_ok=True)
     if os.stat(folder).st_uid != os.getuid():
@@ -75,26 +76,19 @@ def _seen_file(project):
     return os.path.join(folder, "claude-md-" + key)
 
 
-def _seen(project):
-    try:
-        with open(_seen_file(project) or "", encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
-
-
 def nothing_to_watch(project):
-    """Remember that these lines hold nothing checkable, so we don't ask again."""
-    path = _seen_file(project)
-    if path:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(digest(project))
+    """These lines hold nothing checkable: noted in the ledger, so we don't ask again, but only in a project we
+    already keep something in. Elsewhere nothing is noted, and the next session asks again in the background."""
+    if not os.path.isdir(os.path.dirname(store.ledger_path(project))):
+        return
+    with store.update(project) as data:
+        data["claude_md"] = {"hash": digest(project)}
 
 
 def due(project, data):
     """Should SessionStart look at the lines? Only when they changed, and there is something to look at."""
     h = digest(project)
-    if h in ((data.get("claude_md") or {}).get("hash"), _seen(project)):
+    if h == (data.get("claude_md") or {}).get("hash"):
         return False
     return bool(claudemd.user_lines(project)) or bool(tracked(data))
 
@@ -238,5 +232,5 @@ def look_answer(project, shown, seen, timeout=None):
 
 def looking_file(project):
     """Marks a background look in progress, so two sessions starting together don't both ask."""
-    seen = _seen_file(project)
-    return seen + ".looking" if seen else None
+    mark = _marks(project)
+    return mark + ".looking" if mark else None

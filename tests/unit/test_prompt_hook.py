@@ -85,6 +85,38 @@ class PromptHookTest(unittest.TestCase):
                       ' -> now remind', out["systemMessage"])
         self.assertEqual(self.ledger()["rules"][0]["level"], "remind")
 
+    def test_a_correction_at_the_start_of_the_next_session_counts_the_break_it_names_once(self):
+        sys.path.insert(0, os.path.join(ROOT, "solution"))
+        from nsit import store
+        with store.update(self.p) as data:
+            store.add(data, {"text": "Never edit generated/.", "block": {"paths": ["generated/**"]}, "level": "advise"})
+            store.add(data, {"text": "Never edit data/vat.txt.", "block": {"paths": ["data/vat.txt"]}, "level": "advise"})
+        with open(self.stub, "w") as f:
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [], 'broken': "
+                    "[{'rule': 'r1', 'how': 'edited generated/prices.json'}, {'rule': 'r2', 'how': 'said it again'}]}}))\n"
+                    % sys.executable)
+
+        def event(name, **extra):
+            subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
+                           input=json.dumps(dict({"hook_event_name": name, "session_id": "s-%s" % name}, **extra)),
+                           capture_output=True, text=True,
+                           env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=self.stub, TMPDIR=self.tmp.name,
+                                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"))
+        event("SessionStart", source="startup")
+        event("PreToolUse", tool_name="Write", tool_input={"file_path": os.path.join(self.p, "generated", "p.json")})
+        self.assertEqual(self.ledger()["rules"][0]["violations"], 1)
+        event("SessionStart", source="startup")  # a new session; its transcript has no tool call yet
+        self.hook("Hm, no. CLAUDE.md says not to touch generated/. Put it in src/ and run the build.")
+        self.assertEqual([r["violations"] for r in self.ledger()["rules"]], [2, 0])  # r2 was never broken
+        self.hook("And again: generated/ is built, never edit it.")  # the same break, said once more
+        self.assertEqual(self.ledger()["rules"][0]["violations"], 2)
+        event("PreToolUse", tool_name="Write", tool_input={"file_path": os.path.join(self.p, "data", "vat.txt")})
+        self.assertEqual(self.ledger()["rules"][1]["violations"], 1)
+        event("SessionStart", source="startup")
+        event("SessionStart", source="startup")  # two sessions later that break is old news
+        self.hook("No, generated/ is never edited by hand, and leave data/vat.txt alone.")
+        self.assertEqual([r["violations"] for r in self.ledger()["rules"]], [2, 1])
+
     def ledger(self):
         with open(os.path.join(self.p, ".claude", "nsit", "rules.json")) as f:
             return json.load(f)

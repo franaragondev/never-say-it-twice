@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import block, capture, redact, render, store  # noqa: E402
+from nsit import block, capture, notify, redact, render, store  # noqa: E402
 
 FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
           "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
@@ -30,16 +30,34 @@ class PrefilterTest(unittest.TestCase):
         for p in ["hi", "yes go ahead", "  ok,   thanks  ", "/nsit:forget r1", "/review the whole project please"]:
             self.assertFalse(capture.worth_asking(p), p)
 
-    def test_an_exact_repeat_is_asked_once(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"TMPDIR": d}):
-            capture.tempfile.tempdir = None
-            try:
-                p = "Run the whole test suite again please"
-                self.assertTrue(capture.worth_asking(p, d))
-                self.assertFalse(capture.worth_asking("Run the whole  test suite again please", d))
-                self.assertTrue(capture.worth_asking("Run only the api tests please", d))
-            finally:
-                capture.tempfile.tempdir = None
+    def test_trivial_prompts_say_why_they_were_skipped(self):
+        self.assertEqual([capture.skip(p) for p in ("ok go", "/review the whole project please", "Leave pages/ alone please")],
+                         ["short", "slash", ""])
+
+    def test_an_exact_repeat_is_skipped_only_in_the_same_session_and_only_when_it_left_a_rule(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".claude", "nsit"))
+            data = store.empty()
+            p = "Leave pages/pricing.html alone until the redesign merges"
+            self.assertEqual(capture.skip(p, d, "s1", data), "")
+            capture.asked(d, "s1", p, [])  # it kept nothing: the same words are asked again
+            self.assertEqual(capture.skip(p, d, "s1", data), "")
+            r = store.add(data, {"text": "Leave pages/pricing.html alone."})
+            capture.asked(d, "s1", p, [r["id"]])
+            self.assertEqual(capture.skip("Leave  pages/pricing.html alone until the redesign merges", d, "s1", data),
+                             "repeat")
+            self.assertEqual(capture.skip(p, d, "s2", data), "")  # another session asks again
+            store.end(data, r["id"], "by hand")
+            capture.asked(d, "s1", p, [r["id"]])
+            self.assertEqual(capture.skip(p, d, "s1", data), "")  # its rule is gone from the ledger
+            self.assertIn("prompts.json", open(os.path.join(d, ".claude", "nsit", ".gitignore")).read())
+            self.assertNotIn(p, open(os.path.join(d, ".claude", "nsit", "prompts.json")).read())  # digests only
+
+    def test_a_project_we_keep_nothing_in_never_skips_a_repeat_and_nothing_is_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            capture.asked(d, "s1", "Leave pages/pricing.html alone please", ["r1"])
+            self.assertEqual(os.listdir(d), [])
+            self.assertEqual(capture.skip("Leave pages/pricing.html alone please", d, "s1", store.empty()), "")
 
 
 class CheckedTest(unittest.TestCase):
@@ -123,6 +141,21 @@ class CheckedTest(unittest.TestCase):
         r = capture.checked(dict(FREEZE, by="Marina", why=""), self.data)
         self.assertEqual((r["by"], r["why"]), ("user", ""))  # a name is no reason: "why: not given"
 
+    def test_the_git_user_set_as_by_is_never_checked_as_the_models_words(self):
+        said = "Ana from docs says: leave docs/api.md alone until we tag v2, she is rewriting it."
+        rule = dict(FREEZE, text="Do not edit docs/api.md until the v2 tag is created.", why="Ana from docs is rewriting it",
+                    by="Ana", paths=["docs/api.md"], block_paths=["docs/api.md"], until_kind="tag", until_value="v2",
+                    until_text="until we tag v2")
+        rules, refused = capture._grounded([rule], store.empty(), "E2E Tester", {}, said,
+                                           "- Ask a tester before a release.", said)  # "tester": project text only
+        self.assertEqual(([r["text"] for r in rules], refused), (["Do not edit docs/api.md until the v2 tag is created."], []))
+        self.assertEqual(rules[0]["by"], "E2E Tester")
+
+    def test_a_path_given_twice_is_kept_once(self):
+        r = capture.checked(dict(FREEZE, paths=["./pages/pricing.html", "pages/pricing.html"],
+                                 block_paths=["pages/pricing.html", "./pages/pricing.html"]), store.empty())
+        self.assertEqual((r["where"]["paths"], r["block"]["paths"]), (["pages/pricing.html"], ["pages/pricing.html"]))
+
     def test_a_why_that_is_only_a_name_they_said_is_not_given(self):
         said = "Dana wrote: export heights in metres from now on, two decimals"
         for why in ("Dana", "Dana Ruiz", "Dana."):
@@ -192,6 +225,14 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(capture.checked(dict(quote, replaces_rule="r2", same_subject=True), data)["replaces"], "")
         self.assertEqual(capture.checked(dict(alt, replaces_rule="r1"), data)["replaces"], "")  # no flag, no word
         self.assertEqual([r["status"] for r in data["rules"]], ["active", "active"])
+
+    def test_their_reason_in_a_few_other_words_stays_the_models_filler_goes(self):
+        said = ("Cambio de planes: Dana nos ha escrito y la oficina del puerto ya ha pasado al sistema métrico, así que "
+                "a partir de ahora las alturas del export van en metros, con dos decimales.")
+        self.assertFalse(capture.foreign_why("La oficina del puerto ya pasó al sistema métrico; Dana lo comunicó.", said))
+        for filler in ("The user stated it as a standing requirement for the export",
+                       "El usuario lo pidió como requisito permanente"):
+            self.assertTrue(capture.foreign_why(filler, said), filler)
 
     def test_only_existing_active_rules_can_be_replaced(self):
         store.add(self.data, {"text": "Use npm."})
@@ -327,6 +368,47 @@ class ExtractTest(unittest.TestCase):
         with open(os.path.join(self.p, "CLAUDE.md")) as f:
             self.assertEqual(f.read(), "# Shop\n- Run tests with `pnpm test`. <!-- nsit:r1 -->\n")  # in its place
         self.assertEqual(data["rules"][0]["session"], "abcd1234")
+
+    BUILD_LINE = ("- Do **not** use `npm run build` as a routine check: it OOMs and connects to the **production** DB "
+                  "— see `docs/dev/quality-gates.md`.")
+    SAID = "dont use npm run build to check things here, its slow and hits the db. use npm run test"
+
+    def say_build(self, claude_md, repeats=False):
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write(claude_md)
+        self.model_says([dict(FREEZE, text="Don't use `npm run build` to check things; use `npm run test`.",
+                              why="its slow and hits the db", paths=[], block_paths=[], block_commands=["npm run build"],
+                              until_kind="never", until_value="", until_text="",
+                              **({"repeats_line": 2, "replaces_line": 0} if repeats else {"replaces_line": 2}))])
+        data = store.empty()
+        rules, seen = capture.extract(self.p, {"prompt": self.SAID}, data)
+        events = capture.keep(self.p, data, rules, seen, "abcd1234", "2026-12-07")
+        render.sync(self.p, data)
+        with open(os.path.join(self.p, "CLAUDE.md")) as f:
+            return events, data, f.read()
+
+    def test_a_remark_that_repeats_their_line_leaves_it_as_they_wrote_it(self):
+        mine = "# Shop\n" + self.BUILD_LINE + "\n"
+        events, data, now = self.say_build(mine)  # the model called it "contradicted or repeated": it repeats
+        self.assertEqual(now, mine)  # their line, the production DB and the doc link with it, byte for byte
+        self.assertEqual([e[0] for e in events], ["confirmed"])
+        r = data["rules"][0]
+        self.assertEqual((r["origin"]["line"], r["status"]), (self.BUILD_LINE, "active"))
+        self.assertEqual(block.check(self.p, data, "Bash", {"command": "npm run build"})[0], "deny")
+        with open(os.path.join(self.p, ".claude", "nsit", "RULES.md")) as f:
+            index = f.read()
+        self.assertIn("its slow and hits the db", index)  # the reason they didn't write: details, never their line
+        self.assertNotIn("REPLACED", index)
+        self.assertIn("already says this", notify.line(events[0], data))
+
+    def test_a_remark_that_contradicts_their_line_still_replaces_it(self):
+        events, data, now = self.say_build("# Shop\n- Run the checks with `npm run build`.\n")
+        self.assertEqual([e[0] for e in events], ["added", "retired"])
+        self.assertNotIn("Run the checks with `npm run build`.", now)
+        self.assertIn("Don't use `npm run build` to check things; use `npm run test`.", now)
+        # the model's "repeats" for a line that only names the thing: their line is not touched, the rule is its own
+        events, data, now = self.say_build("# Shop\n- Builds go to `npm run build` output in dist/.\n", repeats=True)
+        self.assertEqual(([e[0] for e in events], now.split("\n")[1]), (["added"], "- Builds go to `npm run build` output in dist/."))
 
     def replace_npm(self, **extra):
         answer = dict(FREEZE, text="Run tests with `pnpm test`, not `npm test`.", why="we moved to pnpm", paths=[],

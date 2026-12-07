@@ -75,3 +75,25 @@ def quiet(project, data):
     out = [(r, n - seen["last"].get(r["id"], n)) for r in store.active(data)
            if not r.get("origin") and (r.get("until") or {}).get("kind", "never") == "never"]
     return sorted([(r, k) for r, k in out if k >= QUIET], key=lambda x: -x[1])
+
+
+def broke(project, ids):
+    """A rule was broken in this session: a correction from the person may count it until the next session is over."""
+    ids = [i for i in dict.fromkeys(ids) if i]
+    if not ids or not os.path.isdir(os.path.dirname(_path(project))):
+        return
+    seen = _load(project)
+    for rid in ids:
+        seen.setdefault("broke", {})[rid] = seen["sessions"]
+    _save(project, seen)
+
+
+def fresh_break(project, rid, take=False):
+    """Was rid broken in this session or the one before, and not corrected yet? take: it is corrected now."""
+    seen = _load(project)
+    when = seen.get("broke", {}).get(rid) if isinstance(seen.get("broke"), dict) else None
+    fresh = isinstance(when, int) and when >= seen["sessions"] - 1
+    if take and when is not None and os.path.isdir(os.path.dirname(_path(project))):
+        del seen["broke"][rid]
+        _save(project, seen)
+    return fresh

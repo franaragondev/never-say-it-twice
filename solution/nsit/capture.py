@@ -18,6 +18,7 @@ call that works. Pending remarks older than PENDING_DAYS are dropped.
 NSIT_CLAUDE names another claude executable (the tests use a stub).
 """
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -27,7 +28,7 @@ import subprocess
 import tempfile
 import time
 
-from nsit import claudemd, redact, store, untrusted, trace
+from nsit import claudemd, fsutil, redact, store, untrusted, trace
 
 TIMEOUT = int(os.environ.get("NSIT_TIMEOUT") or 25)  # tests shorten it
 PENDING_DAYS = 7
@@ -56,7 +57,7 @@ SCHEMA = {
             "block_commands": {"type": "array", "items": {"type": "string"}},
             "replaces_rule": {"type": "string"},
             "same_subject": {"type": "boolean"},
-            "replaces_line": {"type": "integer"},
+            "replaces_line": {"type": "integer"}, "repeats_line": {"type": "integer"},
         },
         "required": ["text", "why", "by", "paths", "commands", "until_kind", "until_value", "until_text",
                      "prohibits", "covers_all", "block_paths", "block_commands", "replaces_rule", "same_subject",
@@ -76,7 +77,7 @@ Return {"rules": []} for one-off requests ("fix the typo"), questions, and anyth
 For each rule:
 - text: one short imperative line that stands alone, under 90 characters: name files and commands, never "that page"
   or "it". It is loaded every session: no reasons, names or dates in it, those go in why, by and until.
-- why: the reason given or clearly implied, short; name who the remark says decided it or is doing the work ("leave the
+- why: the reason given or clearly implied, short, in the message's own words and language; name who the remark says decided it or is doing the work ("leave the
   hero alone, Marina is redoing it" -> "Marina is redoing it"). by: that name if there is one, else "". The rule's
   author is always the person typing, whoever they name.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
@@ -93,7 +94,8 @@ For each rule:
   is "don't edit X by hand": every edit you make is by hand.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "". same_subject: true only when that
   rule is about the very same thing (the same choice, now different), whatever language either is in; else false.
-- replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
+- replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts (now says to do something
+  else), else 0. repeats_line: the L number of a line of theirs that already says the same thing, else 0. Never both.
 Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it, never
 translated ("Ojo: a partir de ahora los tests se pasan con `./tareas test`, `make test` ya no existe" -> text "Pasa los
 tests con `./tareas test`, no con `make test`.", why "`make test` ya no existe").
@@ -104,33 +106,64 @@ did, short}. A correction may only point at the rule ("CLAUDE.md says...", "we a
 rule. broken is [] when the message corrects nothing."""
 
 
-def worth_asking(prompt, project=None):
-    """Every prompt goes to the model (~$0.0003, ~2.5 s), in any language, except trivial ones:
-    3 words or fewer, slash commands, and exact repeats of a recent prompt in this project."""
+def skip(prompt, project=None, session="", data=None):
+    """Why this prompt is not sent to the model ("short", "slash", "repeat"), or "" to send it. Every prompt goes
+    (~$0.0003, ~2.5 s), in any language, except: 3 words or fewer, slash commands, and the exact words already asked
+    in this session when the rule they left is still in the ledger."""
     p = " ".join((prompt or "").split())
-    if len(p.split()) <= 3 or p.startswith("/"):
-        return False
-    return project is None or not _repeat(project, p)
+    if len(p.split()) <= 3:
+        return "short"
+    if p.startswith("/"):
+        return "slash"
+    if project and data is not None and _repeat(project, session, p, data):
+        return "repeat"
+    return ""
 
 
-def _repeat(project, prompt, keep=50):
-    """Was this exact prompt seen lately in this project? Remembers it either way (per-user temp folder)."""
-    folder = os.path.join(tempfile.gettempdir(), "nsit-%d" % os.getuid())
-    key = hashlib.sha256(os.path.realpath(project).encode("utf-8")).hexdigest()[:24]
-    path = os.path.join(folder, "prompts-" + key)
-    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+def worth_asking(prompt, project=None, session="", data=None):
+    return not skip(prompt, project, session, data)
+
+
+PROMPTS = "prompts.json"  # digests of this session's prompts and the rules they left; never the words
+
+
+def _prompts(project):
+    folder = os.path.dirname(store.ledger_path(project))
     try:
-        with open(path, encoding="utf-8") as f:
-            seen = f.read().split()
-    except OSError:
-        seen = []
+        with open(os.path.join(folder, PROMPTS), encoding="utf-8") as f:
+            seen = json.load(f)
+        return folder, seen if isinstance(seen, dict) and isinstance(seen.get("asked"), dict) else {}
+    except (OSError, ValueError):
+        return folder, {}
+
+
+def _digest(prompt):
+    return hashlib.sha256(" ".join((prompt or "").split()).encode("utf-8")).hexdigest()[:16]
+
+
+def asked(project, session, prompt, ids):
+    """Note that this session asked about these words and which rules they left. Kept in the project, git-ignored,
+    and only in a project we already keep something in: a wiped and re-cloned project starts with nothing."""
+    folder, seen = _prompts(project)
+    if not os.path.isdir(folder):
+        return
+    if seen.get("session") != session:
+        seen = {"session": session, "asked": {}}
+    seen["asked"][_digest(prompt)] = list(ids)
     try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(([d for d in seen if d != digest] + [digest])[-keep:]))
+        fsutil.ignore(folder, PROMPTS)
+        fsutil.write_atomic(os.path.join(folder, PROMPTS), json.dumps(seen) + "\n")
     except OSError:
         pass
-    return digest in seen
+
+
+def _repeat(project, session, prompt, data):
+    """Did this session already ask about these exact words, and is a rule they left still active?"""
+    _, seen = _prompts(project)
+    if not session or seen.get("session") != session:
+        return False
+    active = {r["id"] for r in store.active(data)}
+    return any(i in active for i in seen["asked"].get(_digest(prompt)) or [])
 
 
 def _run(args, cwd, timeout=5):
@@ -388,8 +421,8 @@ def checked(raw, data, git_user=""):
     text = " ".join(str(raw.get("text") or "").split())
     if not text or len(text) > 300:
         return None
-    paths = [p for p in map(_inside, raw.get("paths") or []) if p]
-    block_paths = [p for p in map(_inside, raw.get("block_paths") or []) if p]
+    paths = list(dict.fromkeys(p for p in map(_inside, raw.get("paths") or []) if p))  # `./a` and `a`: once
+    block_paths = list(dict.fromkeys(p for p in map(_inside, raw.get("block_paths") or []) if p))
     block_cmds = _regexes(raw.get("block_commands"))
     kind = raw.get("until_kind") if raw.get("until_kind") in UNTIL else "never"
     value = str(raw.get("until_value") or "").strip()
@@ -429,6 +462,7 @@ def checked(raw, data, git_user=""):
         "part": part,
         "replaces": old["id"] if old is not None else "",
         "replaces_line": raw.get("replaces_line") if isinstance(raw.get("replaces_line"), int) else 0,
+        "repeats_line": raw.get("repeats_line") if isinstance(raw.get("repeats_line"), int) else 0,
     }
 
 
@@ -462,7 +496,15 @@ def keep(project, data, rules, seen, session="", date=None):
     content isn't reliable, so a folder in the remark stays in the rule's text, not its scope."""
     events = []
     for rule in rules:
-        line_no = rule.pop("replaces_line", 0)
+        line_no, again = rule.pop("replaces_line", 0), rule.pop("repeats_line", 0)
+        n = line_no if line_no in seen else again if again in seen else 0
+        said = relation(rule, seen[n]) if n else None  # code settles it when it can: the model mixes them up
+        if n and (said == "repeat" or (said is None and n == again and n != line_no)):
+            events += confirm(project, data, rule, n, seen[n], session, date)
+            continue
+        # only the model's "contradicts" replaces a line of theirs, and code may still call it a repeat; its "repeats"
+        # that code reads as a contradiction touches nothing: the rule is kept on its own
+        line_no = line_no if line_no in seen else 0
         if line_no and line_no in seen:
             rule["where"] = {"paths": [], "commands": []}
         rule["session"] = session
@@ -471,10 +513,54 @@ def keep(project, data, rules, seen, session="", date=None):
         events.append(("added", new))
         if line_no and line_no in seen:
             rec = claudemd.replace_line(project, data, line_no, seen[line_no],
-                                        "contradicted or repeated by %s" % new["id"], new, date=date)
+                                        "contradicted by %s" % new["id"], new, date=date)
             if rec:
                 events.append(("retired", rec))
     return events
+
+
+NOT = re.compile(r"(?i)\b(never|don[’']?t|do not|must not|no|not|nunca|jamás|prohibido)\b")
+
+
+def relation(rule, line):
+    """"repeat" when their line already forbids what the rule blocks ("Do **not** use `npm run build`"), "contradict"
+    when it names that very thing with no "not" before it ("Run the checks with `npm run build`"), None when the line
+    names nothing the rule blocks (the model's word stands). Each thing is read in its own clause: in "Use `pnpm`, not
+    `npm`" npm is forbidden and pnpm is not."""
+    cmds, globs = (rule.get("block") or {}).get("commands") or [], (rule.get("block") or {}).get("paths") or []
+    if not (cmds or globs):
+        return None
+    from nsit import block
+    seen = set()
+    for m in re.finditer(r"`([^`]+)`|(?<![\w/`])((?:[\w.-]+/)+[\w.*-]*)", line):
+        thing = (m.group(1) or m.group(2)).strip()
+        hit = any(block.runs(p, thing) for p in cmds) or any(
+            fnmatch.fnmatch(thing, g) or thing.rstrip("/").startswith(g.rstrip("*/")) for g in globs if g.rstrip("*/"))
+        if hit:
+            before = re.split(r"[.;:,](?:\s|$)|\s[—–-]\s", line[:m.start()])[-1]
+            seen.add("repeat" if NOT.search(before) else "contradict")
+    return "contradict" if "contradict" in seen else "repeat" if seen else None
+
+
+def confirm(project, data, rule, number, line, session="", date=None):
+    """A remark that says what a line of theirs already says: the line stays as they wrote it. The rule watches that
+    line (the one that already does, else a new one), and a reason they didn't write goes in its RULES.md details."""
+    from nsit import written
+    line = line.strip()
+    note = {"by": rule.get("by") or "user", "date": date or store.today(), "session": session}
+    if rule.get("why"):
+        note["why"] = rule["why"]
+    r = next((x for x in written.tracked(data) if x["origin"]["line"] == line), None)
+    if r is None:
+        by, when, commit = written._blame(project, number)
+        block = rule.get("block") or {}
+        r = store.add(data, dict(rule, text=re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line).strip(), why="",
+                                 by=by or rule.get("by") or "user", date=when or date, source="claude-md",
+                                 session=session, replaces="", where={"paths": list(block.get("paths") or []),
+                                                                      "commands": []}), date, project)
+        r["origin"] = dict({"file": "CLAUDE.md", "line": line, "more": []}, **({"commit": commit} if commit else {}))
+    r.setdefault("confirmed", []).append(note)
+    return [("confirmed", r)]
 
 
 def _same_block(rule, data):
@@ -515,13 +601,18 @@ def tool_calls(transcript):
 
 
 def done(project, corrected, transcript):
-    """The corrections this session really earned: a tool call in it breaks the rule's own pattern (a command it
-    forbids, a path it protects). Restating a rule is no break; a rule code can't check is never counted from a remark."""
-    from nsit import block  # late: block is the heavier import
+    """The corrections really earned: a tool call in this session breaks the rule's own pattern (a command it
+    forbids, a path it protects), or a break was counted in this session or the one before and nobody corrected it
+    yet ("no, CLAUDE.md says..." at the start of the next session). Restating a rule is no break; a rule code can't
+    check is never counted from a remark."""
+    from nsit import block, quiet  # late: block is the heavier import
     calls = tool_calls(transcript)
     out = []
     for r, how in corrected:
         if not any((r.get("block") or {}).values()):
+            continue
+        if quiet.fresh_break(project, r["id"], take=True):
+            out.append((r, how))
             continue
         for tool, inp in calls:
             files, command = block.targets(project, tool, inp)
@@ -610,9 +701,13 @@ def _with_siblings(project, path):
 
 
 def foreign_why(why, said):
-    """Is this why the model's own words, not the person's (or the failure's)? More than one word they didn't use:
-    a reason made up, or a description of the remark itself ("the user asked for this from now on")."""
-    return untrusted.foreign(" ".join(str(why or "").split()), said) > 1
+    """Is this why the model's own words, not the person's (or the failure's)? More than one word they didn't use, and
+    under 60% of its words theirs: a reason made up, or a description of the remark itself ("the user asked for this
+    from now on"). Their reason in a few other words ("ya pasó al sistema métrico" for "ya ha pasado al...") stays."""
+    why = " ".join(str(why or "").split())
+    n = len([w for w in untrusted._words(why) if w not in untrusted.COMMON])
+    off = untrusted.foreign(why, said)
+    return off > 1 and (n - off) * 10 < n * 6
 
 
 def only_a_name(why, said):
@@ -638,7 +733,7 @@ def _grounded(answer, data, user, seen, said, data_text, spoken=None):
         old = store.find(data, r["replaces"]) if r.get("replaces") else None  # the rule or line it replaces may
         why = untrusted.ungrounded(r["text"], said, data_text,           # lend its words; nothing else may
                                    seen.get(r.get("replaces_line"), "") + "\n" + (old["text"] if old else ""),
-                                   r["why"] + " " + r["by"])
+                                   r["why"])  # by is the git user, set by code: never the model's words
         if why:
             refused.append(why)  # its words come from project text, not from what the person said
         else:

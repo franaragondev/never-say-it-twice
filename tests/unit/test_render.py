@@ -38,6 +38,10 @@ class RenderTest(unittest.TestCase):
         with open(self.path(*parts), encoding="utf-8") as f:
             return f.read()
 
+    def test_a_place_already_kept_twice_is_shown_once(self):  # a ledger from before paths were deduped
+        rule = {"where": {"paths": ["src/home/Hero.*", "src/home/Hero.*"], "commands": ["^npm run build", "^npm run build"]}}
+        self.assertEqual(render.where_text(rule), "src/home/Hero.*, running `^npm run build`")
+
     def test_rules_md_details_say_why_who_when_where_and_until_for_every_active_rule(self):
         r = store.add(self.data, {"text": "Leave the hero component alone.", "why": "Marina is redoing it",
                                   "by": "Ana", "session": "7aaa5b3e", "where": {"paths": ["src/hero/"]},

@@ -41,7 +41,7 @@ def _flat(text):
 
 def where_text(rule):
     w = rule["where"]
-    parts = list(w["paths"]) + ["running `%s`" % c for c in w["commands"]]
+    parts = list(dict.fromkeys(list(w["paths"]) + ["running `%s`" % c for c in w["commands"]]))  # older ledgers
     return ", ".join(parts) if parts else "whole project"
 
 
@@ -130,6 +130,9 @@ def detail(rule):
         out.insert(0, "why in full: %s" % _flat(rule["why"]))
     if rule.get("learned"):
         out.append("learned: %s" % _flat(rule["learned"]))
+    for c in rule.get("confirmed") or []:  # said again: their line stays, what they added is kept here
+        out.append("confirmed by %s, %s%s" % (_flat(c.get("by")), c.get("date") or "?",
+                                              ": %s" % _flat(c["why"]) if c.get("why") else ""))
     return " · ".join(out)
 
 

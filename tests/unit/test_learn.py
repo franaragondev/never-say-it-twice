@@ -45,6 +45,29 @@ class PartsTest(unittest.TestCase):
         self.assertNotIn("\n", s)
         self.assertLessEqual(len(s), 170)
 
+    def test_the_quoted_error_is_the_real_one_never_a_line_of_the_script_that_printed_it(self):
+        runner = ('#!/bin/sh\n# Runs the unit tests the way CI does.\ncd "$(dirname "$0")" &&\n'
+                  '  exec docker run --rm -v "$PWD:/app" -w /app registry.example.invalid/ci-python:3 \\\n'
+                  '    python3 -m unittest discover -s tests -t . -q\n')
+        with open(os.path.join(self.tmp.name, "run-tests.sh"), "w") as f:
+            f.write(runner)
+        cmd = "ls -la && cat run-tests.sh && cat report.py && ls tests 2>/dev/null; ./run-tests.sh 2>&1 | tail -80"
+        out = ("total 40\n-rwxr-xr-x 1 a staff 440 Dec 7 11:49 run-tests.sh\n" + runner +
+               '"""Totals a sales CSV by product."""\nimport csv\n__init__.py\ntest_report.py\n'
+               "Unable to find image 'registry.example.invalid/ci-python:3' locally\n"
+               'docker: Error response from daemon: failed to resolve reference: no such host\n')
+        found = learn.pairs([(cmd, None, out), ("python3 -m unittest discover -s tests -t . -q", True, "OK")],
+                            self.tmp.name)
+        self.assertEqual(found[0][0], "./run-tests.sh")
+        self.assertNotIn("exec docker run", found[0][1])  # a source line cat printed, not what went wrong
+        self.assertTrue(found[0][1].startswith("Unable to find image"), found[0][1])
+        self.assertIn("docker: Error response from daemon", found[0][1])
+        self.assertNotIn("exec docker run", learn.lesson_text("python3 -m unittest", "./run-tests.sh", found[0][1]))
+        # the command itself, echoed back (set -x, a "$ " prompt), is no error either; an error naming it is
+        echo = learn.summary("+ ./run-tests.sh --ci\n./run-tests.sh: line 3: docker: not found\n", self.tmp.name,
+                             "./run-tests.sh --ci")
+        self.assertEqual(echo, "./run-tests.sh: line 3: docker: not found")
+
     def test_calls_are_read_in_order_with_their_result(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
         transcript(t, [("npm test", False, "Exit code 1\nnpm error"), ("pnpm test", True, "ok")])
@@ -64,6 +87,20 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(learn.pairs(seq)[0][3], ["./tools/check"])
         for _ in range(3):
             self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
+
+    def test_a_pipe_is_read_from_its_output_and_pipestatus_not_its_last_exit_code(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        docker = ('docker: Error response from daemon: failed to resolve reference "registry.example.invalid/ci:3": '
+                  "no such host\n\nRun 'docker run --help' for more information")
+        transcript(t, [('./run-tests.sh 2>&1 | tail -40; echo "exit=$?"', True, docker + "\nexit=0"),
+                       ('./run-tests.sh 2>&1 | tail -1; echo "${PIPESTATUS[@]}"', True,
+                        "Run 'docker run --help' for more information\n125 0"),  # no error word: the status says it
+                       ("python3 -m unittest discover -s tests -t . -q 2>&1 | tail -5; git diff --quiet", False,
+                        "Exit code 1\n----\nRan 2 tests in 0.000s\n\nOK"),  # ran clean: the 1 is git diff's
+                       ('./tools/check 2>&1 | tail -3; echo "${PIPESTATUS[@]}"', True, "Ran 2 tests\n\nOK\n0 0")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([ok for _, ok, _ in seq], [None, None, True, True])
+        self.assertEqual(learn.pairs(seq)[0][2], ["python3 -m unittest discover -s tests -t . -q", "./tools/check"])
 
     def test_error_lines_are_found_wide_and_without_case(self):
         for line in ("401 Unauthorized: token expired, aborting", "FATAL: no config", "Traceback (most recent call last):",
@@ -100,6 +137,22 @@ class PartsTest(unittest.TestCase):
         for c in ("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", "cat x > y",
                   "find . -name '*.pyc' -delete", "git status && npm test", "sed -i s/a/b/ x", ""):
             self.assertFalse(learn.read_only(c), c)
+
+    def test_a_loop_that_only_prints_files_is_no_failure_and_costs_no_model_call(self):
+        for c in ['for f in tests/*.py; do echo "=== $f"; cat "$f"; echo; done',
+                  'if [ -f a.txt ]; then cat a.txt; else echo none; fi', 'while read l; do echo "$l"; done < list.txt',
+                  "for f in $(git ls-files | grep -E '\\.py$'); do echo \"=== $f\"; cat \"$f\"; done"]:
+            self.assertTrue(learn.read_only(c), c)
+        for c in ['for f in a b; do python3 run.py "$f"; done', 'for f in a b; do cat "$f"; done > all.txt',
+                  "if [ -f a ]; then make deploy; fi"]:
+            self.assertFalse(learn.read_only(c), c)
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [('for f in tests/*.py; do echo "=== $f"; cat "$f"; echo; done', True,
+                        "=== tests/test_report.py\n# Decimal from the string form avoids binary float error (0.495)"),
+                       ("python3 -m unittest discover -s tests -t . -q", True, "Ran 3 tests\n\nOK")])
+        self.assertEqual([ok for _, ok, _ in learn.calls(t)[0]], [True, True])
+        with mock.patch.object(learn.capture, "ask_model", side_effect=AssertionError("no failure: no model call")):
+            self.assertEqual(learn.look(self.tmp.name, {"session_id": "s1", "transcript_path": t}), [])
 
     def test_a_runner_hidden_behind_a_cat_is_still_a_case(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
@@ -225,6 +278,29 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(learn.named("Unknown command. Did you mean `pnpm test`?\nsee 'docs/TESTING.md'"),
                          ["pnpm test", "docs/TESTING.md"])
 
+    def test_a_fix_that_ran_in_a_chain_is_matched_segment_by_segment(self):
+        unittest_ = "python3 -m unittest discover -s tests -t . -q"
+        failed = ('./run-tests.sh 2>&1; echo "EXIT=$?"', None,
+                  "docker: Error response from daemon: no such host\nEXIT=125")
+        chain = unittest_ + ' 2>&1; echo "EXIT=$?"; python3 report.py data/sales.csv; git diff --stat'
+        raw = {"case": 1, "fix": unittest_, "failed_pattern": "run-tests\\.sh", "replaces_line": 0,
+               "text": "Run tests with `%s`, not `./run-tests.sh`." % unittest_,
+               "why": "run-tests.sh pulls a CI docker image this machine cannot reach"}
+        found = learn.pairs([failed, (chain, True, "Ran 2 tests\n\nOK\nEXIT=0\nmug\t29.56")])
+        self.assertIn(unittest_, found[0][2])
+        self.assertIsNotNone(learn.lesson_rule(raw, *found[0]))
+        # offered as the whole line only, the way it was: every segment before the last ran fine
+        self.assertIsNotNone(learn.lesson_rule(raw, "./run-tests.sh", "e",
+                                               [unittest_ + " && python3 report.py data/sales.csv"]))
+        # a part that can't be shown beside it (a long python3 -c) no longer hides the whole call
+        long = (unittest_ + " 2>&1 | tail -5; python3 -c \"import ast,sys; t=ast.parse(open('report.py').read()); "
+                "print({n.module if isinstance(n, ast.ImportFrom) else n.names[0].name for n in ast.walk(t) "
+                "if isinstance(n, (ast.Import, ast.ImportFrom))})\"")
+        self.assertIn(unittest_, learn.pairs([failed, (long, True, "OK\n{'csv', 'sys'}")])[0][2])
+        # what never ran is still no fix
+        self.assertIsNone(learn.lesson_rule(dict(raw, fix="python3 -m pytest"), "./run-tests.sh", "e",
+                                            [unittest_ + " && python3 report.py data/sales.csv"]))
+
     def test_the_fix_must_be_a_candidate_and_the_pattern_must_catch_the_failure_and_spare_it(self):
         r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["ls", "pnpm test"])
         self.assertEqual(r["block"], {"commands": ["^npm test"]})
@@ -239,6 +315,9 @@ class PartsTest(unittest.TestCase):
 
     def test_a_command_that_keeps_failing_becomes_an_instruction_once(self):
         fail = [("npm run e2e", False, "Exit code 1\nError: no browser")]
+        self.assertEqual(learn.keeps_failing(self.tmp.name, fail * 3, "s0"), [])  # a project we keep nothing in
+        self.assertEqual(os.listdir(self.tmp.name), [])  # counts nothing, anywhere
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
         self.assertEqual(learn.keeps_failing(self.tmp.name, fail * 2, "s1"), [])
         due = learn.keeps_failing(self.tmp.name, fail, "s2")
         self.assertEqual(due, [("npm run e2e", "exit 1: Error: no browser", 3, 2)])
@@ -248,6 +327,7 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
 
     def test_a_success_resets_the_count(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
         learn.keeps_failing(self.tmp.name, [("make docs", False, "e")] * 2, "s1")
         learn.keeps_failing(self.tmp.name, [("make docs", True, "")], "s2")
         self.assertEqual(learn.keeps_failing(self.tmp.name, [("make docs", False, "e")], "s3"), [])

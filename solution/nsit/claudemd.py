@@ -183,6 +183,14 @@ def _change(project, data, number, seen, reason, rule, rel, date, now=None):
     if now is not None and rule is None:  # a path renamed in it; a rule in its place says so itself
         record["now"] = now.strip()
     data.setdefault("retired_lines", []).append(redact.scrub_tree(record, project))
+    if rule is not None or now is None:  # the rule watching that line goes with it, now, not at the next re-read
+        for r in [r for r in store.active(data) if (r.get("origin") or {}).get("file", "CLAUDE.md") == rel and
+                  (r.get("origin") or {}).get("line", "").strip() == old.strip() and r is not rule]:
+            if rule is not None:
+                store.end(data, r["id"], "replaced by %s" % rule["id"], record["date"], status="replaced")
+                r["replaced_by"] = rule["id"]
+            else:
+                store.end(data, r["id"], "your CLAUDE.md line was removed: " + reason, record["date"])
     return record
 
 

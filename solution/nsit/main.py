@@ -113,7 +113,7 @@ def look(hook):
             return None  # tried again next session; never said as capture being off
         if not answer and not written.tracked(current):
             if written.digest(project) == asked:  # never note lines the model didn't see
-                written.nothing_to_watch(project)  # nothing checkable: noted outside the project
+                written.nothing_to_watch(project)  # nothing checkable: noted in the ledger, if there is one
             return None
         with store.update(project) as data:  # the same lock every hook that writes takes
             if written.digest(project) != asked:
@@ -214,12 +214,15 @@ def _context(event, text):
 
 
 def user_prompt_submit(hook):
-    from nsit import block, capture, expire, notify, quiet, render, store
+    from nsit import block, capture, expire, notify, quiet, render, store, trace
     project = project_dir(hook)
     session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
     pending = capture.fresh_pending(current)
-    ask = capture.worth_asking(hook.get("prompt"), project)
+    why_not = capture.skip(hook.get("prompt"), project, hook.get("session_id") or "", current)
+    ask = not why_not
+    if why_not:
+        trace.note("skip: " + why_not)
     # soft rules this prompt touches, before Claude acts: matched on its words, no model call
     up = []
     soft = block.at_prompt(current, hook.get("prompt") or "", up)
@@ -238,6 +241,8 @@ def user_prompt_submit(hook):
     if not (found or failed or done or stale or corrected):
         return _context("UserPromptSubmit", before)
     events, data, new = take_in(project, session, found, done, corrected, hook if failed else None)
+    if ask and not failed:
+        capture.asked(project, hook.get("session_id") or "", hook.get("prompt"), [e[1]["id"] for e in events if e[0] == "added"])
     context = "Rules the person set (they apply now, in this turn too):\n" + "\n".join(new) if new else ""
     context = "\n\n".join(x for x in (context, before) if x)
     out = notify.hook_output("UserPromptSubmit", events, data, context) or {}
@@ -309,6 +314,7 @@ def pre_tool_use(hook):
                               "for exactly this, stop and do it another way." % (what, r["id"], r["text"], r["why"], r["by"]))
             events.append(("broken", r, what, block.count(data, r)))
         render.sync(project, data, session)
+    quiet.broke(project, [e[1]["id"] for e in events])  # the person may correct it at the next prompt
     return notify.hook_output("PreToolUse", ended + events, data, "\n".join(remind))
 
 
