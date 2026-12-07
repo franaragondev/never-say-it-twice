@@ -434,6 +434,8 @@ def _why_naming(why, named, git_user=""):
 
 # "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
 BY_HAND = re.compile(r"(?i)\bby hand\b|\bmanually\b|\bhand[- ]edit|\ba mano\b|\bmanualmente\b")
+# "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
+EXISTING = re.compile(r"(?i)\b(?:existing|existentes?|ya existe\w*)\b")
 
 
 def checked(raw, data, git_user=""):
@@ -462,8 +464,8 @@ def checked(raw, data, git_user=""):
     # part of a file, so editing the file is the moment to remind, never a block (an over-block is worse
     # than a miss). Unsure counts as part. The file may come only as where it applies: still the moment.
     # Only content inside a file can be "part": a prohibited command is always whole (`pip install` denies).
-    part = raw.get("prohibits") is True and raw.get("covers_all") is not True and not block_cmds and \
-        not BY_HAND.search(text) and not content
+    part = raw.get("prohibits") is True and (raw.get("covers_all") is not True or bool(EXISTING.search(text))) and \
+        not block_cmds and not BY_HAND.search(text) and not content
     if part and not (block_paths or block_cmds):
         block_paths = paths
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds or content)
@@ -659,6 +661,52 @@ LASTING = re.compile(r"(?i)\b(?:from now on|going forward|from today|any ?more|n
                      r"(?:hemos|han|ha)\s+(?:pasado|cambiado|decidido|movido|migrado|dejado))\b")
 
 
+ENDS = re.compile(r"(?i)\b(?:(?:has\s+|have\s+|is\s+|was\s+)?(?:ended|finished|lifted)|(?:is|are)\s+over|is\s+off|"
+                  r"(?:ya\s+)?terminó|ha\s+terminado|se\s+acabó|ha\s+acabado|(?:ya\s+)?no\s+hace\s+falta)\b")
+
+
+LIFTS = re.compile(r"(?i)\b(?:has\s+been\s+|was\s+|is\s+)?lifted|(?:ya\s+)?no\s+hace\s+falta\b")
+
+
+def ends(message, rule):
+    """Does the message say this rule is over ("the payments freeze ended yesterday", "lo del freeze se acabó")?
+    An ending word with a word of the rule's own text among the four words before it: "I finished lunch" is not.
+    A rule with an end of its own (a freeze, until a merge) may be "over", "finished"; one meant to last only
+    "lifted" ("build finished" says nothing about a never-edit-generated/ rule)."""
+    words = ENDS if (rule.get("until") or {}).get("kind", "never") != "never" else LIFTS
+    mine = {w for w in re.findall(r"[^\W\d_]{4,}", (rule.get("text") or "").lower())} - untrusted.COMMON
+    for m in words.finditer(str(message or "")):
+        before = re.findall(r"[^\W\d_]+", message[:m.start()].lower())[-4:]
+        if mine & set(before):
+            return True
+    return False
+
+
+def said_over(project, data, message):
+    """[(rule, reason)] for our active rules the message says are over, the sentence they said it in as the reason:
+    the model may keep nothing for "the payments freeze ended yesterday", and the rule must end all the same. Their
+    CLAUDE.md lines are theirs to change."""
+    out = []
+    for r in store.active(data):
+        if r.get("source") == "claude-md" or (r.get("origin") or {}).get("line") or not ends(message, r):
+            continue
+        said = next((s for s in re.split(r"(?<=[.!?])\s+|\n", message) if ends(s, r)), message)
+        out.append((r, "you said it is over: \u201c%s\u201d" % redact.scrub(" ".join(said.split()), project)[:160]))
+    return out
+
+
+def only_ends(rule, data, message):
+    """A kept "rule" that only says the one it replaces is over ("changes under payments/ are allowed again; the code
+    freeze has ended") is no rule: said_over ends the old one, and nothing is left to bring up."""
+    old = store.find(data, str(rule.get("replaces") or ""))
+    if old is None or old.get("status") != "active" or rule.get("level") == "deny" or not ends(message, old):
+        return False
+    return bool(AGAIN.search(rule.get("text") or "") or ENDS.search(rule.get("text") or ""))
+
+
+AGAIN = re.compile(r"(?i)\bagain\b|\bde\s+nuevo\b|\botra\s+vez\b|\bya\s+se\s+puede\b")
+
+
 def lasting_only(rules, data, seen, message):
     """The rules, less those that would replace a rule or line of theirs at deny when the message doesn't say the
     change lasts. "Change generated/prices.json directly, it's faster than the build" is a request to break the rule
@@ -671,6 +719,9 @@ def lasting_only(rules, data, seen, message):
         line = (seen.get(r.get("replaces_line")) or "").strip()
         at_deny = [x for x in store.active(data) if x["level"] == "deny" and
                    (x is old or line and ((x.get("origin") or {}).get("line") or "").strip() == line)]
+        if at_deny and ends(message, at_deny[0]):
+            out.append(r)  # ending a rule is never a one-off, at deny too
+            continue
         if at_deny:
             from nsit import trace
             trace.note("skip: one-off over %s" % at_deny[0]["id"])
@@ -719,6 +770,7 @@ def extract_all(project, hook, data, deadline=None):
         if r["block"]["paths"] and r.get("where", {}).get("paths"):
             r["where"]["paths"] = [_with_siblings(project, x) for x in r["where"]["paths"]]
     rules = lasting_only(rules, data, seen, hook.get("prompt")) if rules else rules
+    rules = [r for r in rules or [] if not only_ends(r, data, message)] if rules else rules
     return rules, seen, done(project, broken_rules(answer.get("broken"), data), hook.get("transcript_path"))
 
 

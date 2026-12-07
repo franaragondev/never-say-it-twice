@@ -332,6 +332,20 @@ class PartsTest(unittest.TestCase):
         rules, vague = learn._lessons([dict(raw, case=1)], [("npm test", "e", ["pnpm test"], [])], "s1")
         self.assertEqual((rules, vague), ([], [1]))
 
+    def test_where_a_fix_sends_its_output_never_makes_it_a_one_off(self):
+        # ho-failure-flag (holdout, 1/3): the fix was refused as a temp path for its `> /tmp/...` alone
+        raw = dict(LESSON, failed_pattern="^python3 tool.py convert", text="Pass --config local.toml.",
+                   why="tool.py reads config.toml by default, and that file only exists on the build server")
+        for typed in ("python3 tool.py --config local.toml convert data/sales.csv > /tmp/sales_out.json",
+                      "python3 tool.py --config local.toml convert data/sales.csv 2>/tmp/err.log",
+                      "python3 tool.py --config local.toml convert data/sales.csv | tee /tmp/out.json",
+                      "python3 tool.py --config local.toml convert data/sales.csv >> /tmp/x 2>&1"):
+            r = learn.lesson_rule(dict(raw, fix=typed), "python3 tool.py convert data/sales.csv",
+                                  "config.toml not found", [typed])
+            self.assertIsNotNone(r, typed)
+            self.assertNotIn("/tmp", r["text"] + r["learned"], typed)
+            self.assertIn("`python3 tool.py --config local.toml convert data/sales.csv`", r["text"], typed)
+
     def test_a_one_off_run_is_no_lesson_and_a_why_never_cites_the_prompts_case_numbers(self):
         raw = dict(LESSON, fix="python3 -m tidewatch data/sample.csv /tmp/tw-check/summary.csv",
                    failed_pattern="^python3 -I", text="Use the module run, not -I.",
@@ -374,6 +388,19 @@ class PartsTest(unittest.TestCase):
         r = learn.instruction(*due[0])
         self.assertEqual(r["text"], "`npm run e2e` keeps failing here: find out why before running it again.")
         self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
+
+    def test_a_failure_in_a_chain_is_counted_under_the_part_that_failed(self):
+        # holdout ho-go: failures.json kept "cat go.mod" with the error "go: command not found"
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        for cmd, out in (("cat go.mod && go build ./...", "Exit code 127\nzsh: command not found: go"),
+                         ("cd svc && ls && go test ./...", "Exit code 127\nzsh: command not found: go"),
+                         ("npm ci; sh tools/runtests.sh", "Exit code 1\nruntests: 401 Unauthorized")):
+            learn.keeps_failing(self.tmp.name, [(cmd, False, out)], "s1")
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertEqual(sorted(json.load(f)), ["go build ./...", "go test ./...", "sh tools/runtests.sh"])
+        learn.forget_failures(self.tmp.name, ["go build ./..."])  # what a lesson names: the same part
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertNotIn("go build ./...", json.load(f))
 
     def test_the_record_of_a_failure_its_lesson_names_is_dropped_whatever_shell_was_around_it(self):
         os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))

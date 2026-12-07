@@ -288,13 +288,16 @@ def safe_command(command, project=None):
     return redact.scrub(c, project)
 
 
+CUT = re.compile(r"(?<!/)\.\.\.")  # a command shown cut off; Go's `./...` is a path, not a cut
+
+
 def command_parts(command):
     """The parts of a call that do something, each as a person would type it: no `| tail`, `| head`, `2>&1`,
     subshell parentheses, and none of the parts that only read (`cd x`, `cat y`, `echo ----`):
     `cat a && (./run.sh 2>&1 | tail); ./b` -> [`./run.sh`, `./b`]. None when it can't be shown whole (cut off,
     several lines, a part too long)."""
     c = safe_command(command or "")
-    if "…" in c or "..." in c or "\n" in c.strip():
+    if "…" in c or CUT.search(c) or "\n" in c.strip():
         return None
     for pattern in NOISE:
         c = re.sub(pattern, " ", c)
@@ -343,7 +346,7 @@ def segments(command):
         if "$(" not in p:
             p = re.sub(r"(^|[\s;&|])\(\s*|\s*\)(?=$|[\s;&|])", r"\1 ", p)
         p = " ".join(p.split())
-        if p and len(p) <= 100 and "..." not in p and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
+        if p and len(p) <= 100 and not CUT.search(p) and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
                 and not read_only(p) and p not in found:
             found.append(p)
     return found
@@ -412,13 +415,13 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     command and the lesson talks about what the line does (as for a remark); the line goes to history."""
     if not isinstance(raw, dict):
         return None
-    fix = safe_command(" ".join(str(raw.get("fix") or "").split()))
+    fix = bare(safe_command(" ".join(str(raw.get("fix") or "").split())))
     pattern = str(raw.get("failed_pattern") or "")
     if not fix:
         return None
     # Code writes the text, always the same shape: it reads right at every level, a deny on Y included.
     text = lesson_text(fix, failed, error)
-    ran = fix in worked or any(fix in segments(w) for w in worked)  # `a && b` worked: so did a
+    ran = any(fix == bare(w) or fix in map(bare, segments(w)) for w in worked)  # `a && b` worked: so did a
     if not ran and not any(fix == n or fix in n or n in fix for n in names):
         return None
     from nsit import block  # the same matching the hook uses: a pattern it can't hit is no block
@@ -435,6 +438,16 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
             "learned": "`%s` failed, %s; `%s` %s" % (failed, error, fix, "worked" if ran else "named in the error"),
             "block": {"commands": [pattern]} if ok else {}, "level": "advise",
             **_replaced(raw, failed, text, (seen or {}))}
+
+
+OUTPUT_TO = re.compile(r"\s*(?<!\S)(?:\d*>>?|&>>?)(?!&)\s*[^\s;&|]+|\s*\|\s*tee\b(?:\s+-a)?\s+[^\s;&|]+|"
+                       r"\s*(?<!\S)\d*>&\d")  # a redirect starts a word: never the > of <secret>
+
+
+def bare(command):
+    """The command without where its output goes: `x > /tmp/out.json`, `x 2>/tmp/e`, `x | tee /tmp/o` -> `x`.
+    Where output goes says nothing about how the project works, and a temp path there makes no fix a one-off."""
+    return " ".join(OUTPUT_TO.sub(" ", command or "").split())
 
 
 ELSEWHERE = re.compile(r"(?:^|[\s=\"'])(?:/tmp/|/var/|/private/|~/|/Users/|/home/|\$\{?TMPDIR)")
@@ -472,7 +485,9 @@ def keeps_failing(project, seq, session, date=None):
     counts = _load(path, {})
     due = []
     for cmd, ok, output in seq:
-        sig = redact.scrub(signature(cmd), project)
+        parts = command_parts(cmd) if ok is False else None
+        # a failure is counted under the part that failed, as learn pairs it: `cat go.mod && go build` -> go build
+        sig = redact.scrub(signature(culprit(parts, output) if parts else cmd), project)
         if not sig:
             continue
         if ok:

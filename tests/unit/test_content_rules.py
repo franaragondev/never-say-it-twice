@@ -40,6 +40,40 @@ class ContentRuleTest(unittest.TestCase):
         return block.check(self.p, self.data, "Edit", {"file_path": os.path.join(self.p, path), "old_string": old,
                                                         "new_string": new})
 
+    def test_only_new_uses_are_blocked_never_the_ones_already_there(self):
+        # ho-python: "never float for money" denied a rewrite of report.py that kept its old float sum, reflowed
+        FLOAT = dict(BASE, text="Never use float for money.", paths=["billing/**"], block_content=["float"])
+        os.makedirs(os.path.join(self.p, "billing"))
+        old = ('def total(path):\n    with open(path) as f:\n'
+               '        return sum(float(row["amount"]) for row in csv.DictReader(f))\n')
+        with open(os.path.join(self.p, "billing", "report.py"), "w") as f:
+            f.write(old)
+        self.keep(FLOAT, "never float for money")
+        reflowed = ('def total(path, since=None):\n    with open(path) as f:\n        return sum(\n'
+                    '            float(row["amount"])\n            for row in csv.DictReader(f)\n'
+                    '            if since is None or row["date"] >= since\n        )\n')
+        write = lambda text: block.check(self.p, self.data, "Write", {
+            "file_path": os.path.join(self.p, "billing", "report.py"), "content": text})
+        self.assertIsNone(write(reflowed)[0])  # the same one use, on a line of its own now
+        self.assertIsNone(self.edit("billing/report.py", '        return sum(float(row["amount"]) for row in rows)',
+                                    '        return sum(float(row["amount"]) for row in csv.DictReader(f))')[0])
+        self.assertEqual(write(reflowed + "\ndef fee(x):\n    return float(x) * 0.2\n")[0], "deny")  # one more
+        self.assertEqual(self.edit("billing/report.py", "x = float(y)\nz = float(w)", "x = float(y)")[0], "deny")
+
+    def test_dont_migrate_the_existing_code_is_never_a_block_on_the_whole_file(self):
+        # ho-python: "Priya will migrate the existing float code, leave it" became a deny on all of billing/money.py,
+        # and adding apply_discount there was refused
+        for text in ("Do not change the existing money code in billing/money.py.",
+                     "Don't migrate or rewrite the existing helpers in billing/money.py.",
+                     "No toques el código existente de billing/money.py."):
+            data = store.empty()
+            r = capture.checked(dict(BASE, text=text, paths=["billing/money.py"], block_paths=["billing/money.py"]),
+                                data)
+            self.assertEqual((r["level"], r["part"]), ("remind", True), text)
+        whole = capture.checked(dict(BASE, text="Never edit billing/money.py.", block_paths=["billing/money.py"]),
+                                store.empty())
+        self.assertEqual(whole["level"], "deny")  # the whole file, said so: still denied
+
     def bash(self, command):
         return block.check(self.p, self.data, "Bash", {"command": command})
 
