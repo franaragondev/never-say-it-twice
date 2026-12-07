@@ -51,6 +51,22 @@ class RetireLineTest(unittest.TestCase):
         self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — contradicted by r1",
                       self.read(os.path.join(".claude", "nsit", "RULES.md")))
 
+    def test_the_rule_watching_a_line_ends_with_it_when_it_is_replaced_or_removed(self):
+        watch = store.add(self.data, {"text": "Run tests with `npm test`.", "block": {"commands": ["^npm test"]}})
+        watch["origin"] = {"file": "CLAUDE.md", "line": NPM, "more": []}
+        other = store.add(self.data, {"text": "Lint with `npm run lint`."})
+        other["origin"] = {"file": "CLAUDE.md", "line": "- Lint with `npm run lint`.", "more": []}
+        new = store.add(self.data, {"text": "Run tests with `pnpm test`.", "why": "we moved to pnpm"})
+        _, seen = claudemd.numbered(self.p)
+        claudemd.replace_line(self.p, self.data, 4, seen[4], "contradicted by r3", new, date="2026-12-07")
+        self.assertEqual([(r["id"], r["status"]) for r in self.data["rules"]],
+                         [("r1", "replaced"), ("r2", "active"), ("r3", "active")])  # one test rule, not two
+        self.assertEqual(store.find(self.data, "r1")["replaced_by"], "r3")
+        _, seen = claudemd.numbered(self.p)
+        n = next(k for k, v in seen.items() if v == "- Lint with `npm run lint`.")
+        claudemd.retire_line(self.p, self.data, n, seen[n], "points at nothing: gone", date="2026-12-07")
+        self.assertEqual(store.find(self.data, "r2")["status"], "ended")
+
     def test_a_replaced_line_is_rewritten_in_place_and_comes_back_when_the_rule_ends(self):
         from nsit import block
         new = self.pnpm()
