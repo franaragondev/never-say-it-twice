@@ -412,13 +412,13 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     command and the lesson talks about what the line does (as for a remark); the line goes to history."""
     if not isinstance(raw, dict):
         return None
-    fix = safe_command(" ".join(str(raw.get("fix") or "").split()))
+    fix = bare(safe_command(" ".join(str(raw.get("fix") or "").split())))
     pattern = str(raw.get("failed_pattern") or "")
     if not fix:
         return None
     # Code writes the text, always the same shape: it reads right at every level, a deny on Y included.
     text = lesson_text(fix, failed, error)
-    ran = fix in worked or any(fix in segments(w) for w in worked)  # `a && b` worked: so did a
+    ran = any(fix == bare(w) or fix in map(bare, segments(w)) for w in worked)  # `a && b` worked: so did a
     if not ran and not any(fix == n or fix in n or n in fix for n in names):
         return None
     from nsit import block  # the same matching the hook uses: a pattern it can't hit is no block
@@ -435,6 +435,16 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
             "learned": "`%s` failed, %s; `%s` %s" % (failed, error, fix, "worked" if ran else "named in the error"),
             "block": {"commands": [pattern]} if ok else {}, "level": "advise",
             **_replaced(raw, failed, text, (seen or {}))}
+
+
+OUTPUT_TO = re.compile(r"\s*(?<!\S)(?:\d*>>?|&>>?)(?!&)\s*[^\s;&|]+|\s*\|\s*tee\b(?:\s+-a)?\s+[^\s;&|]+|"
+                       r"\s*(?<!\S)\d*>&\d")  # a redirect starts a word: never the > of <secret>
+
+
+def bare(command):
+    """The command without where its output goes: `x > /tmp/out.json`, `x 2>/tmp/e`, `x | tee /tmp/o` -> `x`.
+    Where output goes says nothing about how the project works, and a temp path there makes no fix a one-off."""
+    return " ".join(OUTPUT_TO.sub(" ", command or "").split())
 
 
 ELSEWHERE = re.compile(r"(?:^|[\s=\"'])(?:/tmp/|/var/|/private/|~/|/Users/|/home/|\$\{?TMPDIR)")
