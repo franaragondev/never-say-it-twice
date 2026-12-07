@@ -141,6 +141,16 @@ class CheckedTest(unittest.TestCase):
         r = capture.checked(dict(FREEZE, by="Marina", why=""), self.data)
         self.assertEqual((r["by"], r["why"]), ("user", ""))  # a name is no reason: "why: not given"
 
+    def test_the_git_user_set_as_by_is_never_checked_as_the_models_words(self):
+        said = "Ana from docs says: leave docs/api.md alone until we tag v2, she is rewriting it."
+        rule = dict(FREEZE, text="Do not edit docs/api.md until the v2 tag is created.", why="Ana from docs is rewriting it",
+                    by="Ana", paths=["docs/api.md"], block_paths=["docs/api.md"], until_kind="tag", until_value="v2",
+                    until_text="until we tag v2")
+        rules, refused = capture._grounded([rule], store.empty(), "E2E Tester", {}, said,
+                                           "- Ask a tester before a release.", said)  # "tester": project text only
+        self.assertEqual(([r["text"] for r in rules], refused), (["Do not edit docs/api.md until the v2 tag is created."], []))
+        self.assertEqual(rules[0]["by"], "E2E Tester")
+
     def test_a_why_that_is_only_a_name_they_said_is_not_given(self):
         said = "Dana wrote: export heights in metres from now on, two decimals"
         for why in ("Dana", "Dana Ruiz", "Dana."):
