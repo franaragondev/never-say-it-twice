@@ -121,7 +121,24 @@ class CheckedTest(unittest.TestCase):
         r = capture.checked(dict(FREEZE, by="Marina", why="the redesign rewrites it"), self.data, "Dana")
         self.assertEqual((r["by"], r["why"]), ("Dana", "the redesign rewrites it (Marina)"))
         r = capture.checked(dict(FREEZE, by="Marina", why=""), self.data)
-        self.assertEqual((r["by"], r["why"]), ("user", "Marina"))
+        self.assertEqual((r["by"], r["why"]), ("user", ""))  # a name is no reason: "why: not given"
+
+    def test_a_why_that_is_only_a_name_they_said_is_not_given(self):
+        said = "Dana wrote: export heights in metres from now on, two decimals"
+        for why in ("Dana", "Dana Ruiz", "Dana."):
+            rules, _ = capture._grounded([dict(FREEZE, text="Export heights in metres, two decimals.", why=why, by="Dana",
+                                               paths=[], block_paths=[], until_kind="never", until_value="",
+                                               until_text="", prohibits=False)],
+                                         store.empty(), "Ana", {}, said + " (Dana Ruiz)", "", said + " (Dana Ruiz)")
+            self.assertEqual(rules[0]["why"], "", why)
+        rules, _ = capture._grounded([dict(FREEZE, text="Export heights in metres, two decimals.", by="Dana",
+                                           why="the harbour office went metric", paths=[], block_paths=[],
+                                           until_kind="never", until_value="", until_text="", prohibits=False)],
+                                     store.empty(), "Ana", {}, said + ": the harbour office went metric", "",
+                                     said + ": the harbour office went metric")
+        self.assertEqual(rules[0]["why"], "the harbour office went metric (Dana)")
+        for why, said in (("GDPR", "GDPR says so"), ("accessibility", "Accessibility first"), ("Dana's boards", "Dana")):
+            self.assertFalse(capture.only_a_name(why, said), why)
 
     def test_who_defaults_to_the_git_user_then_user(self):
         self.assertEqual(capture.checked(dict(FREEZE, by=""), self.data, "Ana")["by"], "Ana")
