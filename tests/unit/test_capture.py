@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import block, capture, redact, render, store  # noqa: E402
+from nsit import block, capture, notify, redact, render, store  # noqa: E402
 
 FREEZE = {"text": "Leave pages/pricing.html alone.", "why": "the redesign rewrites it", "by": "Marina",
           "paths": ["pages/pricing.html"], "commands": [], "until_kind": "branch-merged", "until_value": "redesign",
@@ -363,6 +363,47 @@ class ExtractTest(unittest.TestCase):
         with open(os.path.join(self.p, "CLAUDE.md")) as f:
             self.assertEqual(f.read(), "# Shop\n- Run tests with `pnpm test`. <!-- nsit:r1 -->\n")  # in its place
         self.assertEqual(data["rules"][0]["session"], "abcd1234")
+
+    BUILD_LINE = ("- Do **not** use `npm run build` as a routine check: it OOMs and connects to the **production** DB "
+                  "— see `docs/dev/quality-gates.md`.")
+    SAID = "dont use npm run build to check things here, its slow and hits the db. use npm run test"
+
+    def say_build(self, claude_md, repeats=False):
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write(claude_md)
+        self.model_says([dict(FREEZE, text="Don't use `npm run build` to check things; use `npm run test`.",
+                              why="its slow and hits the db", paths=[], block_paths=[], block_commands=["npm run build"],
+                              until_kind="never", until_value="", until_text="",
+                              **({"repeats_line": 2, "replaces_line": 0} if repeats else {"replaces_line": 2}))])
+        data = store.empty()
+        rules, seen = capture.extract(self.p, {"prompt": self.SAID}, data)
+        events = capture.keep(self.p, data, rules, seen, "abcd1234", "2026-12-07")
+        render.sync(self.p, data)
+        with open(os.path.join(self.p, "CLAUDE.md")) as f:
+            return events, data, f.read()
+
+    def test_a_remark_that_repeats_their_line_leaves_it_as_they_wrote_it(self):
+        mine = "# Shop\n" + self.BUILD_LINE + "\n"
+        events, data, now = self.say_build(mine)  # the model called it "contradicted or repeated": it repeats
+        self.assertEqual(now, mine)  # their line, the production DB and the doc link with it, byte for byte
+        self.assertEqual([e[0] for e in events], ["confirmed"])
+        r = data["rules"][0]
+        self.assertEqual((r["origin"]["line"], r["status"]), (self.BUILD_LINE, "active"))
+        self.assertEqual(block.check(self.p, data, "Bash", {"command": "npm run build"})[0], "deny")
+        with open(os.path.join(self.p, ".claude", "nsit", "RULES.md")) as f:
+            index = f.read()
+        self.assertIn("its slow and hits the db", index)  # the reason they didn't write: details, never their line
+        self.assertNotIn("REPLACED", index)
+        self.assertIn("already says this", notify.line(events[0], data))
+
+    def test_a_remark_that_contradicts_their_line_still_replaces_it(self):
+        events, data, now = self.say_build("# Shop\n- Run the checks with `npm run build`.\n")
+        self.assertEqual([e[0] for e in events], ["added", "retired"])
+        self.assertNotIn("Run the checks with `npm run build`.", now)
+        self.assertIn("Don't use `npm run build` to check things; use `npm run test`.", now)
+        # the model's "repeats" for a line that only names the thing: their line is not touched, the rule is its own
+        events, data, now = self.say_build("# Shop\n- Builds go to `npm run build` output in dist/.\n", repeats=True)
+        self.assertEqual(([e[0] for e in events], now.split("\n")[1]), (["added"], "- Builds go to `npm run build` output in dist/."))
 
     def replace_npm(self, **extra):
         answer = dict(FREEZE, text="Run tests with `pnpm test`, not `npm test`.", why="we moved to pnpm", paths=[],
