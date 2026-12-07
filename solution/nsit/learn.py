@@ -395,7 +395,7 @@ def pairs(seq, project=None):
         # pattern catches the failing part and spares the fix)
         worked = [p for p in parts if p != mine and not read_only(p)]
         for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
-            if not good:
+            if good is False:  # plainly failed; an unclear one (a runner whose tests failed) still ran: a candidate
                 continue
             c = redact.scrub(c, project)
             whole = clean_command(c)  # the call as typed, then each of its parts: one ran fine if the call did
