@@ -13,6 +13,8 @@
 #                        Bash through --allowedTools), or manual (nobody answers prompts:
 #                        anything that would prompt is denied, Bash included)
 #   --keep               keep the throwaway projects to look at
+#   --interactive        drive the full-screen UI with expect instead of -p, like ./try-plugin: permission
+#                        prompts are answered Yes; see interactive.exp
 #   --list               list the scenarios
 #
 # Each session is a real `claude -p` run on your login and costs usage.
@@ -21,15 +23,16 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 PLUGIN="$repo/solution"
-MODEL=haiku PERM_MODE=acceptEdits keep=0 picked=()
+MODEL=haiku PERM_MODE=acceptEdits keep=0 picked=() INTERACTIVE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL="$2"; shift 2 ;;
     --permission-mode) PERM_MODE="$2"; shift 2 ;;
     --keep) keep=1; shift ;;
+    --interactive) INTERACTIVE=1; PERM_MODE=interactive; shift ;;
     --list) for f in "$here"/scenarios/*.sh; do basename "$f" .sh; done; exit 0 ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) picked+=("$1"); shift ;;
   esac
@@ -39,6 +42,8 @@ done
 # wrong reason.
 ALLOW_TOOLS=""
 [ "$PERM_MODE" = manual ] || ALLOW_TOOLS="Bash"
+INTERACTIVE="${INTERACTIVE:-0}" IX_SCRIPT="$here/interactive.exp"
+[ "$INTERACTIVE" = 0 ] || command -v expect >/dev/null || { echo "--interactive needs expect" >&2; exit 1; }
 [ ${#picked[@]} -gt 0 ] || for f in "$here"/scenarios/*.sh; do picked+=("$(basename "$f" .sh)"); done
 
 command -v claude >/dev/null || { echo "claude is not installed" >&2; exit 1; }
