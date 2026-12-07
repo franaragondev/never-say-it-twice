@@ -55,19 +55,21 @@ class SessionStartHookTest(unittest.TestCase):
             self.failed_before(hours_ago=2, exe="/other/claude")
             self.assertIsNone(self.run_hook(p))
 
-    def test_a_stale_line_is_removed_and_announced(self):
+    def test_a_stale_command_line_is_kept_marked_and_brought_up_every_session(self):
         with tempfile.TemporaryDirectory() as p:
             with open(os.path.join(p, "CLAUDE.md"), "w") as f:
                 f.write("- Lint with `npm run lint`.\n- Be nice.\n")
             with open(os.path.join(p, "package.json"), "w") as f:
                 json.dump({"scripts": {"test": "x"}}, f)
-            out = self.run_hook(p)
-            self.assertIn('nsit: removed your CLAUDE.md line "Lint with `npm run lint`."', out["systemMessage"])
-            self.assertIn("(points at nothing: `npm run lint` is no longer a script in package.json)",
-                          out["systemMessage"])  # the whole reason, not cut
-            self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
-            with open(os.path.join(p, ".claude", "nsit", "rules.json")) as f:
-                self.assertEqual(json.load(f)["retired_lines"][0]["line"], "- Lint with `npm run lint`.")
+            for _ in range(2):  # the reminder, each session
+                out = self.run_hook(p)
+                self.assertIn("nsit: your CLAUDE.md line 1 is stale: `npm run lint` is no longer a script in "
+                              "package.json. Nothing clearly replaces it", out["systemMessage"])
+                self.assertIn("check before following it", out["hookSpecificOutput"]["additionalContext"])
+            with open(os.path.join(p, "CLAUDE.md")) as f:
+                self.assertEqual(f.read(), "- Lint with `npm run lint`.\n- Be nice.\n")
+            with open(os.path.join(p, ".claude", "nsit", "RULES.md")) as f:
+                self.assertIn("- STALE in CLAUDE.md line 1: Lint with `npm run lint`.", f.read())
 
 
 if __name__ == "__main__":

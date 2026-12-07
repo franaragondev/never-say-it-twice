@@ -171,6 +171,36 @@ def _targets(project):
     return found, name
 
 
+def _recipes(text):
+    """{target: [recipe lines]} of a Makefile's text."""
+    out, cur = {}, None
+    for line in (text or "").replace("\\\n", " ").splitlines():
+        if line.startswith("\t") and cur:
+            for t in cur:
+                out[t].append(line.strip())
+            continue
+        m = MAKE_TARGET.match(line)
+        cur = [t for t in m.group(1).split() if not t.startswith(".")] if m else None
+        for t in cur or []:
+            out.setdefault(t, [])
+    return out
+
+
+def _one(found):
+    found = list(dict.fromkeys(found))
+    return found[0] if len(found) == 1 else None
+
+
+def renamed_target(project, target, makefile, sha):
+    """The target that took this one's place in that commit: the one target it added, else the one target now whose
+    recipe holds all of the old one's. None when there is no one clear answer."""
+    before, now = _recipes(_git(project, "show", "%s^:%s" % (sha, makefile))), _recipes(
+        _git(project, "show", "HEAD:%s" % makefile))
+    added = [t for t in now if t not in before]
+    old = before.get(target) or []
+    return _one(added) or _one(t for t in added + list(now) if old and set(old) <= set(now[t]) and t != target)
+
+
 def make_state(project, written, target, targets):
     if targets is None or target in targets[0]:
         return None
@@ -178,6 +208,10 @@ def make_state(project, written, target, targets):
     when = (_git(project, "log", "-1", "--format=%h %as", "-S", "%s:" % target, "--", targets[1]) or "").split()
     if len(when) != 2:
         return None
+    new = renamed_target(project, target, targets[1], when[0])
+    if new:
+        return "`%s` was renamed to `make %s` in the %s (%s, %s)" % ((written, new, targets[1]) + tuple(when)), \
+            written.replace(target, new)
     return "`%s` is no longer a target in the %s (removed in %s, %s)" % ((written, targets[1]) + tuple(when)), None
 
 
@@ -228,8 +262,28 @@ def script_state(project, written, name, scripts):
     if name == "start" and os.path.exists(os.path.join(project, "server.js")):
         return None  # npm start falls back to node server.js
     when = (_git(project, "log", "-1", "--format=%h %as", "-S", '"%s"' % name, "--", "package.json") or "").split()
+    new = None
+    if len(when) == 2:
+        try:
+            old = (json.loads(_git(project, "show", "%s^:package.json" % when[0]) or "{}").get("scripts") or {})
+        except (ValueError, AttributeError):
+            old = {}
+        added = [n for n in scripts if n not in old]
+        new = _one(n for n in added if scripts[n] == old.get(name)) or _one(added)
+    if new:
+        return "`%s` was renamed to `%s` in package.json (%s, %s)" % ((written, written.replace(name, new)) +
+                                                                     tuple(when)), written.replace(name, new)
     return "`%s` is no longer a script in package.json%s" % (
         written, " (removed in %s, %s)" % tuple(when) if len(when) == 2 else ""), None
+
+
+def used_instead(data, written):
+    """What a lesson of ours says worked in place of this command ("`make check` failed ...; `make ci` worked")."""
+    for r in store.active(data or store.empty()):
+        m = re.match(r"`%s` failed.*; `([^`]+)` worked$" % re.escape(written), r.get("learned") or "")
+        if m:
+            return m.group(1)
+    return None
 
 
 def _fenced(lines):
@@ -244,17 +298,22 @@ def _fenced(lines):
     return out
 
 
-def check_lines(project, gone, rel="CLAUDE.md"):
+def check_lines(project, gone, rel="CLAUDE.md", data=None):
     """What to do with each of the person's lines that points at something gone:
-    [(action, number, text, reasons, new text or None)], action = remove | rewrite | flag."""
+    [(action, number, text, reasons, new text or None)], action = remove | rewrite | flag.
+    A command (a make target, a script) is replaced when something clearly took its place (renamed in the same
+    commit, the same recipe, or what a fix of ours used); else the line is kept and flagged, never removed: an
+    instruction to run checks must never vanish."""
     lines = claudemd.user_lines(project, rel)
     scripts, targets, lock = _scripts(project), _targets(project), _lock(project)
     fenced = _fenced(lines)
     plan = []
     for n, text in lines:
         refs = [(p, path_state(project, p, gone)) for p in paths_in(text)]
-        refs += [(w, script_state(project, w, s, scripts)) for w, s in scripts_in(text)]
-        refs += [(w, make_state(project, w, t, targets)) for w, t in makes_in(text, n in fenced)]
+        commands = [(w, script_state(project, w, s, scripts)) for w, s in scripts_in(text)]
+        commands += [(w, make_state(project, w, t, targets)) for w, t in makes_in(text, n in fenced)]
+        commands = [(w, (st[0], st[1] or used_instead(data, w)) if st else st) for w, st in commands]
+        refs += commands
         dead = [(r, st) for r, st in refs if st]
         wrong = manager_state(project, text, lock, gone)
         if not dead and not wrong:
@@ -267,11 +326,17 @@ def check_lines(project, gone, rel="CLAUDE.md"):
             for r, st in dead:
                 now = now.replace(r.rstrip("/"), st[1])
             plan.append(("rewrite", n, text, reasons, now))
-        elif len(dead) < len(refs) or any(st[1] for _, st in dead):
-            plan.append(("flag", n, text, reasons, None))  # something deleted with no rename, but not all of it
+        elif len(dead) < len(refs) or any(st[1] for _, st in dead) or any(st for _, st in commands):
+            plan.append(("flag", n, text, reasons, None))  # not all of it gone, or a command: kept and marked
         else:
             plan.append(("remove", n, text, reasons, None))
     return plan
+
+
+def unmarked(data, lines):
+    """Do the flagged lines differ from those RULES.md marks stale?"""
+    return [(n, t.strip(), r) for a, n, t, r, _ in lines if a == "flag"] != [
+        (x["number"], x["line"], x["reason"]) for x in data.get("stale_lines") or []]
 
 
 def check_rules(project, data, gone):
@@ -293,13 +358,20 @@ def check_rules(project, data, gone):
 def findings(project, data):
     """Everything stale, without changing anything: (line plan, rule plan, git history)."""
     gone = history(project)
-    return check_lines(project, gone), check_rules(project, data, gone), gone
+    return check_lines(project, gone, data=data), check_rules(project, data, gone), gone
 
 
 def apply(project, data, date=None):
     """Fix what findings() found. Returns events for notify."""
     lines, rules, _ = findings(project, data)
     events = []
+    marked = [{"file": "CLAUDE.md", "number": n, "line": text.strip(), "reason": reasons}
+              for action, n, text, reasons, _ in lines if action == "flag"]
+    if marked != (data.get("stale_lines") or []):  # shown in RULES.md until the line is fixed
+        if marked:
+            data["stale_lines"] = marked
+        else:
+            data.pop("stale_lines", None)
     for action, n, text, reasons, now in lines:
         if action == "remove":
             rec = claudemd.retire_line(project, data, n, text, "points at nothing: " + reasons, date=date)
