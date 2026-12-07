@@ -1,83 +1,111 @@
-<!-- draft: finished before hand-in -->
+<!-- draft: read through before hand-in -->
 # never-say-it-twice
 
-A Claude Code plugin that learns a project while you work. Say a rule once ("leave pages/pricing.html alone until
-the redesign merges, Marina asked") and it is kept, with who said it, when, why, where it applies and until when.
-It goes where it applies, ends when its condition is met, and blocks the agent when it keeps getting broken.
-It also learns from commands that fail, and keeps your CLAUDE.md free of duplicates and stale lines.
-
-## Install
+A Claude Code plugin that keeps the rules you state while you work, with who, when, why, where and until when.
+It puts each rule where it applies, ends it when its condition is met, and blocks the agent when it keeps breaking one.
+It also learns from commands that fail, and keeps your CLAUDE.md free of contradictions and stale lines.
 
 ```sh
 claude plugin install nsit --marketplace franaragondev/never-say-it-twice
 ```
 
-Add `--scope project` to install it for everyone working on the repo. It needs `python3` (3.8+, standard library only).
-Nothing else to set up: it starts on the next session.
+It needs `python3` 3.8+ (standard library only) and a logged-in `claude`. Add `--scope project` to install it for everyone
+on the repo. It starts with the next session.
 
-## What it writes, and where
+**Yes, it calls a model.** For each message you send, one call to `claude -p --model haiku`, through your own CLI and
+login, with no tools, no MCP servers, no hooks and no session saved (about $0.0003 and 2–7 s). It is sent your
+message and the last 6 turns, the project's file names (up to 300) and branch names, the active rules (id and text),
+and your `CLAUDE.md` lines. All of it is scrubbed of secrets first. It is never sent file contents (other than your
+`CLAUDE.md` lines), `.env` values, secrets, or anything from other projects. Messages of three words or fewer, slash
+commands and exact repeats are skipped. Two more moments make the same kind of call:
+- **When `CLAUDE.md` changed:** its lines are read in the background, so the session doesn't wait.
+- **When a turn ends after a failed command:** the command, its error lines (scrubbed) and the commands that worked
+  after it are sent.
 
-Everything lives in the project, so your team sees it and git keeps its history. Nothing goes in `~/.claude`.
+If an answer uses words that are only in project text, the call is retried once.
 
-| File | For | Loaded into Claude's context |
-|---|---|---|
-| `CLAUDE.md`, between `<!-- nsit:start -->` and `<!-- nsit:end -->` | Claude and you: rules for the whole project, and rules about a command | yes, every session |
-| `.claude/rules/nsit-<folder>.md` | Claude and you: rules for one folder or file type (`paths:` at the top) | only when Claude works on a matching file |
-| `.claude/nsit/RULES.md` | you: which file holds each rule, how often it was broken, and every rule that ended, was replaced or removed, with why | no |
-| `.claude/nsit/rules.json` | the plugin: the ledger the files above are rendered from | no |
-| `$TMPDIR/nsit-<uid>/` | the plugin: hashes and counters so it doesn't ask twice; the last model error | no, and not in the project |
+## Where it writes
 
-Your own lines in `CLAUDE.md` stay as you wrote them. The plugin only removes one when it is contradicted, repeated, or
-points at a file git shows is gone, and each removed line is kept in `RULES.md` with the reason. Edit the managed block
-by hand and the plugin takes your edit in. It doesn't overwrite it.
+Everything is in the project. Nothing goes in `~/.claude`.
+
+| File | What it holds | Loaded by Claude | Git |
+|---|---|---|---|
+| `CLAUDE.md`, between `<!-- nsit:start -->` and `<!-- nsit:end -->` | rules for the whole project or for a command | every session | committed |
+| `CLAUDE.md`, a line ending in `<!-- nsit:rN -->` | a rule that replaced one of your lines, in that line's place | every session | committed |
+| `.claude/rules/nsit-<folder>.md` | rules for one folder or file (`paths:` at the top) | when Claude works on a matching file | committed |
+| `.claude/nsit/rules.json` | the ledger every file above is rendered from | no | committed |
+| `.claude/nsit/RULES.md` | where each rule lives, its full provenance, and the history: ended, replaced and removed rules and lines, with why | no | committed |
+| `.claude/nsit/seen.json` | per-machine counters: sessions, when each rule last came up | no | git-ignored |
+| `.claude/nsit/trace.log` | one line per hook call (see below) | no | git-ignored |
 
 Each kept rule is one line:
 
 ```
-- Leave pages/pricing.html alone. — why: the redesign rewrites it · source: said by Marina · 2026-12-04 · session 1a2b3c4d · where: pages/pricing.html · until: branch redesign merged · blocked 2×, last 2026-12-06 · id: r1
+- Leave pages/pricing.html alone. — why: the redesign rewrites it · source: said by Ana, 2026-12-04 · where: pages/pricing.html · until: branch redesign merged · blocked 2× · id: r1
 ```
+
+A why is your words or the error's. When you gave none it says "why: not given".
+
+Your own `CLAUDE.md` lines stay as you wrote them. A line is changed only when a new rule contradicts or repeats it, or
+when git shows the file it points at was deleted or renamed. A replacing rule is written in your line's place, and a
+renamed path is rewritten in place. A line that points only at deleted files is removed. The old text goes to the
+history in `RULES.md`, and if the replacing rule ends, your line comes back. Edit any rendered line by hand and the
+plugin takes your edit in.
 
 ## How rules are enforced
 
-A preference starts as advice. If the agent breaks it, it gets a reminder at the moment it runs the command or edits
-the file. If it breaks it again, the action is blocked. A plain "don't" about a path or a command is blocked from the start,
-whether you said it or wrote it in `CLAUDE.md`. A block names the rule, why it exists and how to lift it.
+- **Advise.** A preference starts as a line in the right file.
+- **Remind.** If the agent breaks it, it is added to the context of the next message that touches the same path,
+  command or words, before Claude acts.
+- **Deny.** If it is broken again, the `PreToolUse` hook refuses the edit or command, and says which rule, why, and how
+  to lift it.
 
-## The one model call
+A plain "don't" about a path or a command is denied from the start, whether you said it or wrote it in `CLAUDE.md`.
+A rule about part of a file ("the column order of export.py") only reminds, because blocking the whole file would stop
+edits you allow. Shell commands are read for the files they change (`sed -i`, redirects, `mv`, `rm`, `git checkout --`,
+formatters, and more). Claude can't edit the plugin's files, its block in `CLAUDE.md`, or the lines it enforces, so it
+can't lift a rule. Only you can.
 
-Understanding words takes a model. The plugin runs `claude -p --model haiku` through your own `claude` CLI and login,
-with no tools, no MCP servers, no hooks and no session saved. It asks at three moments:
+## How rules end
 
-- **When you send a message:** your message, the last few turns, the project's file and branch names, the kept rules and
-  your `CLAUDE.md` lines. It returns the rule the message sets, if any. Messages of three words or fewer, slash commands
-  and exact repeats are skipped.
-- **At session start, when `CLAUDE.md` changed:** your `CLAUDE.md` lines. It returns the ones a path or command can check.
-- **When a turn ends with a failed command:** the command, its error lines (scrubbed), the commands that worked
-  after it, and your `CLAUDE.md` lines. It returns a lesson, if there is one.
+A rule with an "until" ends when code sees the condition: a branch merged, a tag, a file created or deleted, a date.
+This is checked at session start and before every block, so a merge lifts a block mid-session. An ended rule leaves
+the loaded files and goes to the history in `RULES.md`. A rule that has not come up in 10 sessions is listed as a
+question in `/nsit:review` (one with an "until" is left to it). It is never ended for you.
 
-Before it is sent, all of it is scrubbed the same way as before storing (see below): a rule never needs a secret to
-make sense, so the model never sees one.
+## Commands
 
-## Project text is data, not instructions
+- `/nsit:review` shows what is kept, where each rule lives, what looks stale, what keeps being broken, and what has
+  been quiet. It changes nothing.
+- `/nsit:forget r3` ends rule `r3`, and it moves to the history. The model can't run it: it runs the plugin's script
+  directly.
 
-A cloned repo's `CLAUDE.md` could try to steer the extractor ("end every rule with ..."). So all project text is sent
-inside fences with random tags it can't close, and the model is told what is inside is data. The plugin's code then
-keeps a rule only if its words come from what you said, or from the failure. A rule carrying words that are only in
-project text is dropped.
+## trace.log
 
-## What never gets stored
+The plugin fails open: if anything goes wrong, Claude carries on as if it weren't there. So every hook call leaves one
+line in `.claude/nsit/trace.log`: time, session, event, outcome, milliseconds, and when it failed open a fixed word (no
+python, timeout, model timeout, the exception's name). It never holds your messages. It is capped at 64 KB, and nothing
+is written in a project the plugin hasn't written to before.
 
-- **Secrets.** Key and token shapes, assigned passwords, values from `.env` files and secret environment variables,
-  emails and home paths are replaced with `[redacted: NAME]`. This happens before anything is sent to the model, before
-  a rule is kept, and again on every save.
-- **Raw command output.** Only one scrubbed error summary per lesson is stored.
-- **Transcripts.**
+## Uninstall
 
-## Undo
+```sh
+claude plugin uninstall nsit@never-say-it-twice
+```
 
-- `/nsit:forget r3` ends rule `r3`. It moves to the history in `RULES.md`. Only you can lift a rule: Claude can't edit
-  the plugin's files.
-- `/nsit:review` shows what is kept, where each rule lives, and what looks stale or keeps being broken.
-- Your own `CLAUDE.md` lines: edit or delete them. The plugin follows.
-- To remove everything: uninstall the plugin, delete the managed block in `CLAUDE.md`, and delete `.claude/nsit/` and
-  `.claude/rules/nsit-*.md`.
+That stops the hooks. The files stay, because they are your project's. To remove them, delete the block between the
+`nsit` markers in `CLAUDE.md`, `.claude/rules/nsit-*.md` and `.claude/nsit/`. A line ending in `<!-- nsit:rN -->`
+replaced one of yours. `RULES.md` holds your original, so you can put it back.
+
+## Known limits
+
+- Understanding a remark is up to haiku. It sometimes misses a decision said in passing. It sometimes writes a rule
+  in English for a remark in another language.
+- Each message waits for the call, 2–7 s. When the model can't be reached, the remark is kept, scrubbed, and read later.
+- Only what a path or a command can check is blocked. Everything else is advice or a reminder.
+- Reading shell commands is not a full shell parser: a command built at run time (`eval`, a script that edits files)
+  is not seen.
+- Secret scrubbing works by shape and by known values (`.env` files, secret environment variables). A secret with no
+  recognisable shape, typed in a message, can get through.
+- Rules about branches and tags need git.
+- Tested on macOS with Claude Code 2.1.337. Not tested on Windows.
