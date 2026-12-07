@@ -515,13 +515,18 @@ def tool_calls(transcript):
 
 
 def done(project, corrected, transcript):
-    """The corrections this session really earned: a tool call in it breaks the rule's own pattern (a command it
-    forbids, a path it protects). Restating a rule is no break; a rule code can't check is never counted from a remark."""
-    from nsit import block  # late: block is the heavier import
+    """The corrections really earned: a tool call in this session breaks the rule's own pattern (a command it
+    forbids, a path it protects), or a break was counted in this session or the one before and nobody corrected it
+    yet ("no, CLAUDE.md says..." at the start of the next session). Restating a rule is no break; a rule code can't
+    check is never counted from a remark."""
+    from nsit import block, quiet  # late: block is the heavier import
     calls = tool_calls(transcript)
     out = []
     for r, how in corrected:
         if not any((r.get("block") or {}).values()):
+            continue
+        if quiet.fresh_break(project, r["id"], take=True):
+            out.append((r, how))
             continue
         for tool, inp in calls:
             files, command = block.targets(project, tool, inp)
