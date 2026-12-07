@@ -46,7 +46,7 @@ class StopHookTest(unittest.TestCase):
             text = f.read()
         self.assertIn("Use `pnpm test`, not `npm test` (`npm test` fails here: npm error Missing script: test). — why: "
                       "the project uses pnpm", text)
-        self.assertIn("source: from a failure", text)
+        self.assertIn("source: learned by nsit from a failure", text)
         self.assertNotIn("secret stderr detail", text)
         self.assertIsNone(self.hook("Stop"))  # nothing new in the transcript
 

@@ -59,18 +59,25 @@ def until_shown(rule):
     return _flat(u.get("text"))[:80]
 
 
-def source_text(rule):
-    """How it was learned, in words."""
+def source_text(rule, short=False):
+    """How it was learned, in words. short: for a loaded line (a lesson's command and session are in RULES.md)."""
     by = _flat(rule.get("by")) or "the person"
     kind = rule.get("source")
     if kind == "failure":
-        return "from a failure"
+        return "learned by nsit from a failure" if short else lesson_source(rule)
     if kind == "hand":
         return "hand edit by %s" % by
     if kind == "claude-md":
         commit = (rule.get("origin") or {}).get("commit")
         return "written in CLAUDE.md by %s%s" % (by, " in %s" % commit if commit else "")
     return "said by %s" % by
+
+
+def lesson_source(rule):
+    """Who learned a lesson and from what: "learned by nsit from the failed `npm test`, session 1a2b3c4d"."""
+    m = re.match(r"`([^`]+)` failed", rule.get("learned") or "")
+    return "learned by nsit from %s%s" % ("the failed `%s`" % m.group(1) if m else "a failure",
+                                          ", session %s" % rule["session"] if rule.get("session") else "")
 
 
 def enforced_text(rule):
@@ -109,7 +116,7 @@ def line(rule, cut=True):
     """The rule with its provenance inline, about LIMIT characters: why, how it was learned and when, where ("whole
     project" said too), until (unless it never ends), what enforcement did, and its id (for /nsit:forget, and to
     match a hand-edited line back). The session and what a failure showed live in RULES.md."""
-    parts = ["source: %s, %s" % (source_text(rule), rule["date"])]
+    parts = ["source: %s, %s" % (source_text(rule, short=cut), rule["date"])]
     parts.append("where: %s" % _flat(where_text(rule)))  # "whole project" said, never left out
     if until_shown(rule):
         parts.append("until: %s" % until_shown(rule))

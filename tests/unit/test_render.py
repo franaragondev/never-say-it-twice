@@ -125,13 +125,13 @@ class RenderTest(unittest.TestCase):
                                   "learned": "`sh tools/runtests.sh` failed, runtests: 401 Unauthorized; "
                                              "`python3 -m unittest discover -s tests` worked"})
         out = render.line(r)
-        self.assertLessEqual(len(out), 285)  # a long rule text: the why keeps 100 characters (and "where" is always said)
+        self.assertLessEqual(len(out), 300)  # a long rule text: the why keeps 100 characters ("where" and who learned it said)
         self.assertIn("…", out)
         self.assertNotIn("401 Unauthorized", out)
         render.render(self.p, self.data)
         self.assertIn(out, self.read("CLAUDE.md"))
         index = self.read(".claude", "nsit", "RULES.md")
-        self.assertIn("): why: %s · source: from a failure, %s · where: whole project · until: replaced or removed · session e39afe40 · "
+        self.assertIn("): why: %s · source: learned by nsit from the failed `sh tools/runtests.sh`, session e39afe40, %s · where: whole project · until: replaced or removed · session e39afe40 · "
                       "learned: `sh tools/runtests.sh` failed, runtests: 401 Unauthorized;" % (long_why, r["date"]),
                       index)
         # reading the rendered block back takes nothing from the cut why
@@ -216,7 +216,7 @@ class RenderTest(unittest.TestCase):
     def test_each_line_says_how_it_was_learned_and_what_enforcement_did(self):
         r = store.find(self.data, "r1")
         self.assertIn("source: said by Marina", render.line(r))
-        for kind, words in (("failure", "source: from a failure"), ("hand", "source: hand edit by Marina")):
+        for kind, words in (("failure", "source: learned by nsit from"), ("hand", "source: hand edit by Marina")):
             self.assertIn(words, render.line(dict(r, source=kind)))
         self.assertNotIn("blocked", render.line(r))
         r.update(blocked=2, last_blocked="2026-12-06", reminded=1)
