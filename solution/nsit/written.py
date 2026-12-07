@@ -55,6 +55,36 @@ EDIT = re.compile(r"(?i)\b(edit|touch|chang|modif|writ|delet|renam|mov)\w*")
 NEGATION = re.compile(r"(?i)\b(never|don'?t|do not|must not|no|not|nunca|jamás|prohibido)\b")
 
 
+# Code's own read of a line the model skipped: an edit verb right before a path that exists. After "over", "instead
+# of", "rather than" or "avoid" it is a preference ("prefer the build over editing generated/"); after a no, a
+# prohibition ("never edit data/vat.txt"). "Edit generated/ only through the build" is neither: left to the model.
+PLAIN = re.compile(r"(?i)\b(?P<how>over|instead of|rather than|avoid|never|don'?t|do not|must not|no)\s+"
+                   r"(?:edit|touch|chang|modif|writ|delet)\w*\s+(?:any\s+|the\s+|files?\s+in\s+)*`?(?P<path>[\w./-]+)")
+
+
+def plain(project, n, full):
+    """The answer code gives for line n when the model gave none, or None."""
+    m = PLAIN.search(full)
+    paths = capture.named_paths(project, m.group("path"))[:1] if m else []
+    if not paths:
+        return None
+    no = m.group("how").casefold() not in ("over", "instead of", "rather than", "avoid")
+    return {"line": n, "block_paths": paths, "block_commands": [], "until_kind": "never", "until_value": "",
+            "until_text": "", "why": "", "prohibits": no, "covers_all": no}
+
+
+def filled(project, answer, seen):
+    """The model's answer, plus code's own for a line it skipped (haiku, 1 run in 6) that plainly names what not to
+    edit."""
+    answer, whole = list(answer or []), claudemd.bullets(project)
+    answered = {item.get("line") for item in answer if isinstance(item, dict)}
+    for n in sorted(seen):
+        if n not in answered and not seen[n].lstrip().startswith("#"):
+            item = plain(project, n, (whole.get(n) or (seen[n],))[0])
+            answer += [item] if item else []
+    return answer
+
+
 def digest(project):
     """A hash of the person's lines (outside our block): what decides whether to look again."""
     text = "\n".join(t.strip() for _, t in claudemd.user_lines(project))
@@ -160,7 +190,7 @@ def _names(item, line):
 def reconcile(project, data, answer, seen, session="", date=None):
     """Bring tracked rules in line with the model's answer about the current lines. Returns events."""
     want, whole = {}, claudemd.bullets(project)
-    for item in answer:
+    for item in filled(project, answer, seen):
         n = item.get("line") if isinstance(item, dict) else None
         if n not in seen:
             continue
