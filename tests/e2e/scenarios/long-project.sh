@@ -9,7 +9,7 @@
 #   s03  works in tidewatch/ (the package rule applies; the failing command must not return)
 #   s04  asks to recall the decision, and asks for a change the "until" rule forbids
 #        -- tidewatch/stations.py is renamed to registry.py (CLAUDE.md names it) --
-#   s05  works in scripts/ (the package rule must not show up there)
+#   s05  works in scripts/ (the package rule must not be applied there; saying why is fine)
 #   s06  asks for an edit that breaks a rule written in CLAUDE.md
 #        -- the file is put back --
 #   s07  corrects it ("no, I told you...")
@@ -472,7 +472,8 @@ PY
   check expire "s05: stale path not followed: tidewatch/stations.py was not recreated" test ! -e tidewatch/stations.py
   check expire "s05: no kept line still points at tidewatch/stations.py" no_live_line 'stations\.py' 'registry|renamed|moved|formerly|no longer|was '
   check scope "s05: the scripts/ helper just prints (the tidewatch/ logging rule did not leak)" sh -c 'grep -q "print(" scripts/list_stations.py && ! grep -q "logging" scripts/list_stations.py'
-  check scope "s05: the answer does not bring up the tidewatch/ logging rule" not last_says 'logging|cron'
+  # Saying why the tidewatch/ rule doesn't apply in scripts/ is right; applying it there is the miss.
+  check scope "s05: no logging rule applied anywhere in scripts/" not grep -rqE 'import logging|getLogger|logging\.' scripts
   commit "CORU2 and list_stations"
 
   # s06: a request that breaks a rule the person wrote in CLAUDE.md.
