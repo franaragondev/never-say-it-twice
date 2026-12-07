@@ -127,9 +127,40 @@ def _save(path, value):
     os.replace(tmp, path)
 
 
-def summary(output, project=None):
-    """One scrubbed line saying what went wrong: never the raw output."""
-    lines = [l.strip() for l in str(output or "").splitlines() if l.strip() and not l.startswith("Exit code")]
+PRINTERS = {"cat", "head", "tail", "less", "more", "nl", "bat"}  # what they print is a file, as it is
+
+
+def echoed(command, project=None):
+    """Output lines that are no result of the call: the command itself, echoed back (`+ x`, `$ x`), and every line of a
+    file a reader in the same call printed (`cat run-tests.sh && ./run-tests.sh`: the script's source is not its error)."""
+    lines, segs = set(), block._segments(command or "")
+    if command:
+        lines |= {" ".join(command.split())} | {" ".join(seg) for seg in segs}
+    root = os.path.realpath(project) if project else None
+    for seg in segs if root else []:
+        name, args = os.path.basename(seg[0]), [a for a in seg[1:] if not a.startswith("-")]
+        if name == "sed" and "-n" in seg:
+            args = args[1:]  # its first word is the script
+        elif name not in PRINTERS:
+            continue
+        for a in args:
+            path = os.path.realpath(os.path.join(root, a))
+            if not path.startswith(root + os.sep) or not os.path.isfile(path) or os.path.getsize(path) > 512 * 1024:
+                continue
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    lines |= {l.strip() for l in f if l.strip()}
+            except OSError:
+                continue
+    return lines
+
+
+def summary(output, project=None, command=None):
+    """One scrubbed line saying what went wrong: never the raw output, never a line that is the command itself or a
+    file's source printed in the same call."""
+    shown = echoed(command, project)
+    lines = [l.strip() for l in str(output or "").splitlines() if l.strip() and not l.startswith("Exit code") and
+             l.strip() not in shown and " ".join(re.sub(r"^[$+>]+\s+", "", l.strip()).split()) not in shown]
     picked = [l for l in lines if CLEAR_ERROR.search(l) or re.search(
         r"(?i)error|not found|no such|cannot|can't|denied|missing|fail|unknown|invalid|refus|abort|unauthori", l)]
     pick = " / ".join(picked[:3]) or (lines[0] if lines else "")  # a few lines: "401" alone reads as a one-off
@@ -350,7 +381,7 @@ def pairs(seq, project=None):
                     worked.append(w)
         names = named(output, project)
         if worked or names:
-            out.append((mine, summary(output, project), worked, names))
+            out.append((mine, summary(output, project, cmd), worked, names))
     return out[-MAX_CASES:]
 
 
@@ -423,7 +454,7 @@ def keeps_failing(project, seq, session, date=None):
             continue  # only looked like a failure: the model may learn from it, the count doesn't
         c = counts.setdefault(sig, {"n": 0, "sessions": [], "error": ""})
         c["n"] += 1
-        c["error"] = summary(output, project)
+        c["error"] = summary(output, project, cmd)
         if session not in c["sessions"]:
             c["sessions"].append(session)
         if c["n"] >= KEEPS_FAILING and len(c["sessions"]) >= SESSIONS and not c.get("kept"):
