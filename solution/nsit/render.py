@@ -71,7 +71,9 @@ def source_text(rule, short=False):
         commit = (rule.get("origin") or {}).get("commit")
         return "written in CLAUDE.md by %s%s" % (by, " in %s" % commit if commit else "")
     decided = _flat(rule.get("decided_by"))
-    return "said by %s%s" % (by, ", decided by %s" % decided if decided and decided != by else "")
+    # a pasted message (Slack, email, review): the person only passed it on; its sender is who asked
+    verb = "relayed" if rule.get("relayed") and decided else "said"
+    return "%s by %s%s" % (verb, by, ", decided by %s" % decided if decided and decided != by else "")
 
 
 def lesson_source(rule):

@@ -47,6 +47,7 @@ SCHEMA = {
             "why": {"type": "string"},
             "by": {"type": "string"},
             "decided_by": {"type": "string"},
+            "relayed": {"type": "boolean"},
             "paths": {"type": "array", "items": {"type": "string"}},
             "commands": {"type": "array", "items": {"type": "string"}},
             "until_kind": {"enum": list(UNTIL)},
@@ -83,7 +84,8 @@ For each rule:
   hero alone, Marina is redoing it" -> "Marina is redoing it"). by: that name if there is one, else "". The rule's
   author is always the person typing, whoever they name. decided_by: the name the remark gives as the one who
   decided, agreed or asked for it ("Dana decided we export in feet" -> "Dana"), else "": someone only doing the work
-  ("Marina is redoing it") decided nothing.
+  ("Marina is redoing it") decided nothing. relayed: true when the rule comes from someone else's message the person
+  pasted or forwarded (a Slack message, an email, a review comment): decided_by is then its sender; else false.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
@@ -480,6 +482,7 @@ def checked(raw, data, git_user=""):
         "why": _why_naming(raw.get("why"), "" if raw.get("decided_by") else raw.get("by"), git_user),  # "" if none
         "by": git_user or "user",  # always the person speaking: a name the remark gives goes into why or decided_by
         **({"decided_by": str(raw["decided_by"])} if raw.get("decided_by") else {}),
+        **({"relayed": True} if raw.get("relayed") is True and raw.get("decided_by") else {}),  # a sender they typed
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
         "until": {"kind": kind, "value": value if kind != "never" else "", "text": until_words(raw.get("until_text"))},
         "block": (dict({"paths": block_paths, "commands": block_cmds}, **({"content": content} if content else {}))

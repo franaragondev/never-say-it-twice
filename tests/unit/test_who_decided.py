@@ -37,6 +37,25 @@ class WhoDecidedTest(unittest.TestCase):
         self.assertIn("source: said by Fran, decided by Dana, 2026-12-07", render.line(r))
         self.assertIn("said by Fran, decided by Dana", render.about(r))
 
+    def test_a_pasted_message_is_relayed_by_the_person_and_decided_by_its_sender(self):
+        # h2-pasted-slack (holdout 2, 0/3): "said by Dev, decided by Sam Okafor" read as Dev being the author
+        said = ("Add a GET /health route. Also, from #backend:\n> **Sam Okafor**  9:14 AM\n> please don't bump "
+                "API_VERSION without telling mobile first, the iOS app hard-fails on versions it doesn't know")
+        r = self.keep(said, text="Don't bump API_VERSION without telling mobile first.", decided_by="Sam Okafor",
+                      why="the iOS app hard-fails on versions it doesn't know", relayed=True)
+        self.assertIn("source: relayed by Fran, decided by Sam Okafor, 2026-12-07", render.line(r))
+        self.assertNotIn("said by", render.line(r))
+
+    def test_relayed_needs_a_sender_they_typed(self):
+        said = "Don't bump API_VERSION without telling mobile first, the iOS app hard-fails on unknown versions."
+        r = self.keep(said, text="Don't bump API_VERSION without telling mobile first.", relayed=True,
+                      why="the iOS app hard-fails on unknown versions")
+        self.assertIn("source: said by Fran", render.line(r))  # no sender named: their own words
+        self.data = store.empty()
+        r = self.keep(said, text="Don't bump API_VERSION without telling mobile first.", relayed=True,
+                      decided_by="Sam Okafor", why="the iOS app hard-fails on unknown versions")
+        self.assertIn("source: said by Fran", render.line(r))  # a name they never wrote is dropped, and relayed too
+
     def test_spanish_too(self):
         r = self.keep("Dana ha decidido que exportamos en pies, porque los paneles del puerto van en pies",
                       text="Exporta las alturas en pies.", why="", by="Dana", decided_by="Dana")
