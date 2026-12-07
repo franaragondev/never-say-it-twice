@@ -404,6 +404,10 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     from nsit import block  # the same matching the hook uses: a pattern it can't hit is no block
     ok = bool(pattern) and block.runs(pattern, failed) and not block.runs(pattern, fix)
     why = " ".join(str(raw.get("why") or "").split())
+    if ELSEWHERE.search(fix):
+        return None  # a one-off run on a temp or home path is no way the project works
+    if CASES.search(why):
+        return None  # "cases 2 and 3": our prompt's numbering, no reader sees it; asked once more
     if restates(why, "%s %s" % (raw.get("text") or "", text.split(" (`")[0])):  # the error may be the why
         return None  # "use X, not Y" is no reason: look() asks once more
     return {"text": text, "session": session, "source": "failure", "by": "learned from a failure",
@@ -411,6 +415,10 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
             "learned": "`%s` failed, %s; `%s` %s" % (failed, error, fix, "worked" if ran else "named in the error"),
             "block": {"commands": [pattern]} if ok else {}, "level": "advise",
             **_replaced(raw, failed, text, (seen or {}))}
+
+
+ELSEWHERE = re.compile(r"(?:^|[\s=\"'])(?:/tmp/|/var/|/private/|~/|/Users/|/home/|\$\{?TMPDIR)")
+CASES = re.compile(r"(?i)\bcases? \d")
 
 
 def lesson_text(fix, failed, error):
@@ -489,7 +497,7 @@ def _lessons(answer, found, session, seen=None):
             continue
         f, e, w, n = found[case - 1]
         r = lesson_rule(raw, f, e, w, n, session=session, seen=seen)
-        if r is None and restates(raw.get("why"), raw.get("text")):
+        if r is None and (restates(raw.get("why"), raw.get("text")) or CASES.search(str(raw.get("why") or ""))):
             vague.append(case)
         elif r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n),
                                                             extra=r.get("replaces_text", "")):
@@ -527,4 +535,17 @@ def look(project, hook):
     for sig, error, n, sessions in keeps_failing(project, seq, session):
         if sig not in fixed:
             rules.append(instruction(sig, error, n, sessions, session))
+    learned = [m.group(1) for m in (re.match(r"`([^`]+)` failed", r.get("learned") or "") for r in rules) if m]
+    forget_failures(project, learned)  # a lesson now says how it works: its count would only tell it again
     return rules
+
+
+def forget_failures(project, commands):
+    """Drop the failure counts of these commands (a lesson was kept for them)."""
+    path = os.path.join(project, ".claude", "nsit", FAILURES)
+    counts = _load(path, None)
+    if not commands or not isinstance(counts, dict):
+        return
+    sigs = {redact.scrub(signature(c), project) for c in commands}
+    if sigs & set(counts):
+        _save(path, {k: v for k, v in counts.items() if k not in sigs})

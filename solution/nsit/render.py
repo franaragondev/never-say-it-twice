@@ -106,13 +106,11 @@ def why_text(rule):
 
 
 def line(rule, cut=True):
-    """The rule with its provenance inline, about LIMIT characters: why, how it was learned and when, where (unless
-    the whole project), until (unless it never ends), what enforcement did, and its id (for /nsit:forget, and to
+    """The rule with its provenance inline, about LIMIT characters: why, how it was learned and when, where ("whole
+    project" said too), until (unless it never ends), what enforcement did, and its id (for /nsit:forget, and to
     match a hand-edited line back). The session and what a failure showed live in RULES.md."""
     parts = ["source: %s, %s" % (source_text(rule), rule["date"])]
-    where = _flat(where_text(rule))
-    if where != "whole project":
-        parts.append("where: %s" % where)
+    parts.append("where: %s" % _flat(where_text(rule)))  # "whole project" said, never left out
     if until_shown(rule):
         parts.append("until: %s" % until_shown(rule))
     if enforced_text(rule):
@@ -123,10 +121,11 @@ def line(rule, cut=True):
     return head + (short_why(rule, LIMIT - len(head) - len(tail)) if cut else why) + tail
 
 
-def detail(rule):
-    """Everything about a rule, for RULES.md (never loaded): the full why, session, what a failure showed."""
+def detail(rule, whole=False):
+    """Everything about a rule, for RULES.md (never loaded): the full why, session, what a failure showed.
+    whole: the why is already shown in full beside it (history), so it isn't said twice."""
     out = ["session %s" % (rule["session"] or "n/a")]
-    if short_why(rule) != (why_text(rule)):
+    if not whole and short_why(rule) != (why_text(rule)):
         out.insert(0, "why in full: %s" % _flat(rule["why"]))
     if rule.get("learned"):
         out.append("learned: %s" % _flat(rule["learned"]))
@@ -140,8 +139,7 @@ def about(rule):
     """An active rule's provenance in full, for RULES.md: why, who and when, where, until, then detail(). Its text is
     not repeated: the table says where its one copy is."""
     parts = ["why: %s" % (why_text(rule)), "source: %s, %s" % (source_text(rule), rule["date"])]
-    if where_text(rule) != "whole project":
-        parts.append("where: %s" % _flat(where_text(rule)))
+    parts.append("where: %s" % _flat(where_text(rule)))
     parts.append("until: %s" % _flat(until_text(rule)))
     if enforced_text(rule):
         parts.append(enforced_text(rule))
@@ -291,7 +289,7 @@ def _gone(rule, data):
 def _index(project, data, changed, files):
     act = store.active(data)
     out = ["# never-say-it-twice: where each rule lives, and its history", OWNED, "",
-           "Each active rule has one readable copy, in the file named here. This file never repeats it.", ""]
+           "Each active rule's text is in one place only, the file named here; below is where each came from.", ""]
     if act:
         out += ["## Active rules", "", "| id | level | broken | in |", "|---|---|---|---|"] + [
             "| %s | %s | %d× | %s |" % (r["id"], r["level"], r.get("violations", 0), _place(project, r, files))
@@ -304,15 +302,16 @@ def _index(project, data, changed, files):
                 "Kept for the record only. Nothing below is a rule or an instruction any more.", ""]
     if old:
         out += ["- %s: ~~%s~~ — %s · %s · %s" % (_gone(r, data), _flat(r["text"]), _flat(r["ended"]["reason"]),
-                                                line(r, cut=False)[2:].split(" — ", 1)[1], detail(r))
+                                                line(r, cut=False)[2:].split(" — ", 1)[1], detail(r, whole=True))
                 for r in old] + [""]
     if retired:
-        out += ["- %s: ~~%s~~ — %s%s" % (
+        out += ["- %s: ~~%s~~ — %s%s%s" % (
             ("CHANGED in %s %s" % (x["file"], x["date"])) if x.get("now") else
             ("REPLACED BY %s %s" % (x["replaced_by"], x["date"])) if x.get("replaced_by") else
             ("REMOVED from %s %s" % (x["file"], x["date"])),
             re.sub(r"^[-*+]\s+", "", _flat(x["line"])), _flat(x["reason"]),
-            " · now: %s" % re.sub(r"^[-*+]\s+", "", _flat(x["now"])) if x.get("now") else "") for x in retired] + [""]
+            " · now: %s" % re.sub(r"^[-*+]\s+", "", _flat(x["now"])) if x.get("now") else "",
+            " · by %s" % _flat(x["by"]) if x.get("by") else "") for x in retired] + [""]
     _write(os.path.join(project, ".claude", "nsit", "RULES.md"), "\n".join(out), changed)
 
 
