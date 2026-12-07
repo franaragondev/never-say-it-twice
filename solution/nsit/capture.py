@@ -106,6 +106,21 @@ did, short}. A correction may only point at the rule ("CLAUDE.md says...", "we a
 rule. broken is [] when the message corrects nothing."""
 
 
+HARNESS = ("task-notification", "system-reminder", "command-name", "command-message", "command-args",
+           "local-command-stdout", "local-command-stderr", "local-command-caveat", "bash-input", "bash-stdout",
+           "bash-stderr", "user-prompt-submit-hook", "teammate-message", "channel-message")
+HARNESS_BLOCK = re.compile(r"(?s)<(%s)\b[^>]*>.*?(?:</\1>|\Z)" % "|".join(HARNESS))
+NOT_TYPED = re.compile(r"^(?:<<autonomous-loop(?:-dynamic)?>>|(?:[A-Z]\w+ )?hook (?:feedback|blocking error)\b)")
+
+
+def typed(prompt):
+    """What the person typed in this prompt: text the harness wrote (task notifications, system reminders, a slash
+    command's echo, `!` shell output, a teammate's message) taken out. "" when none of it is theirs: that, a /loop
+    sentinel or a hook's feedback ("Stop hook feedback: ...")."""
+    text = HARNESS_BLOCK.sub("", str(prompt or "")).strip()
+    return "" if NOT_TYPED.match(text) else text
+
+
 def skip(prompt, project=None, session="", data=None):
     """Why this prompt is not sent to the model ("short", "slash", "repeat"), or "" to send it. Every prompt goes
     (~$0.0003, ~2.5 s), in any language, except: 3 words or fewer, slash commands, and the exact words already asked
