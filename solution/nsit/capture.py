@@ -829,11 +829,32 @@ def _grounded(answer, data, user, seen, said, data_text, spoken=None, message=No
         why = untrusted.ungrounded(r["text"], said, data_text,           # lend its words; nothing else may
                                    seen.get(r.get("replaces_line"), "") + "\n" + (old["text"] if old else ""),
                                    r["why"])  # by is the git user, set by code: never the model's words
+        if why and old is not None and why.startswith("not grounded"):
+            # A change of mind worded with the model's own translation of the rule it replaces ("marea", "pies" for
+            # "tide", "feet"): when they said it lasts, their own clause is the rule, in the old one's place.
+            own = lasting_clause(message)
+            if own and not untrusted.ungrounded(own, said, data_text, "", r["why"]):
+                r, why = dict(r, text=own), None
         if why:
             refused.append(why)  # its words come from project text, not from what the person said
         else:
             rules.append(r)
     return rules, refused
+
+
+def lasting_clause(message):
+    """The person's own words for a lasting change: their sentence from its last "from now on" / "a partir de ahora"
+    on (the whole sentence when that leaves too little), or "" when nothing in the message says it lasts."""
+    for sentence in re.findall(r"[^.!?¿¡\n]+[.!?]?", message or ""):
+        hits = list(LASTING.finditer(sentence))
+        if not hits:
+            continue
+        clause = sentence[hits[-1].start():].strip()
+        clause = clause if len(clause.split()) >= 6 else sentence.strip()
+        clause = clause[:1].upper() + clause[1:]
+        clause = clause if clause.endswith((".", "!")) else clause.rstrip("?") + "."
+        return clause if 3 <= len(clause.split()) and len(clause) <= 300 else ""
+    return ""
 
 
 def extract(project, hook, data):
