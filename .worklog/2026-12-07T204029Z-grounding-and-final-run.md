@@ -67,7 +67,7 @@
 **Files changed:**
 
 - #186: solution/nsit/stale.py, tests/unit/test_stale.py.
-- #190: solution/nsit/capture.py, solution/nsit/main.py, tests/unit/test_grounding_by_quote.py, plus existing unit tests changed for the new schema.
+- #190: solution/nsit/capture.py, solution/nsit/main.py, tests/unit/test_grounding_by_quote.py.
 - #187: solution/nsit/learn.py, tests/unit/test_learn.py, tests/unit/test_scrub_before_sending.py.
 - #188: solution/nsit/learn.py, tests/unit/test_learn.py.
 - #189: solution/nsit/capture.py, solution/nsit/store.py, solution/nsit/render.py, solution/nsit/block.py, solution/nsit/main.py, tests/unit/test_who_decided.py, tests/e2e/lib.sh.
