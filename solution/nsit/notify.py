@@ -53,6 +53,10 @@ def line(event, data):
         return "nsit: your %s line %d points at something gone: %s (left as is)" % (
             rec["file"], rec["number"], _short(rec["reason"], 90))
     rule, detail = event[1], event[2] if len(event) > 2 else ""
+    if kind == "confirmed":
+        why = (rule.get("confirmed") or [{}])[-1].get("why")
+        return 'nsit: your CLAUDE.md line "%s" already says this: left as you wrote it%s (undo: %s %s)' % (
+            _short(rule["text"], 60), ", your reason noted in %s" % INDEX if why else "", FORGET, rule["id"])
     if kind == "tracked":
         return 'nsit: watching your CLAUDE.md line "%s": %s (undo: %s %s)' % (
             _short(rule["text"], 60), "blocked if broken" if rule["level"] == "deny"

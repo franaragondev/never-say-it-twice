@@ -18,6 +18,7 @@ call that works. Pending remarks older than PENDING_DAYS are dropped.
 NSIT_CLAUDE names another claude executable (the tests use a stub).
 """
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -56,7 +57,7 @@ SCHEMA = {
             "block_commands": {"type": "array", "items": {"type": "string"}},
             "replaces_rule": {"type": "string"},
             "same_subject": {"type": "boolean"},
-            "replaces_line": {"type": "integer"},
+            "replaces_line": {"type": "integer"}, "repeats_line": {"type": "integer"},
         },
         "required": ["text", "why", "by", "paths", "commands", "until_kind", "until_value", "until_text",
                      "prohibits", "covers_all", "block_paths", "block_commands", "replaces_rule", "same_subject",
@@ -93,7 +94,8 @@ For each rule:
   is "don't edit X by hand": every edit you make is by hand.
 - replaces_rule: the id of one of our rules it replaces or contradicts, else "". same_subject: true only when that
   rule is about the very same thing (the same choice, now different), whatever language either is in; else false.
-- replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
+- replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts (now says to do something
+  else), else 0. repeats_line: the L number of a line of theirs that already says the same thing, else 0. Never both.
 Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it, never
 translated ("Ojo: a partir de ahora los tests se pasan con `./tareas test`, `make test` ya no existe" -> text "Pasa los
 tests con `./tareas test`, no con `make test`.", why "`make test` ya no existe").
@@ -460,6 +462,7 @@ def checked(raw, data, git_user=""):
         "part": part,
         "replaces": old["id"] if old is not None else "",
         "replaces_line": raw.get("replaces_line") if isinstance(raw.get("replaces_line"), int) else 0,
+        "repeats_line": raw.get("repeats_line") if isinstance(raw.get("repeats_line"), int) else 0,
     }
 
 
@@ -493,7 +496,15 @@ def keep(project, data, rules, seen, session="", date=None):
     content isn't reliable, so a folder in the remark stays in the rule's text, not its scope."""
     events = []
     for rule in rules:
-        line_no = rule.pop("replaces_line", 0)
+        line_no, again = rule.pop("replaces_line", 0), rule.pop("repeats_line", 0)
+        n = line_no if line_no in seen else again if again in seen else 0
+        said = relation(rule, seen[n]) if n else None  # code settles it when it can: the model mixes them up
+        if n and (said == "repeat" or (said is None and n == again and n != line_no)):
+            events += confirm(project, data, rule, n, seen[n], session, date)
+            continue
+        # only the model's "contradicts" replaces a line of theirs, and code may still call it a repeat; its "repeats"
+        # that code reads as a contradiction touches nothing: the rule is kept on its own
+        line_no = line_no if line_no in seen else 0
         if line_no and line_no in seen:
             rule["where"] = {"paths": [], "commands": []}
         rule["session"] = session
@@ -502,10 +513,54 @@ def keep(project, data, rules, seen, session="", date=None):
         events.append(("added", new))
         if line_no and line_no in seen:
             rec = claudemd.replace_line(project, data, line_no, seen[line_no],
-                                        "contradicted or repeated by %s" % new["id"], new, date=date)
+                                        "contradicted by %s" % new["id"], new, date=date)
             if rec:
                 events.append(("retired", rec))
     return events
+
+
+NOT = re.compile(r"(?i)\b(never|don[’']?t|do not|must not|no|not|nunca|jamás|prohibido)\b")
+
+
+def relation(rule, line):
+    """"repeat" when their line already forbids what the rule blocks ("Do **not** use `npm run build`"), "contradict"
+    when it names that very thing with no "not" before it ("Run the checks with `npm run build`"), None when the line
+    names nothing the rule blocks (the model's word stands). Each thing is read in its own clause: in "Use `pnpm`, not
+    `npm`" npm is forbidden and pnpm is not."""
+    cmds, globs = (rule.get("block") or {}).get("commands") or [], (rule.get("block") or {}).get("paths") or []
+    if not (cmds or globs):
+        return None
+    from nsit import block
+    seen = set()
+    for m in re.finditer(r"`([^`]+)`|(?<![\w/`])((?:[\w.-]+/)+[\w.*-]*)", line):
+        thing = (m.group(1) or m.group(2)).strip()
+        hit = any(block.runs(p, thing) for p in cmds) or any(
+            fnmatch.fnmatch(thing, g) or thing.rstrip("/").startswith(g.rstrip("*/")) for g in globs if g.rstrip("*/"))
+        if hit:
+            before = re.split(r"[.;:,](?:\s|$)|\s[—–-]\s", line[:m.start()])[-1]
+            seen.add("repeat" if NOT.search(before) else "contradict")
+    return "contradict" if "contradict" in seen else "repeat" if seen else None
+
+
+def confirm(project, data, rule, number, line, session="", date=None):
+    """A remark that says what a line of theirs already says: the line stays as they wrote it. The rule watches that
+    line (the one that already does, else a new one), and a reason they didn't write goes in its RULES.md details."""
+    from nsit import written
+    line = line.strip()
+    note = {"by": rule.get("by") or "user", "date": date or store.today(), "session": session}
+    if rule.get("why"):
+        note["why"] = rule["why"]
+    r = next((x for x in written.tracked(data) if x["origin"]["line"] == line), None)
+    if r is None:
+        by, when, commit = written._blame(project, number)
+        block = rule.get("block") or {}
+        r = store.add(data, dict(rule, text=re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line).strip(), why="",
+                                 by=by or rule.get("by") or "user", date=when or date, source="claude-md",
+                                 session=session, replaces="", where={"paths": list(block.get("paths") or []),
+                                                                      "commands": []}), date, project)
+        r["origin"] = dict({"file": "CLAUDE.md", "line": line, "more": []}, **({"commit": commit} if commit else {}))
+    r.setdefault("confirmed", []).append(note)
+    return [("confirmed", r)]
 
 
 def _same_block(rule, data):
