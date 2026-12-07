@@ -27,7 +27,7 @@ import subprocess
 import tempfile
 import time
 
-from nsit import claudemd, redact, store, untrusted, trace
+from nsit import claudemd, fsutil, redact, store, untrusted, trace
 
 TIMEOUT = int(os.environ.get("NSIT_TIMEOUT") or 25)  # tests shorten it
 PENDING_DAYS = 7
@@ -104,33 +104,64 @@ did, short}. A correction may only point at the rule ("CLAUDE.md says...", "we a
 rule. broken is [] when the message corrects nothing."""
 
 
-def worth_asking(prompt, project=None):
-    """Every prompt goes to the model (~$0.0003, ~2.5 s), in any language, except trivial ones:
-    3 words or fewer, slash commands, and exact repeats of a recent prompt in this project."""
+def skip(prompt, project=None, session="", data=None):
+    """Why this prompt is not sent to the model ("short", "slash", "repeat"), or "" to send it. Every prompt goes
+    (~$0.0003, ~2.5 s), in any language, except: 3 words or fewer, slash commands, and the exact words already asked
+    in this session when the rule they left is still in the ledger."""
     p = " ".join((prompt or "").split())
-    if len(p.split()) <= 3 or p.startswith("/"):
-        return False
-    return project is None or not _repeat(project, p)
+    if len(p.split()) <= 3:
+        return "short"
+    if p.startswith("/"):
+        return "slash"
+    if project and data is not None and _repeat(project, session, p, data):
+        return "repeat"
+    return ""
 
 
-def _repeat(project, prompt, keep=50):
-    """Was this exact prompt seen lately in this project? Remembers it either way (per-user temp folder)."""
-    folder = os.path.join(tempfile.gettempdir(), "nsit-%d" % os.getuid())
-    key = hashlib.sha256(os.path.realpath(project).encode("utf-8")).hexdigest()[:24]
-    path = os.path.join(folder, "prompts-" + key)
-    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+def worth_asking(prompt, project=None, session="", data=None):
+    return not skip(prompt, project, session, data)
+
+
+PROMPTS = "prompts.json"  # digests of this session's prompts and the rules they left; never the words
+
+
+def _prompts(project):
+    folder = os.path.dirname(store.ledger_path(project))
     try:
-        with open(path, encoding="utf-8") as f:
-            seen = f.read().split()
-    except OSError:
-        seen = []
+        with open(os.path.join(folder, PROMPTS), encoding="utf-8") as f:
+            seen = json.load(f)
+        return folder, seen if isinstance(seen, dict) and isinstance(seen.get("asked"), dict) else {}
+    except (OSError, ValueError):
+        return folder, {}
+
+
+def _digest(prompt):
+    return hashlib.sha256(" ".join((prompt or "").split()).encode("utf-8")).hexdigest()[:16]
+
+
+def asked(project, session, prompt, ids):
+    """Note that this session asked about these words and which rules they left. Kept in the project, git-ignored,
+    and only in a project we already keep something in: a wiped and re-cloned project starts with nothing."""
+    folder, seen = _prompts(project)
+    if not os.path.isdir(folder):
+        return
+    if seen.get("session") != session:
+        seen = {"session": session, "asked": {}}
+    seen["asked"][_digest(prompt)] = list(ids)
     try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(([d for d in seen if d != digest] + [digest])[-keep:]))
+        fsutil.ignore(folder, PROMPTS)
+        fsutil.write_atomic(os.path.join(folder, PROMPTS), json.dumps(seen) + "\n")
     except OSError:
         pass
-    return digest in seen
+
+
+def _repeat(project, session, prompt, data):
+    """Did this session already ask about these exact words, and is a rule they left still active?"""
+    _, seen = _prompts(project)
+    if not session or seen.get("session") != session:
+        return False
+    active = {r["id"] for r in store.active(data)}
+    return any(i in active for i in seen["asked"].get(_digest(prompt)) or [])
 
 
 def _run(args, cwd, timeout=5):

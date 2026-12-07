@@ -48,3 +48,16 @@ def _crlf(path):
         return False
     end = head.find(b"\n")
     return end > 0 and head[end - 1:end] == b"\r"
+
+
+def ignore(folder, name):
+    """Make git ignore `name` in folder (a line in its .gitignore), once."""
+    path = os.path.join(folder, ".gitignore")
+    try:
+        with open(path, encoding="utf-8") as f:
+            have = f.read().split()
+    except OSError:
+        have = []
+    if name not in have:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(name + "\n")

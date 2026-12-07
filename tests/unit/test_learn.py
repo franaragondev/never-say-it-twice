@@ -239,6 +239,9 @@ class PartsTest(unittest.TestCase):
 
     def test_a_command_that_keeps_failing_becomes_an_instruction_once(self):
         fail = [("npm run e2e", False, "Exit code 1\nError: no browser")]
+        self.assertEqual(learn.keeps_failing(self.tmp.name, fail * 3, "s0"), [])  # a project we keep nothing in
+        self.assertEqual(os.listdir(self.tmp.name), [])  # counts nothing, anywhere
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
         self.assertEqual(learn.keeps_failing(self.tmp.name, fail * 2, "s1"), [])
         due = learn.keeps_failing(self.tmp.name, fail, "s2")
         self.assertEqual(due, [("npm run e2e", "exit 1: Error: no browser", 3, 2)])
@@ -248,6 +251,7 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
 
     def test_a_success_resets_the_count(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
         learn.keeps_failing(self.tmp.name, [("make docs", False, "e")] * 2, "s1")
         learn.keeps_failing(self.tmp.name, [("make docs", True, "")], "s2")
         self.assertEqual(learn.keeps_failing(self.tmp.name, [("make docs", False, "e")], "s3"), [])
