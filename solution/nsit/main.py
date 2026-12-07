@@ -309,6 +309,7 @@ def pre_tool_use(hook):
                               "for exactly this, stop and do it another way." % (what, r["id"], r["text"], r["why"], r["by"]))
             events.append(("broken", r, what, block.count(data, r)))
         render.sync(project, data, session)
+    quiet.broke(project, [e[1]["id"] for e in events])  # the person may correct it at the next prompt
     return notify.hook_output("PreToolUse", ended + events, data, "\n".join(remind))
 
 
