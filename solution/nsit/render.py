@@ -69,7 +69,7 @@ def source_text(rule):
         return "hand edit by %s" % by
     if kind == "claude-md":
         commit = (rule.get("origin") or {}).get("commit")
-        return "from CLAUDE.md, written by %s%s" % (by, " in %s" % commit if commit else "")
+        return "written in CLAUDE.md by %s%s" % (by, " in %s" % commit if commit else "")
     return "said by %s" % by
 
 
@@ -291,10 +291,9 @@ def _index(project, data, changed, files):
     out = ["# never-say-it-twice: where each rule lives, and its history", OWNED, "",
            "Each active rule's text is in one place only, the file named here; below is where each came from.", ""]
     if act:
-        out += ["## Active rules", "", "| id | level | broken | in |", "|---|---|---|---|"] + [
-            "| %s | %s | %d× | %s |" % (r["id"], r["level"], r.get("violations", 0), _place(project, r, files))
-            for r in act] + ["", "## Details of active rules", ""] + [
-            "- %s: %s" % (r["id"], about(r)) for r in act] + [""]
+        out += ["## Active rules", ""] + [  # one row each, never a row without why, source and where
+            "- %s (%s, broken %d×, in %s): %s" % (r["id"], r["level"], r.get("violations", 0),
+                                                 _place(project, r, files), about(r)) for r in act] + [""]
     old = [r for r in data["rules"] if r["status"] != "active"]
     retired = data.get("retired_lines") or []
     if old or retired:
@@ -305,14 +304,26 @@ def _index(project, data, changed, files):
                                                 line(r, cut=False)[2:].split(" — ", 1)[1], detail(r, whole=True))
                 for r in old] + [""]
     if retired:
-        out += ["- %s: ~~%s~~ — %s%s%s" % (
+        out += ["- %s: ~~%s~~ — why: %s · source: %s, %s · where: %s%s" % (
             ("CHANGED in %s %s" % (x["file"], x["date"])) if x.get("now") else
             ("REPLACED BY %s %s" % (x["replaced_by"], x["date"])) if x.get("replaced_by") else
             ("REMOVED from %s %s" % (x["file"], x["date"])),
-            re.sub(r"^[-*+]\s+", "", _flat(x["line"])), _flat(x["reason"]),
-            " · now: %s" % re.sub(r"^[-*+]\s+", "", _flat(x["now"])) if x.get("now") else "",
-            " · by %s" % _flat(x["by"]) if x.get("by") else "") for x in retired] + [""]
+            re.sub(r"^[-*+]\s+", "", _flat(x["line"])), _flat(x["reason"]) or "not given", _retired_by(x), x["date"],
+            "whole project (their line in %s)" % x["file"] if os.path.basename(x["file"]) == "CLAUDE.md" and
+            os.path.dirname(x["file"]) in ("", ".") else "%s (their line)" % x["file"],
+            " · now: %s" % re.sub(r"^[-*+]\s+", "", _flat(x["now"])) if x.get("now") else "") for x in retired] + [""]
     _write(os.path.join(project, ".claude", "nsit", "RULES.md"), "\n".join(out), changed)
+
+
+def _retired_by(record):
+    """Who changed or removed a line of theirs: the record's own who, or (a ledger from before it kept one) nsit,
+    with the rule or the git change that did it."""
+    if record.get("by"):
+        return _flat(record["by"])
+    if record.get("replaced_by"):
+        return "nsit, for %s" % record["replaced_by"]
+    m = re.search(r"\bin ([0-9a-f]{7,40}) \(", record.get("reason") or "")
+    return "nsit, from git: %s" % m.group(1) if m else "nsit"
 
 
 def render(project, data):

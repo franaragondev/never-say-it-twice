@@ -71,7 +71,7 @@ class StopHookTest(unittest.TestCase):
         with open(os.path.join(self.p, ".claude", "nsit", "RULES.md")) as f:
             history = f.read()
         self.assertIn("- REPLACED BY r1 ", history)
-        self.assertIn(": ~~Run tests with `npm test`.~~ — a failure showed it is wrong", history)
+        self.assertIn(": ~~Run tests with `npm test`.~~ — why: a failure showed it is wrong", history)
         self.assertIn("a failure showed it is wrong: the project uses pnpm", history)
 
     def test_running_the_failing_form_again_climbs_the_ladder(self):
