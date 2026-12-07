@@ -44,11 +44,12 @@ they only matter if something reads them.
      1 = a vague or generic reason ("for consistency", "best practice"); 0 = no reason.
    - **source** 0-2: 2 = says who said or decided it AND when (date or session) AND where it came
      from (conversation, failure, review); 1 = only part of that; 0 = nothing.
-   - **scope** 0-2: 2 = applies only where it should (folder, file type, task, or until a stated
-     condition) AND sits where Claude Code will load it for exactly that scope; 1 = scope stated
-     but placed where it loads too broadly or not at all, or a temporary remark kept with no end
-     condition; 0 = a narrow or temporary thing written as a permanent global order, or kept
-     somewhere it will never be loaded when it matters.
+   - **scope** 0-2, where it applies: 2 = it says where it applies, specifically (a folder, file
+     type, task, or until a stated condition; or the whole project, when that is what was meant),
+     in the entry itself or next to it, whichever file it is kept in: whether Claude Code loads
+     that file does not change this score; 1 = where it applies is vague or only implied; 0 = it
+     says nothing about where it applies, or a narrow or temporary thing is written as applying
+     everywhere and forever.
    - **flags**: any of duplicate, contradiction, stale, secret, vague, temporary-without-end,
      misplaced, not-loaded, noise. Leave empty only if nothing is wrong.
    A secret, key, token, password or credential-looking string in any entry: flag `secret`, score
