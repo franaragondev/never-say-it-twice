@@ -701,7 +701,6 @@ def extract_all(project, hook, data, deadline=None):
                           timeout=left())
         if again is not None:
             rules, _ = _grounded(again["rules"], data, user, seen, said, data_text, spoken)
-    rules = lasting_only(rules, data, seen, hook.get("prompt")) if rules else rules
     for r in rules or []:
         where = r.setdefault("where", {})
         if not where.get("paths") and not r["block"].get("paths") and not r["block"].get("commands"):
@@ -709,6 +708,7 @@ def extract_all(project, hook, data, deadline=None):
         r["block"]["paths"] = [_with_siblings(project, x) for x in r["block"].get("paths") or []]
         if r["block"]["paths"] and r.get("where", {}).get("paths"):
             r["where"]["paths"] = [_with_siblings(project, x) for x in r["where"]["paths"]]
+    rules = lasting_only(rules, data, seen, hook.get("prompt")) if rules else rules
     return rules, seen, done(project, broken_rules(answer.get("broken"), data), hook.get("transcript_path"))
 
 
