@@ -192,18 +192,19 @@ def read_parked(project, session, deadline, only_session=False):
     parked = capture.fresh_pending(data)
     if only_session:
         parked = [p for p in parked if session and p.get("session") == session][-capture.PENDING_PER_CALL:]
-    found, done, corrected = [], [], []
+    found, done, corrected, over = [], [], [], []
     for p in parked:
-        rules, seen, late = capture.extract_all(project, p, data, deadline)
+        rules, seen, late, ended = capture.extract_all(project, p, data, deadline)
         if rules is None:
             break
         done.append(p)
         corrected += late
+        over += ended or []
         if rules:
             found.append((rules, seen, p.get("session", ""), p.get("date")))
     if not done:
         return []
-    return take_in(project, session, found, done, corrected)[0] or [("read",)]
+    return take_in(project, session, found, done, corrected, over=over)[0] or [("read",)]
 
 
 def catch_up(project, session):
@@ -258,10 +259,12 @@ def user_prompt_submit(hook):
     if not ask and not pending and not current.get("pending"):
         return _context("UserPromptSubmit", before)
     found, failed, done, corrected = [], False, [], []
-    over = capture.said_over(project, current, hook["prompt"]) if ask else []
+    over = []
     if ask:  # this prompt only, inside one budget: parked ones are read at Stop (or before a lift deny)
-        rules, seen, corrected = capture.extract_all(project, hook, current, start + capture.BUDGET)
+        rules, seen, corrected, over = capture.extract_all(project, hook, current, start + capture.BUDGET)
         failed = rules is None
+        if failed:  # out of reach: what their words say ended still ends
+            over = capture.said_over(project, current, hook["prompt"])
         if rules:
             found.append((rules, seen, session, None))
     stale = len(current.get("pending") or []) != len(pending)
