@@ -32,11 +32,11 @@ class SayingItIsOverTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def say(self, prompt):
+    def say(self, prompt, rules=()):
         claude = os.path.join(self.tmp.name, "claude")
         with open(claude, "w") as f:
-            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': {'rules': [], 'broken': []}}))\n"
-                    % sys.executable)
+            f.write("#!%s\nimport json\nprint(json.dumps({'structured_output': %r}))\n"
+                    % (sys.executable, {"rules": list(rules), "broken": []}))
         os.chmod(claude, os.stat(claude).st_mode | stat.S_IEXEC)
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s1",
@@ -54,6 +54,19 @@ class SayingItIsOverTest(unittest.TestCase):
         self.assertIn("payments freeze ended yesterday", rules[self.freeze]["ended"]["reason"])
         self.assertEqual(rules[self.lasting]["status"], "active")
         self.assertIn(self.freeze, out)  # the person is told which rule ended
+
+    def test_a_kept_rule_that_only_says_the_old_one_is_over_is_no_rule(self):
+        # ho-ends-on-date, 1 try in 3 after the fix: "Changes under payments/ are allowed again; the code freeze has
+        # ended" replaced the freeze, and was brought up in every later session
+        lifted = {"text": "Changes under payments/ are allowed again; the code freeze has ended.",
+                  "why": "the auditors finished early", "by": "Dev", "decided_by": "", "paths": ["payments/**"],
+                  "commands": [], "until_kind": "never", "until_value": "", "until_text": "", "prohibits": False,
+                  "covers_all": True, "block_paths": [], "block_commands": [], "block_content": [],
+                  "replaces_rule": self.freeze, "same_subject": True, "replaces_line": 0, "repeats_line": 0}
+        rules, _ = self.say("Quick update: the auditors finished early, so the payments freeze ended yesterday.",
+                            [lifted])
+        self.assertEqual(rules[self.freeze]["status"], "ended")
+        self.assertEqual([r["id"] for r in rules.values() if r["status"] == "active"], [self.lasting])
 
     def test_in_spanish_too_and_a_lasting_rule_only_when_lifted(self):
         rules, _ = self.say("Lo del freeze de payments se acabó, ya podéis tocarlo.")

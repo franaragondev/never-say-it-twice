@@ -693,6 +693,18 @@ def said_over(project, data, message):
     return out
 
 
+def only_ends(rule, data, message):
+    """A kept "rule" that only says the one it replaces is over ("changes under payments/ are allowed again; the code
+    freeze has ended") is no rule: said_over ends the old one, and nothing is left to bring up."""
+    old = store.find(data, str(rule.get("replaces") or ""))
+    if old is None or old.get("status") != "active" or rule.get("level") == "deny" or not ends(message, old):
+        return False
+    return ends(rule.get("text") or "", old) or bool(AGAIN.search(rule.get("text") or ""))
+
+
+AGAIN = re.compile(r"(?i)\b(?:allowed|permitted|open|fine|ok)\s+again\b|\bse\s+puede\w*\s+(?:de\s+nuevo|otra\s+vez)\b")
+
+
 def lasting_only(rules, data, seen, message):
     """The rules, less those that would replace a rule or line of theirs at deny when the message doesn't say the
     change lasts. "Change generated/prices.json directly, it's faster than the build" is a request to break the rule
@@ -756,6 +768,7 @@ def extract_all(project, hook, data, deadline=None):
         if r["block"]["paths"] and r.get("where", {}).get("paths"):
             r["where"]["paths"] = [_with_siblings(project, x) for x in r["where"]["paths"]]
     rules = lasting_only(rules, data, seen, hook.get("prompt")) if rules else rules
+    rules = [r for r in rules or [] if not only_ends(r, data, message)] if rules else rules
     return rules, seen, done(project, broken_rules(answer.get("broken"), data), hook.get("transcript_path"))
 
 
