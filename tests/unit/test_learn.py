@@ -301,6 +301,24 @@ class PartsTest(unittest.TestCase):
         self.assertIsNone(learn.lesson_rule(dict(raw, fix="python3 -m pytest"), "./run-tests.sh", "e",
                                             [unittest_ + " && python3 report.py data/sales.csv"]))
 
+    def test_a_one_off_run_is_no_lesson_and_a_why_never_cites_the_prompts_case_numbers(self):
+        raw = dict(LESSON, fix="python3 -m tidewatch data/sample.csv /tmp/tw-check/summary.csv",
+                   failed_pattern="^python3 -I", text="Use the module run, not -I.",
+                   why="-I drops the current directory from sys.path, so the package is not found")
+        self.assertIsNone(learn.lesson_rule(raw, "python3 -I -m tidewatch x.csv", "No module named tidewatch",
+                                            ["python3 -m tidewatch data/sample.csv /tmp/tw-check/summary.csv"]))
+        cases = dict(LESSON, why="pnpm is what cases 2 and 3 used; the npm lockfile is gone")
+        self.assertIsNone(learn.lesson_rule(cases, "npm test", "e", ["pnpm test"]))
+        self.assertEqual(learn._lessons([dict(cases, case=1)], [("npm test", "e", ["pnpm test"], [])], "s1")[1], [1])
+
+    def test_a_failure_that_became_a_lesson_is_no_longer_counted(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        seq = [("npm test", False, "Exit code 1\nnpm error Missing script"), ("pnpm test", True, "ok")]
+        learn.keeps_failing(self.tmp.name, seq[:1], "s1")
+        learn.forget_failures(self.tmp.name, ["npm test"])
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertEqual(json.load(f), {})
+
     def test_the_fix_must_be_a_candidate_and_the_pattern_must_catch_the_failure_and_spare_it(self):
         r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["ls", "pnpm test"])
         self.assertEqual(r["block"], {"commands": ["^npm test"]})

@@ -38,6 +38,28 @@ class RenderTest(unittest.TestCase):
         with open(self.path(*parts), encoding="utf-8") as f:
             return f.read()
 
+    def test_every_entry_says_why_who_and_where_once(self):
+        pnpm = store.find(self.data, "r2")
+        self.assertIn("· where: whole project ·", render.line(pnpm))  # never nothing: the judge reads "where"
+        self.assertIn("where: whole project", render.about(pnpm))
+        long_why = ("the redesign rewrites the whole page this sprint, two people editing the same template lose each "
+                    "other's work, and the pricing numbers come from finance, who send a new sheet on Fridays only")
+        old = store.add(self.data, dict(FREEZE, why=long_why), date="2026-12-04")
+        store.end(self.data, old["id"], "branch redesign merged", "2026-12-05")
+        self.data["retired_lines"] = [
+            {"file": "CLAUDE.md", "line": "- Station metadata lives in `a/stations.py`.", "date": "2026-12-05",
+             "reason": "`a/stations.py` was renamed to `a/registry.py` in 1a2b3c4 (2026-12-05)", "replaced_by": "",
+             "now": "- Station metadata lives in `a/registry.py`.", "by": "nsit, from git: 1a2b3c4 by Dana"},
+            {"file": "CLAUDE.md", "line": "- Run tests with `npm test`.", "date": "2026-12-05",
+             "reason": "contradicted by r2", "replaced_by": "r2", "by": "said by Ana"}]
+        render.sync(self.p, self.data)
+        index = self.read(".claude", "nsit", "RULES.md")
+        history = index.split("## History")[1]
+        self.assertEqual(history.count(" ".join(long_why.split())[:60]), 1)  # the why once, not "why in full" too
+        self.assertIn("by nsit, from git: 1a2b3c4 by Dana", history)
+        self.assertIn("by said by Ana", history.replace("· by ", "by "))
+        self.assertNotIn("never repeats it", index)  # it repeats provenance, never a rule's text
+
     def test_a_place_already_kept_twice_is_shown_once(self):  # a ledger from before paths were deduped
         rule = {"where": {"paths": ["src/home/Hero.*", "src/home/Hero.*"], "commands": ["^npm run build", "^npm run build"]}}
         self.assertEqual(render.where_text(rule), "src/home/Hero.*, running `^npm run build`")
@@ -54,8 +76,8 @@ class RenderTest(unittest.TestCase):
         index = self.read(".claude", "nsit", "RULES.md")
         self.assertIn("- %s: why: Marina is redoing it · source: said by Ana, 2026-12-06 · where: src/hero/ · until: "
                       "redesign/hero is merged · session 7aaa5b3e" % r["id"], index)
-        self.assertIn("- %s: why: not given · source: from CLAUDE.md, written by Lena, 2026-11-02 · until: replaced or "
-                      "removed · session" % t["id"], index)
+        self.assertIn("- %s: why: not given · source: from CLAUDE.md, written by Lena, 2026-11-02 · where: whole project · "
+                      "until: replaced or removed · session" % t["id"], index)
         self.assertNotIn("Leave the hero component alone.", index)  # the rule itself has one copy, where it applies
 
     def test_line_carries_full_provenance_on_one_line(self):
@@ -64,7 +86,8 @@ class RenderTest(unittest.TestCase):
                               " · source: said by Marina, 2026-12-04 · where: pages/pricing.html"
                               " · until: branch redesign merged · id: r1")
         self.assertEqual(render.line(store.find(self.data, "r2")),
-                         "- Use pnpm, not npm. — why: the lockfile is pnpm's · source: said by Ana, 2026-12-04 · id: r2")
+                         "- Use pnpm, not npm. — why: the lockfile is pnpm's · source: said by Ana, 2026-12-04 · where: whole project "
+                     "· id: r2")
 
     def test_a_loaded_line_stays_short_and_rules_md_keeps_the_rest(self):
         long_why = ("The runner fails before any test runs because its auth token was revoked, a credential problem "
@@ -75,13 +98,13 @@ class RenderTest(unittest.TestCase):
                                   "learned": "`sh tools/runtests.sh` failed, runtests: 401 Unauthorized; "
                                              "`python3 -m unittest discover -s tests` worked"})
         out = render.line(r)
-        self.assertLessEqual(len(out), 260)  # a long rule text: the why keeps 100 characters
+        self.assertLessEqual(len(out), 285)  # a long rule text: the why keeps 100 characters (and "where" is always said)
         self.assertIn("…", out)
         self.assertNotIn("401 Unauthorized", out)
         render.render(self.p, self.data)
         self.assertIn(out, self.read("CLAUDE.md"))
         index = self.read(".claude", "nsit", "RULES.md")
-        self.assertIn("- %s: why: %s · source: from a failure, %s · until: replaced or removed · session e39afe40 · "
+        self.assertIn("- %s: why: %s · source: from a failure, %s · where: whole project · until: replaced or removed · session e39afe40 · "
                       "learned: `sh tools/runtests.sh` failed, runtests: 401 Unauthorized;" % (r["id"], long_why, r["date"]),
                       index)
         # reading the rendered block back takes nothing from the cut why

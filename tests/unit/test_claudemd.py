@@ -77,7 +77,7 @@ class RetireLineTest(unittest.TestCase):
         lines = self.read().split("\n")
         self.assertEqual(lines[2:5], ["## Commands",  # its own section, its own place: no block at the bottom
                                       "- Run tests with `pnpm test`. — why: we moved to pnpm · source: said by Ana, %s "
-                                      "· id: r1 <!-- nsit:r1 -->" % new["date"], "- Lint with `npm run lint`."])
+                                      "· where: whole project · id: r1 <!-- nsit:r1 -->" % new["date"], "- Lint with `npm run lint`."])
         self.assertNotIn(render.START, self.read())
         index = self.read(os.path.join(".claude", "nsit", "RULES.md"))
         self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~", index)
