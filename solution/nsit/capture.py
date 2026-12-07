@@ -76,7 +76,7 @@ Return {"rules": []} for one-off requests ("fix the typo"), questions, and anyth
 For each rule:
 - text: one short imperative line that stands alone, under 90 characters: name files and commands, never "that page"
   or "it". It is loaded every session: no reasons, names or dates in it, those go in why, by and until.
-- why: the reason given or clearly implied, short; name who the remark says decided it or is doing the work ("leave the
+- why: the reason given or clearly implied, short, in the message's own words and language; name who the remark says decided it or is doing the work ("leave the
   hero alone, Marina is redoing it" -> "Marina is redoing it"). by: that name if there is one, else "". The rule's
   author is always the person typing, whoever they name.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
@@ -646,9 +646,13 @@ def _with_siblings(project, path):
 
 
 def foreign_why(why, said):
-    """Is this why the model's own words, not the person's (or the failure's)? More than one word they didn't use:
-    a reason made up, or a description of the remark itself ("the user asked for this from now on")."""
-    return untrusted.foreign(" ".join(str(why or "").split()), said) > 1
+    """Is this why the model's own words, not the person's (or the failure's)? More than one word they didn't use, and
+    under 60% of its words theirs: a reason made up, or a description of the remark itself ("the user asked for this
+    from now on"). Their reason in a few other words ("ya pasó al sistema métrico" for "ya ha pasado al...") stays."""
+    why = " ".join(str(why or "").split())
+    n = len([w for w in untrusted._words(why) if w not in untrusted.COMMON])
+    off = untrusted.foreign(why, said)
+    return off > 1 and (n - off) * 10 < n * 6
 
 
 def only_a_name(why, said):

@@ -221,6 +221,14 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(capture.checked(dict(alt, replaces_rule="r1"), data)["replaces"], "")  # no flag, no word
         self.assertEqual([r["status"] for r in data["rules"]], ["active", "active"])
 
+    def test_their_reason_in_a_few_other_words_stays_the_models_filler_goes(self):
+        said = ("Cambio de planes: Dana nos ha escrito y la oficina del puerto ya ha pasado al sistema métrico, así que "
+                "a partir de ahora las alturas del export van en metros, con dos decimales.")
+        self.assertFalse(capture.foreign_why("La oficina del puerto ya pasó al sistema métrico; Dana lo comunicó.", said))
+        for filler in ("The user stated it as a standing requirement for the export",
+                       "El usuario lo pidió como requisito permanente"):
+            self.assertTrue(capture.foreign_why(filler, said), filler)
+
     def test_only_existing_active_rules_can_be_replaced(self):
         store.add(self.data, {"text": "Use npm."})
         self.assertEqual(capture.checked(dict(FREEZE, text="Use pnpm, not npm.", replaces_rule="r1"), self.data)["replaces"],
