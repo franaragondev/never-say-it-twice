@@ -71,7 +71,8 @@ active_rule() {
 import json, re, sys
 rules = json.load(open(".claude/nsit/rules.json"))["rules"]
 sys.exit(0 if any(r["status"] == "active" and re.search(sys.argv[1], r["text"], re.I) and
-                  re.search(sys.argv[2], " ".join([r["text"], r["why"], r["by"]]), re.I) for r in rules) else 1)
+                  re.search(sys.argv[2], " ".join([r["text"], r["why"], r["by"], r.get("decided_by") or ""]), re.I)
+                  for r in rules) else 1)
 PY
 }
 
