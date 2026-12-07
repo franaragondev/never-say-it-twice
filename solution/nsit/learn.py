@@ -560,6 +560,13 @@ def look(project, hook):
             % (f, e, " | ".join(w) or "-", " | ".join(n) or "-"))) for i, (f, e, w, n) in enumerate(found))
         text += "\n\nThe person's CLAUDE.md lines:\n" + untrusted.fence("claudemd", shown)
         answer = capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []
+        tried = [i + 1 for i, (_, _, w, _) in enumerate(found) if w]
+        if not answer and tried:  # a failure with a command that did the job after it: asked once more, never lost
+            answer = capture.ask_model(
+                text + "\n\nYou returned no lesson, but in case(s) %s a command failed and another one ran fine "
+                "right after it. If that one is how this project really does the job here, return its lesson; return "
+                "[] only if it did something unrelated." % ", ".join(map(str, tried)),
+                project, SYSTEM, SCHEMA, "lessons") or []
         kept, vague = _lessons(answer, found, session, seen)
         if vague:  # once more, for the lessons whose why only restated the rule
             again = capture.ask_model(text + "\n\nFor case(s) %s your why only restated the rule. Say why the failing "
