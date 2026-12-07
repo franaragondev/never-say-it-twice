@@ -151,7 +151,7 @@ def _tell_later(project, out):
         return _said_later(data, out)
 
 
-def take_in(project, session, found, done, corrected, park=None):
+def take_in(project, session, found, done, corrected, park=None, over=()):
     """Keep what capture found, drop the parked messages it read, park this one if the model was out of reach.
     (events, data, the lines of new rules)."""
     from nsit import block, capture, expire, quiet, render, store
@@ -166,6 +166,9 @@ def take_in(project, session, found, done, corrected, park=None):
             events += capture.keep(project, data, rules, seen, s, d)
         if found:
             events += expire.apply(project, data)  # remembers a branch as unmerged; ends one already merged
+        for rule, why in over:  # said to be over: ended, unless what capture kept already replaced it
+            if store.end(data, rule["id"], why):
+                events.append(("ended", store.find(data, rule["id"]), why))
         for rule, how in corrected:  # the person had to say it again: that counts as a break
             r = store.find(data, rule["id"])
             if r is not None and r.get("status") == "active":
@@ -255,15 +258,16 @@ def user_prompt_submit(hook):
     if not ask and not pending and not current.get("pending"):
         return _context("UserPromptSubmit", before)
     found, failed, done, corrected = [], False, [], []
+    over = capture.said_over(project, current, hook["prompt"]) if ask else []
     if ask:  # this prompt only, inside one budget: parked ones are read at Stop (or before a lift deny)
         rules, seen, corrected = capture.extract_all(project, hook, current, start + capture.BUDGET)
         failed = rules is None
         if rules:
             found.append((rules, seen, session, None))
     stale = len(current.get("pending") or []) != len(pending)
-    if not (found or failed or done or stale or corrected):
+    if not (found or failed or done or stale or corrected or over):
         return _context("UserPromptSubmit", before)
-    events, data, new = take_in(project, session, found, done, corrected, hook if failed else None)
+    events, data, new = take_in(project, session, found, done, corrected, hook if failed else None, over)
     if ask and not failed:
         capture.asked(project, hook.get("session_id") or "", hook.get("prompt"), [e[1]["id"] for e in events if e[0] == "added"])
     context = "Rules the person set (they apply now, in this turn too):\n" + "\n".join(new) if new else ""
