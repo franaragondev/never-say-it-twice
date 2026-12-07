@@ -143,6 +143,19 @@ class RetireLineTest(unittest.TestCase):
         self.assertIsNone(claudemd.retire_line(self.p, self.data, n, ours, "x"))
         self.assertNotIn("Use pnpm.", [t for _, t in claudemd.user_lines(self.p)])
 
+    def test_html_comments_markers_and_the_work_log_block_are_never_their_lines(self):
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            kit = f.read()  # the kit's own CLAUDE.md, as is: a <work-log> block that opens with <!-- DO NOT EDIT -->
+        self.write(kit + "\n<!--\nan old note,\nleft as a comment\n-->\n- Keep functions small.\n")
+        shown, seen = claudemd.numbered(self.p)
+        self.assertNotIn("<!--", shown)
+        self.assertNotIn("work-log", shown)
+        self.assertNotIn("Keep a work log", shown)
+        self.assertNotIn("left as a comment", shown)
+        self.assertIn("# This repo", seen.values())
+        self.assertIn("- Keep functions small.", seen.values())
+        self.assertEqual(kit, self.read()[:len(kit)])  # read, never changed
+
     def test_user_lines_lists_non_empty_lines_with_numbers(self):
         self.assertEqual(claudemd.user_lines(self.p)[:2], [(1, "# Shop"), (3, "## Commands")])
 
