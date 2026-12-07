@@ -62,7 +62,11 @@ while {[clock seconds] < $deadline} {
     }
     -re "Esc${SP}to${SP}cancel" {
       regsub -all {\x1b\[[0-9;?]*[ -/]*[@-~]} $expect_out(buffer) " " what
-      note "UNKNOWN dialog -> Enter: [string range [regsub -all {\s+} $what " "] end-200 end]"
+      if {[regexp {1\.\s*Yes} $what]} {
+        note "permission prompt (redrawn) -> Yes"
+      } else {
+        note "UNKNOWN dialog -> Enter: [string range [regsub -all {\s+} $what " "] end-200 end]"
+      }
       sleep 1; send "\r"; set quiet 0; continue
     }
     eof { note "claude exited by itself"; break }
