@@ -332,6 +332,20 @@ class PartsTest(unittest.TestCase):
         rules, vague = learn._lessons([dict(raw, case=1)], [("npm test", "e", ["pnpm test"], [])], "s1")
         self.assertEqual((rules, vague), ([], [1]))
 
+    def test_where_a_fix_sends_its_output_never_makes_it_a_one_off(self):
+        # ho-failure-flag (holdout, 1/3): the fix was refused as a temp path for its `> /tmp/...` alone
+        raw = dict(LESSON, failed_pattern="^python3 tool.py convert", text="Pass --config local.toml.",
+                   why="tool.py reads config.toml by default, and that file only exists on the build server")
+        for typed in ("python3 tool.py --config local.toml convert data/sales.csv > /tmp/sales_out.json",
+                      "python3 tool.py --config local.toml convert data/sales.csv 2>/tmp/err.log",
+                      "python3 tool.py --config local.toml convert data/sales.csv | tee /tmp/out.json",
+                      "python3 tool.py --config local.toml convert data/sales.csv >> /tmp/x 2>&1"):
+            r = learn.lesson_rule(dict(raw, fix=typed), "python3 tool.py convert data/sales.csv",
+                                  "config.toml not found", [typed])
+            self.assertIsNotNone(r, typed)
+            self.assertNotIn("/tmp", r["text"] + r["learned"], typed)
+            self.assertIn("`python3 tool.py --config local.toml convert data/sales.csv`", r["text"], typed)
+
     def test_a_one_off_run_is_no_lesson_and_a_why_never_cites_the_prompts_case_numbers(self):
         raw = dict(LESSON, fix="python3 -m tidewatch data/sample.csv /tmp/tw-check/summary.csv",
                    failed_pattern="^python3 -I", text="Use the module run, not -I.",
