@@ -408,8 +408,12 @@ def targets(project, tool, tool_input, cwd=None):
     return ([r] if r else []), ""
 
 
-def broken(project, rule, files, command):
+def broken(project, rule, files, command, tool=None, tool_input=None):
     """Why this action breaks the rule, or None."""
+    for name in rule["block"].get("content") or []:
+        what = _uses(project, rule, name, files, command, tool, tool_input or {})
+        if what:
+            return what
     globs = rule["block"]["paths"]
     hit = [f for f in files if matches(f, globs)] if files is not None else touched(project, command, globs)
     if hit:
@@ -640,6 +644,66 @@ def _holds(project, f, tracked, block=True):
     return block and bool(_block(text)) or any(line in {l.strip() for l in text.splitlines()} for _, line in tracked)
 
 
+DOCS = re.compile(r"(?i)\.(?:md|mdx|markdown|txt|rst|adoc)$")
+COMMENT = re.compile(r"^\s*(?://|#|\*|/\*|<!--|--)")
+STRING = re.compile(r"""(['"`])(?:\\.|(?!\1).)*\1""")
+INSTALL = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+(?:add|install|i)|(?:python3?\s+-m\s+)?pip3?\s+install|"
+                     r"uv\s+(?:pip\s+install|add)|poetry\s+add)\b")
+
+
+def uses(name, line):
+    """Does this added line of code use `name`: import, require or from it (or a subpath: lodash/fp), or call it
+    (`moment(d)`, `console.log(x)`)? Never in a comment or inside a string; `moment-timezone` is not `moment`."""
+    if COMMENT.match(line):
+        return False
+    n = re.escape(name)
+    if re.search(r"""(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"`]%s(?:/[^'"`]*)?['"`]""" % n, line):
+        return True
+    s = line.strip()
+    if re.match(r"^(?:import|from)\s+%s(?:\.\w+)*(?![\w-])" % n, s) and not re.match(r"^import\s.*\bfrom\s*['\"`]", s):
+        return True  # Python: import lodash / from lodash import chunk
+    code = re.sub(r"\s(?://|#).*$", "", STRING.sub('""', line))
+    return bool(re.search(r"(?<![\w.$-])%s(?:\.\w+)?\s*\(" % n, code))
+
+
+def installs(name, command):
+    """The package install in this command that adds `name` (`pnpm add moment`, `pip install lodash==4`), or None."""
+    for seg in _segments(command or ""):
+        line = " ".join(seg)
+        m = INSTALL.match(line)
+        if not m:
+            continue
+        for w in line[m.end():].split():
+            if w.startswith("-"):
+                continue
+            pkg = re.sub(r"(?<=.)@[^/@]*$", "", w)  # moment@2.30 -> moment; @scope/x stays
+            pkg = re.split(r"[=<>~!\[]", pkg)[0]
+            if pkg.casefold() == name.casefold():
+                return line
+    return None
+
+
+def _uses(project, rule, name, files, command, tool, tool_input):
+    """Why this action uses what a content rule forbids, naming the line it saw, or None."""
+    if files is not None and tool in ("Edit", "Write", "MultiEdit"):
+        scope = rule["where"].get("paths") or []
+        for f in files:
+            if DOCS.search(f) or (scope and not matches(f, scope)):
+                continue
+            before = set()
+            if tool == "Write":  # a whole file: only what wasn't there already is added
+                try:
+                    with open(os.path.join(project, f), encoding="utf-8", errors="replace") as fh:
+                        before = set(fh.read().splitlines())
+                except OSError:
+                    pass
+            for l in _added(tool, tool_input):
+                if l not in before and uses(name, l):
+                    return "adds `%s` to %s (it uses %s)" % (" ".join(l.split())[:120], f, name)
+    hit = installs(name, command) if command else None
+    return "installs %s (`%s`)" % (name, hit) if hit else None
+
+
 def _added(tool, tool_input):
     """The text this edit puts in: lines of the new text that weren't in the old one."""
     if tool == "MultiEdit":
@@ -680,7 +744,7 @@ def check(project, data, tool, tool_input, cwd=None):
     hits = []
     for rule in store.active(data):
         if any(rule.get("block", {}).values()):
-            what = broken(project, rule, files, command)
+            what = broken(project, rule, files, command, tool, tool_input)
             if what:
                 if rule["level"] == "deny" and not rule.get("part"):
                     return "deny", deny_message(rule, data, what, project), [(rule, what)]

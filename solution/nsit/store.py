@@ -132,7 +132,8 @@ def _wellformed(r):
             return False
     for f in ("where", "block"):
         v = r.get(f)
-        if v is not None and not (isinstance(v, dict) and all(_strs(v.get(k, [])) for k in ("paths", "commands"))):
+        if v is not None and not (isinstance(v, dict) and all(_strs(v.get(k, [])) for k in ("paths", "commands",
+                                                                                             "content"))):
             return False
     u = r.get("until")
     return u is None or isinstance(u, dict) and all(isinstance(u.get(k, ""), str) for k in ("kind", "value", "text"))
@@ -239,7 +240,8 @@ def _normalize(rule, date):
         "where": {"paths": list(where.get("paths") or []), "commands": list(where.get("commands") or [])},
         "until": {"kind": until.get("kind") or "never", "value": until.get("value") or "",
                   "text": until.get("text") or ""},
-        "block": {"paths": list(block.get("paths") or []), "commands": list(block.get("commands") or [])},
+        "block": dict({"paths": list(block.get("paths") or []), "commands": list(block.get("commands") or [])},
+                      **({"content": list(block["content"])} if block.get("content") else {})),
         "level": rule.get("level") if rule.get("level") in LEVELS else "advise",
         "violations": 0,
         "status": "active",
