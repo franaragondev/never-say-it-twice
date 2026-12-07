@@ -23,7 +23,7 @@ import os
 import re
 import tempfile
 
-from nsit import block, capture, claudemd, fsutil, redact, store, untrusted
+from nsit import block, capture, claudemd, fsutil, redact, store, trace, untrusted
 
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
@@ -363,6 +363,13 @@ def culprit(parts, output):
     return max(parts, key=lambda p: (named_in_error(p), -parts.index(p)))
 
 
+def says_nothing(why, text, model_text=""):
+    """A lesson's why that only repeats the rule, "use X, not Y" (the error may be the why). Checked against the text
+    code keeps and the model's own wording of the rule, less what it put in brackets: "(runtests.sh token revoked)"
+    is a reason the why may well repeat, and that wording is thrown away anyway."""
+    return restates(why, "%s %s" % (text.split(" (`")[0], re.sub(r"\([^)]*\)", " ", str(model_text or ""))))
+
+
 def restates(why, text):
     """A why that mostly repeats the rule's own words says nothing about why."""
     mine = set(re.findall(r"\w{4,}", (why or "").lower())) - untrusted.COMMON
@@ -421,7 +428,7 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
         return None  # a one-off run on a temp or home path is no way the project works
     if CASES.search(why):
         return None  # "cases 2 and 3": our prompt's numbering, no reader sees it; asked once more
-    if restates(why, "%s %s" % (raw.get("text") or "", text.split(" (`")[0])):  # the error may be the why
+    if says_nothing(why, text, raw.get("text")):
         return None  # "use X, not Y" is no reason: look() asks once more
     return {"text": text, "session": session, "source": "failure", "by": "learned from a failure",
             "why": why,  # short: it is loaded every session; what happened goes to RULES.md
@@ -510,7 +517,9 @@ def _lessons(answer, found, session, seen=None):
             continue
         f, e, w, n = found[case - 1]
         r = lesson_rule(raw, f, e, w, n, session=session, seen=seen)
-        if r is None and (restates(raw.get("why"), raw.get("text")) or CASES.search(str(raw.get("why") or ""))):
+        fix = safe_command(" ".join(str(raw.get("fix") or "").split()))
+        if r is None and ((fix and says_nothing(raw.get("why"), lesson_text(fix, f, e), raw.get("text"))) or
+                          CASES.search(str(raw.get("why") or ""))):
             vague.append(case)
         elif r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n),
                                                             extra=r.get("replaces_text", "")):
@@ -543,6 +552,8 @@ def look(project, hook):
                                       project, SYSTEM, SCHEMA, "lessons") or []
             kept += _lessons([a for a in again if isinstance(a, dict) and a.get("case") in vague], found, session,
                              seen)[0]
+        if not kept:  # an answer that keeps nothing says why, as capture does
+            trace.note("drop: lesson answer empty" if not answer else "drop: no lesson held up")
         rules += kept
     fixed = {signature(f) for f, _, _, _ in found}
     for sig, error, n, sessions in keeps_failing(project, seq, session):

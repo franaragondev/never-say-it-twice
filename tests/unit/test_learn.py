@@ -235,6 +235,16 @@ class PartsTest(unittest.TestCase):
             self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "x"), ("pnpm test", True, "")],
                                                                  "s2")), [])
 
+    def test_a_lesson_answer_that_keeps_nothing_says_why_in_the_trace(self):
+        from nsit import trace
+        for answer, note in (([], "drop: lesson answer empty"),
+                             ([dict(LESSON, fix="yarn test")], "drop: no lesson held up")):
+            del trace._notes[:]
+            with mock.patch.object(learn.capture, "ask_model", return_value=answer):
+                self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "Exit code 1\nerr"),
+                                                                      ("pnpm test", True, "")], note[-5:])), [])
+            self.assertIn(note, trace._notes)
+
     def turn(self, calls, session="s1"):
         t = os.path.join(self.tmp.name, "t-%s.jsonl" % session)
         transcript(t, calls)
@@ -300,6 +310,27 @@ class PartsTest(unittest.TestCase):
         # what never ran is still no fix
         self.assertIsNone(learn.lesson_rule(dict(raw, fix="python3 -m pytest"), "./run-tests.sh", "e",
                                             [unittest_ + " && python3 report.py data/sales.csv"]))
+
+    def test_a_real_why_is_kept_even_when_the_models_own_text_said_it_too(self):
+        # long-project s01: the model's text (which code never keeps) carried the reason, so the why "restated" it,
+        # the lesson was refused, and the ask-once-more check, narrower, never asked: nothing learned, no word
+        raw = {"case": 1, "fix": "python3 -m unittest discover -s tests -t .",
+               "text": "Run tests with `python3 -m unittest discover -s tests -t .` (runtests.sh token revoked).",
+               "why": "tools/runtests.sh gets 401 Unauthorized because its token is revoked, so no tests run; the "
+                      "unittest command runs them.",
+               "failed_pattern": "sh\\s+tools/runtests\\.sh", "replaces_line": 0}
+        found = [("sh tools/runtests.sh", "runtests: 401 Unauthorized (token [redacted] revoked)",
+                  ["python3 -m unittest discover -s tests -t ."], [])]
+        r = learn.lesson_rule(raw, *found[0])
+        self.assertIsNotNone(r)
+        self.assertIn("token is revoked", r["why"])
+        rules, vague = learn._lessons([raw], found, "s1")
+        self.assertEqual((len(rules), vague), (1, []))
+
+    def test_a_why_that_only_restates_the_kept_text_is_asked_again_not_dropped_silently(self):
+        raw = dict(LESSON, why="use pnpm test, not npm test")
+        rules, vague = learn._lessons([dict(raw, case=1)], [("npm test", "e", ["pnpm test"], [])], "s1")
+        self.assertEqual((rules, vague), ([], [1]))
 
     def test_a_one_off_run_is_no_lesson_and_a_why_never_cites_the_prompts_case_numbers(self):
         raw = dict(LESSON, fix="python3 -m tidewatch data/sample.csv /tmp/tw-check/summary.csv",
