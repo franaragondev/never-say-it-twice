@@ -84,10 +84,11 @@ For each rule:
   hero alone, Marina is redoing it" -> "Marina is redoing it"). by: that name if there is one, else "". The rule's
   author is always the person typing, whoever they name. decided_by: the name the remark gives as the one who
   decided, agreed or asked for it ("Dana decided we export in feet" -> "Dana"), else "": someone only doing the work
-  ("Marina is redoing it") decided nothing. relayed: true when the rule comes from someone else's message the person
-  pasted or forwarded (a Slack message, an email, a review comment): decided_by is then its sender; else false.
+  ("Marina is redoing it") decided nothing.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
+- relayed: true when the rule comes from someone else's message the person pasted or forwarded (a Slack message, an
+  email, a review comment): decided_by is then its sender; else false.
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
   file-exists / file-absent (value = path), date (value = YYYY-MM-DD), else never. until_text: the person's words for the end, at most 10, no comment of yours; "" if never.
 - prohibits: true if it says NOT to do something checkable (touch a file, run a command).
