@@ -53,15 +53,32 @@ must should shall can could may might will would use uses using used run runs ru
 when before after while until please keep don t s new old one way""".split())
 
 
+FENCED = ("work-log",)  # a block a kit or tool owns ("<!-- DO NOT EDIT -->"): its lines are nobody's rules
+TAG = re.compile(r"^\s*</?[A-Za-z][\w-]*\s*/?>\s*$")
+
+
 def _outside(lines):
-    """Indexes of the lines outside our managed block."""
-    inside = False
+    """Indexes of the lines that are the person's text: outside our managed block, outside HTML comments (one line or
+    several) and a kit's <work-log> block, and not a bare tag line."""
+    inside, comment, fenced = False, False, None
     for i, l in enumerate(lines):
-        if l.strip() == START:
+        t = l.strip()
+        if t == START:
             inside = True
-        elif l.strip() == END and inside:
+        elif t == END and inside:
             inside = False
-        elif not inside:
+        elif inside:
+            continue
+        elif fenced:
+            if re.match(r"^</%s>$" % re.escape(fenced), t):
+                fenced = None
+        elif comment:
+            comment = "-->" not in t
+        elif re.match(r"^<(%s)>" % "|".join(FENCED), t):
+            fenced = re.match(r"^<([\w-]+)>", t).group(1)
+        elif t.startswith("<!--"):
+            comment = "-->" not in t[4:]
+        elif not TAG.match(t):
             yield i
 
 
