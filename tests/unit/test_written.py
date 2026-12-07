@@ -244,12 +244,19 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("why: not given; from CLAUDE.md, written by Lena in ", reason)
         self.assertIn("broken 2 time(s)", reason)
 
-    def test_nothing_checkable_writes_nothing_in_the_project_and_isnt_asked_twice(self):
+    def test_nothing_checkable_writes_nothing_in_the_project_and_nothing_outside_it(self):
+        self.answer_with({"lines": []})
+        self.assertIsNone(self.hook())
+        self.assertIsNone(self.hook())
+        self.assertEqual(self.ncalls(), 2)  # asked again: a note outside the project would outlive a re-clone
+        self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
+
+    def test_nothing_checkable_is_noted_in_the_ledger_where_we_keep_one_and_isnt_asked_twice(self):
+        os.makedirs(os.path.join(self.p, ".claude", "nsit"))
         self.answer_with({"lines": []})
         self.assertIsNone(self.hook())
         self.assertIsNone(self.hook())
         self.assertEqual(self.ncalls(), 1)
-        self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
 
     def test_no_model_saves_nothing_says_nothing_and_tries_again_next_time(self):
         os.remove(self.answer)  # the stub fails: the look is not capture, so nothing says capture is off

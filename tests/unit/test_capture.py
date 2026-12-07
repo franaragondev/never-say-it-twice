@@ -30,16 +30,34 @@ class PrefilterTest(unittest.TestCase):
         for p in ["hi", "yes go ahead", "  ok,   thanks  ", "/nsit:forget r1", "/review the whole project please"]:
             self.assertFalse(capture.worth_asking(p), p)
 
-    def test_an_exact_repeat_is_asked_once(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"TMPDIR": d}):
-            capture.tempfile.tempdir = None
-            try:
-                p = "Run the whole test suite again please"
-                self.assertTrue(capture.worth_asking(p, d))
-                self.assertFalse(capture.worth_asking("Run the whole  test suite again please", d))
-                self.assertTrue(capture.worth_asking("Run only the api tests please", d))
-            finally:
-                capture.tempfile.tempdir = None
+    def test_trivial_prompts_say_why_they_were_skipped(self):
+        self.assertEqual([capture.skip(p) for p in ("ok go", "/review the whole project please", "Leave pages/ alone please")],
+                         ["short", "slash", ""])
+
+    def test_an_exact_repeat_is_skipped_only_in_the_same_session_and_only_when_it_left_a_rule(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".claude", "nsit"))
+            data = store.empty()
+            p = "Leave pages/pricing.html alone until the redesign merges"
+            self.assertEqual(capture.skip(p, d, "s1", data), "")
+            capture.asked(d, "s1", p, [])  # it kept nothing: the same words are asked again
+            self.assertEqual(capture.skip(p, d, "s1", data), "")
+            r = store.add(data, {"text": "Leave pages/pricing.html alone."})
+            capture.asked(d, "s1", p, [r["id"]])
+            self.assertEqual(capture.skip("Leave  pages/pricing.html alone until the redesign merges", d, "s1", data),
+                             "repeat")
+            self.assertEqual(capture.skip(p, d, "s2", data), "")  # another session asks again
+            store.end(data, r["id"], "by hand")
+            capture.asked(d, "s1", p, [r["id"]])
+            self.assertEqual(capture.skip(p, d, "s1", data), "")  # its rule is gone from the ledger
+            self.assertIn("prompts.json", open(os.path.join(d, ".claude", "nsit", ".gitignore")).read())
+            self.assertNotIn(p, open(os.path.join(d, ".claude", "nsit", "prompts.json")).read())  # digests only
+
+    def test_a_project_we_keep_nothing_in_never_skips_a_repeat_and_nothing_is_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            capture.asked(d, "s1", "Leave pages/pricing.html alone please", ["r1"])
+            self.assertEqual(os.listdir(d), [])
+            self.assertEqual(capture.skip("Leave pages/pricing.html alone please", d, "s1", store.empty()), "")
 
 
 class CheckedTest(unittest.TestCase):

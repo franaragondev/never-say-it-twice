@@ -14,7 +14,8 @@ At the end of each turn (Stop) the transcript's new Bash calls are read in order
   - a command that keeps failing with no fix found (3 times, in 2 sessions or more) becomes an
     instruction on its own: "`X` keeps failing here (...): find out why before running it again".
 Only a one-line summary of an error is kept, scrubbed of secrets; raw stderr is never kept.
-What was read and the failure counts live in a per-user temp folder, not in the project.
+How far this session's transcript was read lives in a per-user temp folder (per session id); the failure counts
+live in the project, git-ignored.
 """
 import hashlib
 import json
@@ -22,7 +23,7 @@ import os
 import re
 import tempfile
 
-from nsit import block, capture, claudemd, redact, store, untrusted
+from nsit import block, capture, claudemd, fsutil, redact, store, untrusted
 
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
@@ -325,9 +326,16 @@ def _replaced(raw, failed, text, seen):
     return {"replaces_line": n, "replaces_text": line}
 
 
+FAILURES = "failures.json"
+
+
 def keeps_failing(project, seq, session, date=None):
-    """Count failures by signature across sessions; [(signature, error, count)] that are now due."""
-    path = _cache(project, session, "counts")
+    """Count failures by signature across sessions; [(signature, error, count)] that are now due. Counted in the
+    project (git-ignored), only one we already keep something in: a wiped and re-cloned project counts from zero."""
+    folder = os.path.dirname(store.ledger_path(project))
+    if not os.path.isdir(folder):
+        return []
+    path = os.path.join(folder, FAILURES)
     counts = _load(path, {})
     due = []
     for cmd, ok, output in seq:
@@ -347,6 +355,7 @@ def keeps_failing(project, seq, session, date=None):
         if c["n"] >= KEEPS_FAILING and len(c["sessions"]) >= SESSIONS and not c.get("kept"):
             c["kept"] = date or store.today()
             due.append((sig, c["error"], c["n"], len(c["sessions"])))
+    fsutil.ignore(folder, FAILURES)
     _save(path, counts)
     return due
 

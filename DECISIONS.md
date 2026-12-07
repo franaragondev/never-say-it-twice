@@ -16,10 +16,10 @@ in `CLAUDE.md` (the brief's problem); skills (loaded at the model's whim); full 
 its files until deleted; ids never reused; a malformed rule is skipped. **Why:** one source of truth, nobody's edit
 lost. **Considered:** markdown as source; SQLite; banners.
 
-## 2026-12-04 · Everything kept lives in the project, written by hook scripts; no transcripts
-`CLAUDE.md`, `.claude/rules/`, `.claude/nsit/`; never `~/.claude` or the plugin data dir. **Why:** the judge and team read
-the project; in `claude -p` nobody approves Claude's edits. Transcripts carry account context and score nothing.
-**Considered:** `${CLAUDE_PLUGIN_DATA}` (invisible, lost on uninstall); a hook scrubbing transcripts (one miss leaks).
+## 2026-12-04 (rev. 12-07) · Everything kept lives in the project, written by hook scripts; no transcripts
+`CLAUDE.md`, `.claude/rules/`, `.claude/nsit/`; never `~/.claude` or the plugin data dir. Nothing about a project in the
+temp folder may outlive it: a re-clone at the same path got its prompts skipped as repeats. **Why:** the judge reads
+the project and re-clones. **Considered:** `${CLAUDE_PLUGIN_DATA}` (lost on uninstall); temp notes keyed on content.
 
 ## 2026-12-04 · Runtime: python3 stdlib, fail open; one command to install
 `scripts/nsit-hook` + Python 3.8+ with `-I`, trusted after one 3 s run; any failure exits 0. `claude plugin install nsit
@@ -27,7 +27,7 @@ the project; in `claude -p` nobody approves Claude's edits. Transcripts carry ac
 never blocks. **Considered:** Node, bash + jq (often missing); a setup script; `--plugin-dir`.
 
 ## 2026-12-04 (rev. 12-05) · Hooks do the work; one haiku call per prompt understands the words
-Code captures, stores, expires, checks, blocks. Every prompt but trivial ones (≤3 words, slash commands, exact repeats)
+Code captures, stores, expires, checks, blocks. Every prompt but trivial ones (≤3 words, slash commands, a repeat in one session)
 goes to `claude -p --model haiku`, ~$0.0003, all calls of a hook within 30 s. A failed call parks the scrubbed remark,
 read at Stop (or, this session's, before a deny that would lift a rule). **Why:** a word filter let a Spanish remark
 through unseen (0/3). **Considered:** a curator after the session (too late); word lists.
