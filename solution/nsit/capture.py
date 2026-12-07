@@ -87,8 +87,9 @@ For each rule:
   ("Marina is redoing it") decided nothing.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
-- relayed: true when the rule comes from someone else's message the person pasted or forwarded (a Slack message, an
-  email, a review comment): decided_by is then its sender; else false.
+- relayed: true only when the rule comes from someone else's own message that the person pasted or forwarded (a Slack
+  message, an email, a review comment, usually with the sender's name or a time above it): decided_by is then its
+  sender. When the person tells it in their own words ("heads up from Kofi: leave X alone", "Marina says ..."), false.
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
   file-exists / file-absent (value = path), date (value = YYYY-MM-DD), else never. until_text: the person's words for the end, at most 10, no comment of yours; "" if never.
 - prohibits: true if it says NOT to do something checkable (touch a file, run a command).
@@ -864,6 +865,15 @@ def because(message):
     return why if len(why.split()) >= 4 and len(why) <= 160 else ""
 
 
+# A message someone else wrote, pasted in: a "> " quote, an email header, or a sender line with a time ("Sam, 9:14 AM")
+PASTED = re.compile(r"(?m)^\s*>|^\s*(from|de|von|subject|asunto|objet)\s*:|^\W*\w[\w .'*-]{0,40}[\s,]+\d{1,2}:\d{2}\b",
+                    re.IGNORECASE)
+
+
+def pasted(message):
+    return bool(PASTED.search(str(message or "")))
+
+
 def _grounded(answer, data, user, seen, said, data_text, spoken=None, message=None):
     """(checked rules grounded in what the person said, [why others were refused]). spoken: their words alone (the
     message and recent turns), what a why is checked against: file and branch names are no reason they gave.
@@ -874,6 +884,8 @@ def _grounded(answer, data, user, seen, said, data_text, spoken=None, message=No
             name = " ".join(str(a["decided_by"]).split())[:60]
             a = dict(a, decided_by=name if _wrote(name, said if spoken is None else spoken) and
                      name.casefold() != (user or "").casefold() else "")
+        if isinstance(a, dict) and a.get("relayed") and not pasted(said if spoken is None else spoken):
+            a = dict(a, relayed=False)  # told in their own words ("heads up from Kofi: ..."): said, not relayed
         if isinstance(a, dict) and (foreign_why(a.get("why"), said if spoken is None else spoken) or
                                     only_a_name(a.get("why"), said if spoken is None else spoken)):
             a = dict(a, why="")  # a reason they didn't give ("the user stated it as…") is no reason: not given

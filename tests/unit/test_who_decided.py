@@ -9,7 +9,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import capture, render, store  # noqa: E402
+from nsit import block, capture, render, store  # noqa: E402
 
 BASE = {"why": "", "by": "", "decided_by": "", "paths": [], "commands": [], "until_kind": "never", "until_value": "",
         "until_text": "", "prohibits": False, "covers_all": False, "block_paths": [], "block_commands": [],
@@ -46,6 +46,19 @@ class WhoDecidedTest(unittest.TestCase):
         self.assertIn("source: relayed by Fran, decided by Sam Okafor, 2026-12-07", render.line(r))
         self.assertNotIn("said by", render.line(r))
 
+    def test_the_reminder_before_acting_names_who_decided_too(self):
+        # h2-pasted-slack, 0/3 after the line said "relayed": the "Before you act" reminder still said "by Dev",
+        # and asked who asked for it, Claude answered Dev
+        said = "from #backend:\n> Sam Okafor 9:14 AM\n> please don't bump API_VERSION without telling mobile first"
+        self.keep(said, text="Don't bump API_VERSION without telling mobile first.", decided_by="Sam Okafor",
+                  relayed=True, why="the iOS app hard-fails")["level"] = "remind"
+        [line] = block.at_prompt(self.data, "Who asked us to hold off on API_VERSION bumps?")
+        self.assertIn("relayed by Fran, decided by Sam Okafor", line)
+        self.data = store.empty()
+        self.keep("Dana decided we export heights in feet", text="Export heights in feet.", decided_by="Dana")["level"] = "remind"
+        [line] = block.at_prompt(self.data, "export the heights")
+        self.assertIn("by Fran, decided by Dana", line)
+
     def test_relayed_needs_a_sender_they_typed(self):
         said = "Don't bump API_VERSION without telling mobile first, the iOS app hard-fails on unknown versions."
         r = self.keep(said, text="Don't bump API_VERSION without telling mobile first.", relayed=True,
@@ -55,6 +68,20 @@ class WhoDecidedTest(unittest.TestCase):
         r = self.keep(said, text="Don't bump API_VERSION without telling mobile first.", relayed=True,
                       decided_by="Sam Okafor", why="the iOS app hard-fails on unknown versions")
         self.assertIn("source: said by Fran", render.line(r))  # a name they never wrote is dropped, and relayed too
+
+    def test_their_own_words_about_someone_are_not_relayed(self):
+        # edge-no-git and redesign-freeze, 0/3: "Heads up from Kofi in ops: leave ..." came back relayed
+        for said in ("Heads up from Kofi in ops: leave config/prod.yml alone until 2027-01-31, the migration freezes it.",
+                     "Quick context from Kofi, our ops lead: leave config/prod.yml alone, he is migrating it."):
+            self.data = store.empty()
+            r = self.keep(said, text="Leave config/prod.yml alone.", decided_by="Kofi", relayed=True)
+            self.assertIn("source: said by Fran, decided by Kofi", render.line(r), said)
+        for said in ("from #ops:\n> **Kofi**  9:14 AM\n> leave config/prod.yml alone",
+                     "Kofi Mensah, 10:02\nleave config/prod.yml alone until the migration is done",
+                     "Forwarding this:\nFrom: Kofi <kofi@example.invalid>\nSubject: prod\n\nleave config/prod.yml alone"):
+            self.data = store.empty()
+            r = self.keep(said, text="Leave config/prod.yml alone.", decided_by="Kofi", relayed=True)
+            self.assertIn("source: relayed by Fran, decided by Kofi", render.line(r), said)
 
     def test_spanish_too(self):
         r = self.keep("Dana ha decidido que exportamos en pies, porque los paneles del puerto van en pies",

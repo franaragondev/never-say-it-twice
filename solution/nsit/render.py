@@ -76,6 +76,15 @@ def source_text(rule, short=False):
     return "%s by %s%s" % (verb, by, ", decided by %s" % decided if decided and decided != by else "")
 
 
+def who(rule):
+    """Who a reminder names: "by Dev", or with the one who decided ("relayed by Dev, decided by Sam Okafor")."""
+    by = _flat(rule.get("by")) or "user"
+    decided = _flat(rule.get("decided_by"))
+    if decided and decided != by:
+        return "%s by %s, decided by %s" % ("relayed" if rule.get("relayed") else "said", by, decided)
+    return "by %s" % by
+
+
 def lesson_source(rule):
     """Who learned a lesson and from what: "learned by nsit from the failed `npm test`, session 1a2b3c4d"."""
     m = re.match(r"`([^`]+)` failed", rule.get("learned") or "")
