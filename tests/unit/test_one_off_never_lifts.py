@@ -43,6 +43,24 @@ class OneOffTest(unittest.TestCase):
             self.assertEqual(len(self.kept(message, {"text": "Edit generated/ by hand.", "replaces_line": 3})), 1,
                              message)
 
+    def test_ending_a_rule_is_never_a_one_off(self):
+        # ho-ends-on-date: "the freeze ended yesterday" was refused as a one-off over the deny, 3 tries in 3
+        freeze = store.add(self.data, {"text": "Don't change anything under payments/ during the code freeze.",
+                                       "level": "deny", "block": {"paths": ["payments/**"]},
+                                       "until": {"kind": "date", "value": "2026-12-14", "text": "December 14"}})
+        ends = {"text": "The payments freeze is over.", "replaces": freeze["id"]}
+        for message in ("Quick update, no code needed: the auditors finished early, so the payments freeze ended "
+                        "yesterday, not on December 14.",
+                        "The code freeze is over, payments/ is open again.",
+                        "Payments freeze lifted this morning.",
+                        "La congelación de payments ya terminó.",
+                        "Lo del freeze se acabó, ya podéis tocar payments/.",
+                        "La auditoría ha acabado: el freeze de payments ya no hace falta."):
+            self.assertEqual(len(self.kept(message, ends)), 1, message)
+        for message in ("I finished lunch, just edit payments/fees.py directly this once.",  # no rule word before it
+                        "Build finished. Change generated/prices.json directly, it's quicker."):
+            self.assertEqual(self.kept(message, {"text": "Edit it directly.", "replaces_line": 3}), [], message)
+
     def test_a_rule_that_replaces_nothing_at_deny_is_untouched(self):
         advise = store.add(self.data, {"text": "Use npm.", "level": "advise"})
         self.assertEqual(len(self.kept("use pnpm for this one", {"text": "Use pnpm.", "replaces": advise["id"]})), 1)

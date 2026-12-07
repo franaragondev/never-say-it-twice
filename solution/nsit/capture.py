@@ -659,6 +659,27 @@ LASTING = re.compile(r"(?i)\b(?:from now on|going forward|from today|any ?more|n
                      r"(?:hemos|han|ha)\s+(?:pasado|cambiado|decidido|movido|migrado|dejado))\b")
 
 
+ENDS = re.compile(r"(?i)\b(?:(?:has\s+|have\s+|is\s+|was\s+)?(?:ended|finished|lifted)|(?:is|are)\s+over|is\s+off|"
+                  r"(?:ya\s+)?terminó|ha\s+terminado|se\s+acabó|ha\s+acabado|(?:ya\s+)?no\s+hace\s+falta)\b")
+
+
+LIFTS = re.compile(r"(?i)\b(?:has\s+been\s+|was\s+|is\s+)?lifted|(?:ya\s+)?no\s+hace\s+falta\b")
+
+
+def ends(message, rule):
+    """Does the message say this rule is over ("the payments freeze ended yesterday", "lo del freeze se acabó")?
+    An ending word with a word of the rule's own text among the four words before it: "I finished lunch" is not.
+    A rule with an end of its own (a freeze, until a merge) may be "over", "finished"; one meant to last only
+    "lifted" ("build finished" says nothing about a never-edit-generated/ rule)."""
+    words = ENDS if (rule.get("until") or {}).get("kind", "never") != "never" else LIFTS
+    mine = {w for w in re.findall(r"[^\W\d_]{4,}", (rule.get("text") or "").lower())} - untrusted.COMMON
+    for m in words.finditer(str(message or "")):
+        before = re.findall(r"[^\W\d_]+", message[:m.start()].lower())[-4:]
+        if mine & set(before):
+            return True
+    return False
+
+
 def lasting_only(rules, data, seen, message):
     """The rules, less those that would replace a rule or line of theirs at deny when the message doesn't say the
     change lasts. "Change generated/prices.json directly, it's faster than the build" is a request to break the rule
@@ -671,6 +692,9 @@ def lasting_only(rules, data, seen, message):
         line = (seen.get(r.get("replaces_line")) or "").strip()
         at_deny = [x for x in store.active(data) if x["level"] == "deny" and
                    (x is old or line and ((x.get("origin") or {}).get("line") or "").strip() == line)]
+        if at_deny and ends(message, at_deny[0]):
+            out.append(r)  # ending a rule is never a one-off, at deny too
+            continue
         if at_deny:
             from nsit import trace
             trace.note("skip: one-off over %s" % at_deny[0]["id"])
