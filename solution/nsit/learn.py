@@ -72,15 +72,25 @@ CLEAR_ERROR = re.compile(r"(?im)^.*(?<!\b0 )(?<!\bno )\b(?:error|errors|failed|f
                          r"(?-i:\bERR!|\bERR_[A-Z][A-Z_]+|\b[A-Z]\w*(?:Error|Exception)\b)|[✗✘✖❌]")
 # What these print is a file's content, not a result: an "error" in it is no failure.
 READERS = {"cat", "less", "more", "head", "tail", "grep", "rg", "awk", "ls", "find", "wc", "diff", "cd", "echo",
-           "printf", "pwd", "true"}
+           "printf", "pwd", "true", "test", "[", "[[", "read", "sort", "uniq", "tr", "cut", "file", "stat", "which"}
 RUNNERS = {"sh", "bash", "zsh", "python", "python3", "node", "npx", "ruby", "perl", "env", "sudo", "exec"}
-GIT_READERS = {"show", "log", "diff", "blame", "grep", "status"}
+GIT_READERS = {"show", "log", "diff", "blame", "grep", "status", "ls-files", "rev-parse"}
+
+
+SHELL_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}  # read past: the command follows
+SHELL_ENDS = {"done", "fi", "esac", "}"}
 
 
 def read_only(command):
-    """Every simple command in the line only reads (split as blocking splits it): `cat a && ./run.sh` doesn't."""
+    """Every simple command in the line only reads (split as blocking splits it): `cat a && ./run.sh` doesn't.
+    The shell's own words are no command: `for f in *.py; do cat "$f"; done` only reads, `...; done > all.txt` doesn't."""
     segs = block._segments(command)
     for seg in segs:
+        writes = any(t in (">", ">>") and seg[i + 1:i + 2] != ["/dev/null"] for i, t in enumerate(seg))
+        while seg and seg[0] in SHELL_WORDS:
+            seg = seg[1:]
+        if not seg or seg[0] == "for" or (seg[0] in SHELL_ENDS and not writes):
+            continue  # a loop's list: what it runs is in its body, and a $(...) in it is split apart
         name = os.path.basename(seg[0])
         ok = (name in READERS or (name == "sed" and "-n" in seg) or
               (name == "git" and len(seg) > 1 and seg[1] in GIT_READERS))
