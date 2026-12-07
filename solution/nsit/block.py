@@ -510,10 +510,10 @@ def deny_message(rule, data, what, project=None):
                    rule.get("violations", 0), rule["origin"]["file"],
                    rule["id"]))
     where = notify.place(rule, data)
-    return ("nsit: blocked, this %s. Rule %s: \"%s\" (why: %s; said by %s on %s; until: %s; kept in %s). "
+    return ("nsit: blocked, this %s. Rule %s: \"%s\" (why: %s; %s on %s; until: %s; kept in %s). "
             "Don't work around it: tell the person what you couldn't do and why. Only they can lift it: "
             "by typing /nsit:forget %s, or by deleting its line in %s."
-            % (what, rule["id"], rule["text"], rule.get("why") or "-", rule.get("by") or "user", rule.get("date"),
+            % (what, rule["id"], rule["text"], rule.get("why") or "-", render.source_text(rule), rule.get("date"),
                render.until_text(rule), where, rule["id"], where))
 
 

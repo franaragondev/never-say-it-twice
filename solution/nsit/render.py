@@ -70,7 +70,8 @@ def source_text(rule):
     if kind == "claude-md":
         commit = (rule.get("origin") or {}).get("commit")
         return "from CLAUDE.md, written by %s%s" % (by, " in %s" % commit if commit else "")
-    return "said by %s" % by
+    decided = _flat(rule.get("decided_by"))
+    return "said by %s%s" % (by, ", decided by %s" % decided if decided and decided != by else "")
 
 
 def enforced_text(rule):
