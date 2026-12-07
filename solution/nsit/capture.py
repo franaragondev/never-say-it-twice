@@ -820,6 +820,15 @@ def _with_siblings(project, path):
     return path
 
 
+# A message someone else wrote, pasted in: a "> " quote, an email header, or a sender line with a time ("Sam, 9:14 AM")
+PASTED = re.compile(r"(?m)^\s*>|^\s*(from|de|von|subject|asunto|objet)\s*:|^\W*\w[\w .'*-]{0,40}[\s,]+\d{1,2}:\d{2}\b",
+                    re.IGNORECASE)
+
+
+def pasted(message):
+    return bool(PASTED.search(str(message or "")))
+
+
 def foreign_why(why, said):
     """Is this why the model's own words, not the person's (or the failure's)? More than one word they didn't use, and
     under 60% of its words theirs: a reason made up, or a description of the remark itself ("the user asked for this
@@ -863,15 +872,6 @@ def because(message):
     m = SO.search(str(message or ""))
     why = " ".join(m.group("why").split()) if m else ""
     return why if len(why.split()) >= 4 and len(why) <= 160 else ""
-
-
-# A message someone else wrote, pasted in: a "> " quote, an email header, or a sender line with a time ("Sam, 9:14 AM")
-PASTED = re.compile(r"(?m)^\s*>|^\s*(from|de|von|subject|asunto|objet)\s*:|^\W*\w[\w .'*-]{0,40}[\s,]+\d{1,2}:\d{2}\b",
-                    re.IGNORECASE)
-
-
-def pasted(message):
-    return bool(PASTED.search(str(message or "")))
 
 
 def _grounded(answer, data, user, seen, said, data_text, spoken=None, message=None):
