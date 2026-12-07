@@ -695,18 +695,31 @@ def _uses(project, rule, name, files, command, tool, tool_input):
         for f in files:
             if DOCS.search(f) or (scope and not matches(f, scope)):
                 continue
-            before = set()
-            if tool == "Write":  # a whole file: only what wasn't there already is added
-                try:
-                    with open(os.path.join(project, f), encoding="utf-8", errors="replace") as fh:
-                        before = set(fh.read().splitlines())
-                except OSError:
-                    pass
-            for l in _added(tool, tool_input):
+            old, new = _before_after(project, f, tool, tool_input)
+            count = lambda text: sum(1 for l in text.splitlines() if uses(name, l))
+            if count(new) <= count(old):
+                continue  # only a new use is blocked: one already there, kept or reflowed, is not this edit's
+            before = set(old.splitlines())
+            for l in new.splitlines():
                 if l not in before and uses(name, l):
                     return "adds `%s` to %s (it uses %s)" % (" ".join(l.split())[:120], f, name)
     hit = installs(name, command) if command else None
     return "installs %s (`%s`)" % (name, hit) if hit else None
+
+
+def _before_after(project, f, tool, tool_input):
+    """(text before, text after) of what this edit replaces: the file on disk for a Write, else each old_string and
+    new_string, joined."""
+    if tool == "Write":
+        try:
+            with open(os.path.join(project, f), encoding="utf-8", errors="replace") as fh:
+                return fh.read(), str(tool_input.get("content") or "")
+        except OSError:
+            return "", str(tool_input.get("content") or "")
+    edits = tool_input.get("edits") if tool == "MultiEdit" else [tool_input]
+    edits = [e for e in edits or [] if isinstance(e, dict)]
+    return ("\n".join(str(e.get("old_string") or "") for e in edits),
+            "\n".join(str(e.get("new_string") or e.get("new_source") or "") for e in edits))
 
 
 def _added(tool, tool_input):
