@@ -680,6 +680,19 @@ def ends(message, rule):
     return False
 
 
+def said_over(project, data, message):
+    """[(rule, reason)] for our active rules the message says are over, the sentence they said it in as the reason:
+    the model may keep nothing for "the payments freeze ended yesterday", and the rule must end all the same. Their
+    CLAUDE.md lines are theirs to change."""
+    out = []
+    for r in store.active(data):
+        if r.get("source") == "claude-md" or (r.get("origin") or {}).get("line") or not ends(message, r):
+            continue
+        said = next((s for s in re.split(r"(?<=[.!?])\s+|\n", message) if ends(s, r)), message)
+        out.append((r, "you said it is over: \u201c%s\u201d" % redact.scrub(" ".join(said.split()), project)[:160]))
+    return out
+
+
 def lasting_only(rules, data, seen, message):
     """The rules, less those that would replace a rule or line of theirs at deny when the message doesn't say the
     change lasts. "Change generated/prices.json directly, it's faster than the build" is a request to break the rule
