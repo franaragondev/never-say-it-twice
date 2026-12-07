@@ -288,13 +288,16 @@ def safe_command(command, project=None):
     return redact.scrub(c, project)
 
 
+CUT = re.compile(r"(?<!/)\.\.\.")  # a command shown cut off; Go's `./...` is a path, not a cut
+
+
 def command_parts(command):
     """The parts of a call that do something, each as a person would type it: no `| tail`, `| head`, `2>&1`,
     subshell parentheses, and none of the parts that only read (`cd x`, `cat y`, `echo ----`):
     `cat a && (./run.sh 2>&1 | tail); ./b` -> [`./run.sh`, `./b`]. None when it can't be shown whole (cut off,
     several lines, a part too long)."""
     c = safe_command(command or "")
-    if "…" in c or "..." in c or "\n" in c.strip():
+    if "…" in c or CUT.search(c) or "\n" in c.strip():
         return None
     for pattern in NOISE:
         c = re.sub(pattern, " ", c)
@@ -343,7 +346,7 @@ def segments(command):
         if "$(" not in p:
             p = re.sub(r"(^|[\s;&|])\(\s*|\s*\)(?=$|[\s;&|])", r"\1 ", p)
         p = " ".join(p.split())
-        if p and len(p) <= 100 and "..." not in p and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
+        if p and len(p) <= 100 and not CUT.search(p) and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
                 and not read_only(p) and p not in found:
             found.append(p)
     return found
@@ -472,7 +475,9 @@ def keeps_failing(project, seq, session, date=None):
     counts = _load(path, {})
     due = []
     for cmd, ok, output in seq:
-        sig = redact.scrub(signature(cmd), project)
+        parts = command_parts(cmd) if ok is False else None
+        # a failure is counted under the part that failed, as learn pairs it: `cat go.mod && go build` -> go build
+        sig = redact.scrub(signature(culprit(parts, output) if parts else cmd), project)
         if not sig:
             continue
         if ok:

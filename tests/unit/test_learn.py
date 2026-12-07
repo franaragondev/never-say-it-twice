@@ -375,6 +375,19 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(r["text"], "`npm run e2e` keeps failing here: find out why before running it again.")
         self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
 
+    def test_a_failure_in_a_chain_is_counted_under_the_part_that_failed(self):
+        # holdout ho-go: failures.json kept "cat go.mod" with the error "go: command not found"
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        for cmd, out in (("cat go.mod && go build ./...", "Exit code 127\nzsh: command not found: go"),
+                         ("cd svc && ls && go test ./...", "Exit code 127\nzsh: command not found: go"),
+                         ("npm ci; sh tools/runtests.sh", "Exit code 1\nruntests: 401 Unauthorized")):
+            learn.keeps_failing(self.tmp.name, [(cmd, False, out)], "s1")
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertEqual(sorted(json.load(f)), ["go build ./...", "go test ./...", "sh tools/runtests.sh"])
+        learn.forget_failures(self.tmp.name, ["go build ./..."])  # what a lesson names: the same part
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertNotIn("go build ./...", json.load(f))
+
     def test_the_record_of_a_failure_its_lesson_names_is_dropped_whatever_shell_was_around_it(self):
         os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
         for cmd in ('sh tools/runtests.sh; echo "exit=$?"', "sh tools/runtests.sh 2>&1 | tail -5",
