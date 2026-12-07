@@ -150,7 +150,7 @@ class WrittenTest(unittest.TestCase):
         self.assertRegex(rule["origin"]["commit"], r"^[0-9a-f]{7}$")
         self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
-        self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
+        self.assertIn("- r1 (advise, broken 0×, in CLAUDE.md L2 (your own line, kept as you wrote it)): why: ", self.read(".claude/nsit/RULES.md"))
 
     def test_a_bullet_that_wraps_is_taken_whole_and_kept_whole(self):
         wrapped = ("# Tiny Shop\n- Never edit files in generated/: they are built\n  from src/ by `make gen`, and a "
@@ -294,7 +294,7 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("-> now deny", self.edit()["systemMessage"])         # remind -> deny
         reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn('Your CLAUDE.md line 2 says: "Never edit files in generated/: they are built from src/."', reason)
-        self.assertIn("why: not given; from CLAUDE.md, written by Lena in ", reason)
+        self.assertIn("why: not given; written in CLAUDE.md by Lena in ", reason)
         self.assertIn("broken 2 time(s)", reason)
 
     def test_nothing_checkable_writes_nothing_in_the_project_and_nothing_outside_it(self):

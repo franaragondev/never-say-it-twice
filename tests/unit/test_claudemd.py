@@ -48,7 +48,7 @@ class RetireLineTest(unittest.TestCase):
         self.assertNotIn("`npm test`", text)
         self.assertIn("Run tests with `pnpm test`.", text)
         self.assertEqual(rec["line"], NPM)
-        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — contradicted by r1",
+        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — why: contradicted by r1",
                       self.read(os.path.join(".claude", "nsit", "RULES.md")))
 
     def test_the_rule_watching_a_line_ends_with_it_when_it_is_replaced_or_removed(self):
@@ -81,7 +81,7 @@ class RetireLineTest(unittest.TestCase):
         self.assertNotIn(render.START, self.read())
         index = self.read(os.path.join(".claude", "nsit", "RULES.md"))
         self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~", index)
-        self.assertIn("| r1 | advise | 0× | CLAUDE.md L4 (in place of your line) |", index)
+        self.assertIn("- r1 (advise, broken 0×, in CLAUDE.md L4 (in place of your line)): why: ", index)
         self.assertNotIn("L4: - Run tests with `pnpm", claudemd.numbered(self.p)[0])  # ours: not one of their lines
         self.write(self.read().replace("`pnpm test`.", "`pnpm test -r`."))  # the person edits it: taken in
         render.sync(self.p, self.data)

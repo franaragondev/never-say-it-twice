@@ -38,6 +38,32 @@ class RenderTest(unittest.TestCase):
         with open(self.path(*parts), encoding="utf-8") as f:
             return f.read()
 
+    def test_every_row_of_rules_md_says_why_source_and_where(self):
+        theirs = store.add(self.data, {"text": "Never edit data/vat.txt.", "by": "Lena", "source": "claude-md",
+                                       "block": {"paths": ["data/vat.txt"]}, "level": "deny"}, date="2026-11-02")
+        theirs["origin"] = {"file": "CLAUDE.md", "line": "- Never edit data/vat.txt.", "commit": "c1f74f2"}
+        old = store.add(self.data, {"text": "Use yarn.", "by": "Ana"}, date="2026-12-01")
+        store.end(self.data, old["id"], "replaced by r2", "2026-12-04", status="replaced")
+        self.data["retired_lines"] = [  # one from an old ledger: no by, no now
+            {"file": "CLAUDE.md", "line": "- Run tests with `npm test`.", "date": "2026-12-05", "reason": "contradicted by r2",
+             "replaced_by": "r2"},
+            {"file": "CLAUDE.md", "line": "- Station metadata lives in `a/stations.py`.", "date": "2026-12-05",
+             "reason": "`a/stations.py` was renamed to `a/registry.py` in 1a2b3c4 (2026-12-05)", "replaced_by": "",
+             "now": "- Station metadata lives in `a/registry.py`.", "by": "nsit, from git: 1a2b3c4 by Dana"},
+            {"file": "CLAUDE.md", "line": "- Docs live in `old/`.", "date": "2026-12-06",
+             "reason": "`old/` was deleted in 9f9f9f9 (2026-12-06)", "replaced_by": ""}]
+        render.sync(self.p, self.data)
+        index = self.read(".claude", "nsit", "RULES.md")
+        rows = [l for l in index.splitlines() if l.startswith(("- ", "|"))]
+        self.assertGreaterEqual(len(rows), 8)
+        for row in rows:
+            for field in ("why: ", "source: ", "where: "):
+                self.assertIn(field, row, row)
+            self.assertNotRegex(row, r"(why|source|where): (·|$)", row)
+        self.assertIn("source: written in CLAUDE.md by Lena in c1f74f2, 2026-11-02", index)
+        self.assertIn("where: whole project", index)
+        self.assertIn("source: nsit, from git: 1a2b3c4 by Dana, 2026-12-05", index)
+
     def test_every_entry_says_why_who_and_where_once(self):
         pnpm = store.find(self.data, "r2")
         self.assertIn("· where: whole project ·", render.line(pnpm))  # never nothing: the judge reads "where"
@@ -56,8 +82,8 @@ class RenderTest(unittest.TestCase):
         index = self.read(".claude", "nsit", "RULES.md")
         history = index.split("## History")[1]
         self.assertEqual(history.count(" ".join(long_why.split())[:60]), 1)  # the why once, not "why in full" too
-        self.assertIn("by nsit, from git: 1a2b3c4 by Dana", history)
-        self.assertIn("by said by Ana", history.replace("· by ", "by "))
+        self.assertIn("source: nsit, from git: 1a2b3c4 by Dana, 2026-12-05", history)
+        self.assertIn("source: said by Ana, 2026-12-05", history)
         self.assertNotIn("never repeats it", index)  # it repeats provenance, never a rule's text
 
     def test_a_place_already_kept_twice_is_shown_once(self):  # a ledger from before paths were deduped
@@ -74,10 +100,11 @@ class RenderTest(unittest.TestCase):
         t["origin"] = {"file": "CLAUDE.md", "line": "- Never edit generated/ by hand."}
         render.render(self.p, self.data)
         index = self.read(".claude", "nsit", "RULES.md")
-        self.assertIn("- %s: why: Marina is redoing it · source: said by Ana, 2026-12-06 · where: src/hero/ · until: "
-                      "redesign/hero is merged · session 7aaa5b3e" % r["id"], index)
-        self.assertIn("- %s: why: not given · source: from CLAUDE.md, written by Lena, 2026-11-02 · where: whole project · "
-                      "until: replaced or removed · session" % t["id"], index)
+        self.assertIn("- %s (advise, broken 0×, in .claude/rules/nsit-src-hero.md): why: Marina is redoing it · source: "
+                      "said by Ana, 2026-12-06 · where: src/hero/ · until: redesign/hero is merged · session 7aaa5b3e"
+                      % r["id"], index)
+        self.assertIn("): why: not given · source: written in CLAUDE.md by Lena, 2026-11-02 · where: whole project · "
+                      "until: replaced or removed · session", index)
         self.assertNotIn("Leave the hero component alone.", index)  # the rule itself has one copy, where it applies
 
     def test_line_carries_full_provenance_on_one_line(self):
@@ -98,14 +125,14 @@ class RenderTest(unittest.TestCase):
                                   "learned": "`sh tools/runtests.sh` failed, runtests: 401 Unauthorized; "
                                              "`python3 -m unittest discover -s tests` worked"})
         out = render.line(r)
-        self.assertLessEqual(len(out), 285)  # a long rule text: the why keeps 100 characters (and "where" is always said)
+        self.assertLessEqual(len(out), 300)  # a long rule text: the why keeps 100 characters ("where" and who learned it said)
         self.assertIn("…", out)
         self.assertNotIn("401 Unauthorized", out)
         render.render(self.p, self.data)
         self.assertIn(out, self.read("CLAUDE.md"))
         index = self.read(".claude", "nsit", "RULES.md")
-        self.assertIn("- %s: why: %s · source: from a failure, %s · where: whole project · until: replaced or removed · session e39afe40 · "
-                      "learned: `sh tools/runtests.sh` failed, runtests: 401 Unauthorized;" % (r["id"], long_why, r["date"]),
+        self.assertIn("): why: %s · source: learned by nsit from the failed `sh tools/runtests.sh`, session e39afe40, %s · where: whole project · until: replaced or removed · session e39afe40 · "
+                      "learned: `sh tools/runtests.sh` failed, runtests: 401 Unauthorized;" % (long_why, r["date"]),
                       index)
         # reading the rendered block back takes nothing from the cut why
         from nsit import handedits
@@ -140,8 +167,8 @@ class RenderTest(unittest.TestCase):
         index = self.read(".claude", "nsit", "RULES.md")
         for text in ("Use pnpm", "Leave pages/pricing.html", "Never publish"):
             self.assertEqual(index.count(text), 0)  # one readable copy per rule: the index only points at it
-        self.assertIn("| r1 | advise | 0× | .claude/rules/nsit-pages-pricing-html.md |", index)
-        self.assertIn("| r2 | advise | 0× | CLAUDE.md |", index)
+        self.assertIn("- r1 (advise, broken 0×, in .claude/rules/nsit-pages-pricing-html.md): why: ", index)
+        self.assertIn("- r2 (advise, broken 0×, in CLAUDE.md): why: ", index)
 
     def test_the_users_own_claude_md_is_kept_byte_for_byte(self):
         render.render(self.p, self.data)
@@ -189,7 +216,7 @@ class RenderTest(unittest.TestCase):
     def test_each_line_says_how_it_was_learned_and_what_enforcement_did(self):
         r = store.find(self.data, "r1")
         self.assertIn("source: said by Marina", render.line(r))
-        for kind, words in (("failure", "source: from a failure"), ("hand", "source: hand edit by Marina")):
+        for kind, words in (("failure", "source: learned by nsit from"), ("hand", "source: hand edit by Marina")):
             self.assertIn(words, render.line(dict(r, source=kind)))
         self.assertNotIn("blocked", render.line(r))
         r.update(blocked=2, last_blocked="2026-12-06", reminded=1)

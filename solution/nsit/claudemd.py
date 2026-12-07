@@ -185,7 +185,10 @@ def _who(project, rule, reason):
     """Who changed a line of theirs, and how: the rule's own source ("said by Ana", "learned from a failure"), or for
     a path gone in git, the commit and its author ("nsit, from git: 1a2b3c4 by Dana")."""
     if rule is not None:
-        return "learned from a failure" if rule.get("source") == "failure" else "said by %s" % (rule.get("by") or "user")
+        if rule.get("source") == "failure":
+            from nsit import render
+            return render.lesson_source(rule)
+        return "said by %s" % (rule.get("by") or "user")
     m = re.search(r"\bin ([0-9a-f]{7,40}) \(", reason or "")
     if not m:
         return "nsit, from your uncommitted changes" if "uncommitted" in (reason or "") else "nsit"
