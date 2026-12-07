@@ -45,6 +45,29 @@ class PartsTest(unittest.TestCase):
         self.assertNotIn("\n", s)
         self.assertLessEqual(len(s), 170)
 
+    def test_the_quoted_error_is_the_real_one_never_a_line_of_the_script_that_printed_it(self):
+        runner = ('#!/bin/sh\n# Runs the unit tests the way CI does.\ncd "$(dirname "$0")" &&\n'
+                  '  exec docker run --rm -v "$PWD:/app" -w /app registry.example.invalid/ci-python:3 \\\n'
+                  '    python3 -m unittest discover -s tests -t . -q\n')
+        with open(os.path.join(self.tmp.name, "run-tests.sh"), "w") as f:
+            f.write(runner)
+        cmd = "ls -la && cat run-tests.sh && cat report.py && ls tests 2>/dev/null; ./run-tests.sh 2>&1 | tail -80"
+        out = ("total 40\n-rwxr-xr-x 1 a staff 440 Dec 7 11:49 run-tests.sh\n" + runner +
+               '"""Totals a sales CSV by product."""\nimport csv\n__init__.py\ntest_report.py\n'
+               "Unable to find image 'registry.example.invalid/ci-python:3' locally\n"
+               'docker: Error response from daemon: failed to resolve reference: no such host\n')
+        found = learn.pairs([(cmd, None, out), ("python3 -m unittest discover -s tests -t . -q", True, "OK")],
+                            self.tmp.name)
+        self.assertEqual(found[0][0], "./run-tests.sh")
+        self.assertNotIn("exec docker run", found[0][1])  # a source line cat printed, not what went wrong
+        self.assertTrue(found[0][1].startswith("Unable to find image"), found[0][1])
+        self.assertIn("docker: Error response from daemon", found[0][1])
+        self.assertNotIn("exec docker run", learn.lesson_text("python3 -m unittest", "./run-tests.sh", found[0][1]))
+        # the command itself, echoed back (set -x, a "$ " prompt), is no error either; an error naming it is
+        echo = learn.summary("+ ./run-tests.sh --ci\n./run-tests.sh: line 3: docker: not found\n", self.tmp.name,
+                             "./run-tests.sh --ci")
+        self.assertEqual(echo, "./run-tests.sh: line 3: docker: not found")
+
     def test_calls_are_read_in_order_with_their_result(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
         transcript(t, [("npm test", False, "Exit code 1\nnpm error"), ("pnpm test", True, "ok")])
