@@ -53,6 +53,7 @@ command -v python3 >/dev/null || { echo "python3 is needed to read claude's json
 total_pass=0 total_fail=0
 for name in "${picked[@]}"; do
   file="$here/scenarios/$name.sh"
+  case "$name" in */*) file="$name"; name="$(basename "$name" .sh)" ;; esac  # a path: a scenario kept elsewhere (holdout/)
   [ -f "$file" ] || { echo "no scenario: $name" >&2; exit 2; }
 
   tmp="${TMPDIR:-/tmp}"
