@@ -163,6 +163,36 @@ class CheckedTest(unittest.TestCase):
                                  replaces_rule="r1"), data)
         self.assertEqual(r["replaces"], "r1")
 
+    def test_a_replacement_in_another_language_sharing_no_word_replaces_when_the_model_says_same_subject(self):
+        data = store.empty()
+        store.add(data, {"text": "Export heights in feet, with two decimals, not metres.", "why": "the tide boards",
+                         "where": {"paths": ["tidewatch/export.py"]}})
+        metres = dict(FREEZE, text="Exporta las alturas en metros, con dos decimales, no en pies.", paths=[],
+                      block_paths=[], prohibits=False, until_kind="never", replaces_rule="r1")
+        r = capture.checked(dict(metres, same_subject=True), data)
+        self.assertEqual((r["replaces"], r["where"]["paths"]), ("r1", ["tidewatch/export.py"]))  # it takes its place
+        for no in (dict(metres, same_subject=False), dict(metres), dict(metres, same_subject="yes"),
+                   dict(metres, same_subject=True, replaces_rule="r7")):
+            self.assertEqual(capture.checked(no, data)["replaces"], "", no)
+        capture_ = capture.checked(dict(metres, same_subject=True), data)  # an ended rule is never replaced
+        store.end(data, "r1", "by hand")
+        self.assertEqual(capture.checked(dict(metres, same_subject=True), data)["replaces"], "")
+        self.assertEqual(capture_["replaces"], "r1")
+
+    def test_an_unrelated_rule_in_another_language_is_never_dropped(self):
+        data = store.empty()
+        store.add(data, {"text": "Use the logging module, not print(), inside the tidewatch/ package.",
+                         "where": {"paths": ["tidewatch/**"]}})
+        store.add(data, {"text": "Never edit `data/reference/vigo1.csv` by hand.", "where": {"paths": ["data/reference/**"]}})
+        alt = dict(FREEZE, text="Guarda las imágenes en paginas/img/ en formato WebP.", paths=["paginas/img/**"],
+                   block_paths=[], prohibits=False, until_kind="never")
+        for rid in ("r1", "r2"):  # the model says same subject, wrongly: their paths don't meet
+            self.assertEqual(capture.checked(dict(alt, replaces_rule=rid, same_subject=True), data)["replaces"], "", rid)
+        quote = dict(alt, text="Ejecuta `make export` antes de cada release.", paths=[])
+        self.assertEqual(capture.checked(dict(quote, replaces_rule="r2", same_subject=True), data)["replaces"], "")
+        self.assertEqual(capture.checked(dict(alt, replaces_rule="r1"), data)["replaces"], "")  # no flag, no word
+        self.assertEqual([r["status"] for r in data["rules"]], ["active", "active"])
+
     def test_only_existing_active_rules_can_be_replaced(self):
         store.add(self.data, {"text": "Use npm."})
         self.assertEqual(capture.checked(dict(FREEZE, text="Use pnpm, not npm.", replaces_rule="r1"), self.data)["replaces"],

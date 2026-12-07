@@ -55,10 +55,12 @@ SCHEMA = {
             "block_paths": {"type": "array", "items": {"type": "string"}},
             "block_commands": {"type": "array", "items": {"type": "string"}},
             "replaces_rule": {"type": "string"},
+            "same_subject": {"type": "boolean"},
             "replaces_line": {"type": "integer"},
         },
         "required": ["text", "why", "by", "paths", "commands", "until_kind", "until_value", "until_text",
-                     "prohibits", "covers_all", "block_paths", "block_commands", "replaces_rule", "replaces_line"],
+                     "prohibits", "covers_all", "block_paths", "block_commands", "replaces_rule", "same_subject",
+                     "replaces_line"],
     }},
         "broken": {"type": "array", "items": {
             "type": "object",
@@ -89,7 +91,8 @@ For each rule:
   false when it forbids only part of a file (a section, a function, the column order, some lines), so blocking
   every edit of that path would also stop changes the person allows. A forbidden command is always all of it, and so
   is "don't edit X by hand": every edit you make is by hand.
-- replaces_rule: the id of one of our rules it replaces or contradicts, else "".
+- replaces_rule: the id of one of our rules it replaces or contradicts, else "". same_subject: true only when that
+  rule is about the very same thing (the same choice, now different), whatever language either is in; else false.
 - replaces_line: the L number of one of the person's CLAUDE.md lines it contradicts or repeats, else 0.
 Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it, never
 translated ("Ojo: a partir de ahora los tests se pasan con `./tareas test`, `make test` ya no existe" -> text "Pasa los
@@ -408,6 +411,9 @@ def checked(raw, data, git_user=""):
     part = part and prohibits
     instead = [] if prohibits else _old_commands(block_cmds, text)
     old = store.find(data, str(raw.get("replaces_rule") or ""))
+    old = old if old is not None and old.get("status") == "active" and _replaces(text, paths, old, raw) else None
+    if old is not None and not paths and not raw.get("commands"):
+        paths = list(old["where"]["paths"])  # it takes the old rule's place, where that one applied
     return {
         "text": text,
         "why": _why_naming(raw.get("why"), raw.get("by"), git_user),  # empty when no reason was given
@@ -421,11 +427,25 @@ def checked(raw, data, git_user=""):
         # Everything else starts as advice and climbs the ladder when broken.
         "level": "remind" if part or instead else "deny" if prohibits else "advise",
         "part": part,
-        # Same safeguard as for the person's lines: the new rule must talk about what the old one did.
-        "replaces": old["id"] if old is not None and old.get("status") == "active" and claudemd.covers(
-            {"text": text, "where": {"paths": paths, "commands": []}}, old["text"]) else "",
+        "replaces": old["id"] if old is not None else "",
         "replaces_line": raw.get("replaces_line") if isinstance(raw.get("replaces_line"), int) else 0,
     }
+
+
+def _replaces(text, paths, old, raw):
+    """May this new rule retire our active rule `old`, which the model named? Same safeguard as for the person's lines:
+    it talks about what the old one did (covers). In another language they may share no word ("metros" for "feet"):
+    then the model must say it is the same subject, and code refuses when what they name can't be the same thing:
+    paths that don't meet, or concrete things (`make export`, a file) with none in common."""
+    if claudemd.covers({"text": text, "where": {"paths": paths, "commands": []}}, old["text"]):
+        return True
+    if raw.get("same_subject") is not True:
+        return False
+    mine, theirs = [p.rstrip("*/") for p in paths], [p.rstrip("*/") for p in old["where"]["paths"]]
+    if mine and theirs and not any(a.startswith(b) or b.startswith(a) for a in mine for b in theirs):
+        return False
+    a, b = claudemd.anchors(text), claudemd.anchors(old["text"])
+    return not (a and b and not a & b)
 
 
 def _old_commands(raw, text):
