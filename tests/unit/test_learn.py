@@ -65,6 +65,20 @@ class PartsTest(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
 
+    def test_a_pipe_is_read_from_its_output_and_pipestatus_not_its_last_exit_code(self):
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        docker = ('docker: Error response from daemon: failed to resolve reference "registry.example.invalid/ci:3": '
+                  "no such host\n\nRun 'docker run --help' for more information")
+        transcript(t, [('./run-tests.sh 2>&1 | tail -40; echo "exit=$?"', True, docker + "\nexit=0"),
+                       ('./run-tests.sh 2>&1 | tail -1; echo "${PIPESTATUS[@]}"', True,
+                        "Run 'docker run --help' for more information\n125 0"),  # no error word: the status says it
+                       ("python3 -m unittest discover -s tests -t . -q 2>&1 | tail -5; git diff --quiet", False,
+                        "Exit code 1\n----\nRan 2 tests in 0.000s\n\nOK"),  # ran clean: the 1 is git diff's
+                       ('./tools/check 2>&1 | tail -3; echo "${PIPESTATUS[@]}"', True, "Ran 2 tests\n\nOK\n0 0")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([ok for _, ok, _ in seq], [None, None, True, True])
+        self.assertEqual(learn.pairs(seq)[0][2], ["python3 -m unittest discover -s tests -t . -q", "./tools/check"])
+
     def test_error_lines_are_found_wide_and_without_case(self):
         for line in ("401 Unauthorized: token expired, aborting", "FATAL: no config", "Traceback (most recent call last):",
                      "make: *** [test] Error 2", "2 failed, 3 passed", "exit=3", "Permission denied", "lib: not found"):
