@@ -536,7 +536,7 @@ def _lessons(answer, found, session, seen=None):
         if r is None and ((fix and says_nothing(raw.get("why"), lesson_text(fix, f, e), raw.get("text"))) or
                           CASES.search(str(raw.get("why") or ""))):
             vague.append(case)
-        elif r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n),
+        elif r and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n),  # a lesson reminds: no block needed
                                                             extra=r.get("replaces_text", "")):
             rules.append(r)
     return rules, vague
