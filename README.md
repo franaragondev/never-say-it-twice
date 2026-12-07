@@ -16,8 +16,9 @@ on the repo. It starts with the next session.
 login, with no tools, no MCP servers, no hooks and no session saved (about $0.0003 and 2–7 s). It is sent your
 message and the last 6 turns, the project's file names (up to 300) and branch names, the active rules (id and text),
 and your `CLAUDE.md` lines. All of it is scrubbed of secrets first. It is never sent file contents (other than your
-`CLAUDE.md` lines), `.env` values, secrets, or anything from other projects. Messages of three words or fewer, slash
-commands and exact repeats are skipped. Two more moments make the same kind of call:
+`CLAUDE.md` lines), `.env` values, secrets, or anything from other projects. Skipped: messages of three words or
+fewer, slash commands, and the same words again in one session when they already left a rule. Two more moments make
+the same kind of call:
 - **When `CLAUDE.md` changed:** its lines are read in the background, so the session doesn't wait.
 - **When a turn ends after a failed command:** the command, its error lines (scrubbed) and the commands that worked
   after it are sent.
@@ -37,6 +38,7 @@ Everything is in the project. Nothing goes in `~/.claude`.
 | `.claude/nsit/RULES.md` | where each rule lives, its full provenance, and the history: ended, replaced and removed rules and lines, with why | no | committed |
 | `.claude/nsit/seen.json` | per-machine counters: sessions, when each rule last came up | no | git-ignored |
 | `.claude/nsit/trace.log` | one line per hook call (see below) | no | git-ignored |
+| `.claude/nsit/prompts.json`, `failures.json` | this session's prompt hashes (never the words), and counts of commands that keep failing | no | git-ignored |
 
 Each kept rule is one line:
 
@@ -51,6 +53,9 @@ when git shows the file it points at was deleted or renamed. A replacing rule is
 renamed path is rewritten in place. A line that points only at deleted files is removed. The old text goes to the
 history in `RULES.md`, and if the replacing rule ends, your line comes back. Edit any rendered line by hand and the
 plugin takes your edit in.
+
+Outside the project it keeps only per-session notes in the temp folder: nothing there outlives the project, so a
+fresh clone at the same path behaves like the first.
 
 ## How rules are enforced
 
@@ -108,4 +113,5 @@ replaced one of yours. `RULES.md` holds your original, so you can put it back.
 - Secret scrubbing works by shape and by known values (`.env` files, secret environment variables). A secret with no
   recognisable shape, typed in a message, can get through.
 - Rules about branches and tags need git.
+- A command that keeps failing becomes an instruction only in a project where the plugin already keeps something.
 - Tested on macOS with Claude Code 2.1.337. Not tested on Windows.
