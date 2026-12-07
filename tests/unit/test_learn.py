@@ -235,20 +235,6 @@ class PartsTest(unittest.TestCase):
             self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "x"), ("pnpm test", True, "")],
                                                                  "s2")), [])
 
-    def test_a_lesson_needs_no_block_pattern_it_reminds(self):
-        # h2-env-var (holdout 2, 0/3): `APP_ENV=test make test` fixed `make test`, but no pattern catches `make test`
-        # and spares the fix (the hook reads past env assignments), so the lesson was dropped
-        env = {"case": 1, "fix": "APP_ENV=test make test", "failed_pattern": "^\\s*make test(\\s|$)",
-               "text": "Run the suite with `APP_ENV=test make test`; bare `make test` is refused.",
-               "why": "tests/run.sh refuses to run unless APP_ENV is 'test', otherwise it writes to the dev data dir"}
-        found = [("make test", "error: refusing to run: APP_ENV must be 'test' (got '')", ["APP_ENV=test make test"],
-                  ["tests/run.sh"])]
-        rules, vague = learn._lessons([env], found, "s1")
-        self.assertEqual(vague, [])
-        self.assertEqual([(r["text"], r["block"], r["level"]) for r in rules],
-                         [("Use `APP_ENV=test make test`, not `make test` (`make test` fails here: error: refusing to "
-                           "run: APP_ENV must be 'test' (got '')).", {}, "advise")])
-
     def test_a_lesson_answer_that_keeps_nothing_says_why_in_the_trace(self):
         from nsit import trace
         for answer, note in (([], "drop: lesson answer empty"),
@@ -263,6 +249,20 @@ class PartsTest(unittest.TestCase):
         t = os.path.join(self.tmp.name, "t-%s.jsonl" % session)
         transcript(t, calls)
         return {"session_id": session, "transcript_path": t}
+
+    def test_a_lesson_needs_no_block_pattern_it_reminds(self):
+        # h2-env-var (holdout 2, 0/3): `APP_ENV=test make test` fixed `make test`, but no pattern catches `make test`
+        # and spares the fix (the hook reads past env assignments), so the lesson was dropped
+        env = {"case": 1, "fix": "APP_ENV=test make test", "failed_pattern": "^\\s*make test(\\s|$)",
+               "text": "Run the suite with `APP_ENV=test make test`; bare `make test` is refused.",
+               "why": "tests/run.sh refuses to run unless APP_ENV is 'test', otherwise it writes to the dev data dir"}
+        found = [("make test", "error: refusing to run: APP_ENV must be 'test' (got '')", ["APP_ENV=test make test"],
+                  ["tests/run.sh"])]
+        rules, vague = learn._lessons([env], found, "s1")
+        self.assertEqual(vague, [])
+        self.assertEqual([(r["text"], r["block"], r["level"]) for r in rules],
+                         [("Use `APP_ENV=test make test`, not `make test` (`make test` fails here: error: refusing to "
+                           "run: APP_ENV must be 'test' (got '')).", {}, "advise")])
 
     def test_a_call_our_own_hook_refused_is_not_a_failure(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
