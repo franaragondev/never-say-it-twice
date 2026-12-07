@@ -344,6 +344,29 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(r["text"], "`npm run e2e` keeps failing here: find out why before running it again.")
         self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
 
+    def test_the_record_of_a_failure_its_lesson_names_is_dropped_whatever_shell_was_around_it(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        for cmd in ('sh tools/runtests.sh; echo "exit=$?"', "sh tools/runtests.sh 2>&1 | tail -5",
+                    "cd %s && sh tools/runtests.sh && echo ok" % self.tmp.name, "CI=1 sh tools/runtests.sh || true"):
+            learn.keeps_failing(self.tmp.name, [(cmd, False, "exit 1: 401 Unauthorized")], "s1", "2026-12-07")
+            with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+                self.assertEqual(list(json.load(f)), ["sh tools/runtests.sh"], cmd)
+            learn.forget_failures(self.tmp.name, ["sh tools/runtests.sh"])  # its lesson was written
+            with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+                self.assertEqual(json.load(f), {}, cmd)
+        self.assertEqual(learn.signature("cat tidewatch/parse.py && python3 -m tidewatch x.csv"), "cat tidewatch/parse.py")
+
+    def test_a_record_waiting_for_its_fix_says_why_source_and_where(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        learn.keeps_failing(self.tmp.name, [("make docs --all", False, "Exit code 2\nError: no sphinx")], "a55bfa0c",
+                            "2026-12-07")
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            rec = json.load(f)["make docs --all"]
+        self.assertEqual(rec["why"], "kept until a fix for it is seen; then a lesson replaces it (failed 1×, no fix yet)")
+        self.assertEqual(rec["source"], "the failed `make docs --all`, session a55bfa0c, 2026-12-07")
+        self.assertEqual(rec["where"], "`make docs --all` in this repo")
+        self.assertEqual(rec["error"], "exit 2: Error: no sphinx")
+
     def test_a_success_resets_the_count(self):
         os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
         learn.keeps_failing(self.tmp.name, [("make docs", False, "e")] * 2, "s1")

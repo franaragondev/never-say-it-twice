@@ -228,9 +228,22 @@ def pipestatus(cmd, body):
 
 
 def signature(command):
-    """What makes two failures "the same command": its first three words, without env assignments."""
-    words = [w for w in command.split() if not re.match(r"^\w+=", w)]
+    """What makes two failures "the same command": the first three words of its first real part (a leading `cd X &&`,
+    what follows `;`, `&&`, `||` or `|`, env assignments and redirections left out), so a record and its lesson agree."""
+    parts = [p for p in re.split(r"\s*(?:&&|\|\||;|\|)\s*", command or "") if p.strip()]
+    parts = [p for p in parts if not re.match(r"^\s*cd(?:\s|$)", p)] or parts
+    words = [w for w in (parts[0] if parts else "").split() if not re.match(r"^(?:\w+=|\d*[<>])", w)]
     return " ".join(words[:3])
+
+
+def _described(sig, c):
+    """A record that waits for its fix says why it is kept, where it came from and where it applies, like any entry."""
+    sessions = c.get("sessions") or []
+    return dict({"why": "kept until a fix for it is seen; then a lesson replaces it (failed %d×, no fix yet)" % c["n"],
+                 "source": "the failed `%s`, session%s %s, %s" % (sig, "s" if len(sessions) > 1 else "",
+                                                                 ", ".join(sessions), c.get("date") or store.today()),
+                 "where": "`%s` in this repo" % sig},
+                **{k: v for k, v in c.items() if k not in ("why", "source", "where")})
 
 
 def named(output, project=None):
@@ -460,7 +473,7 @@ def keeps_failing(project, seq, session, date=None):
             continue
         if ok is None:
             continue  # only looked like a failure: the model may learn from it, the count doesn't
-        c = counts.setdefault(sig, {"n": 0, "sessions": [], "error": ""})
+        c = counts.setdefault(sig, {"n": 0, "sessions": [], "error": "", "date": date or store.today()})
         c["n"] += 1
         c["error"] = summary(output, project, cmd)
         if session not in c["sessions"]:
@@ -469,7 +482,7 @@ def keeps_failing(project, seq, session, date=None):
             c["kept"] = date or store.today()
             due.append((sig, c["error"], c["n"], len(c["sessions"])))
     fsutil.ignore(folder, FAILURES)
-    _save(path, counts)
+    _save(path, {k: _described(k, v) for k, v in counts.items() if isinstance(v, dict) and "n" in v})
     return due
 
 
