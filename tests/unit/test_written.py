@@ -293,6 +293,8 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("was broken", self.edit()["systemMessage"])          # advise -> remind
         self.assertIn("-> now deny", self.edit()["systemMessage"])         # remind -> deny
         reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertTrue(reason.startswith('nsit: blocked on purpose by your CLAUDE.md line 2 (r1, written by Lena). '
+                                          'To lift it: change that line, or /nsit:forget r1\n'), reason)
         self.assertIn('Your CLAUDE.md line 2 says: "Never edit files in generated/: they are built from src/."', reason)
         self.assertIn("why: not given; written in CLAUDE.md by Lena in ", reason)
         self.assertIn("broken 2 time(s)", reason)
