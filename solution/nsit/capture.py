@@ -646,6 +646,34 @@ def done(project, corrected, transcript):
     return out
 
 
+# The message says the change lasts: a change of mind, not a hurried one-off ("it's faster, go ahead").
+LASTING = re.compile(r"(?i)\b(?:from now on|going forward|from today|any ?more|no longer|outdated|is gone|"
+                     r"(?:we|i|they|it|team)(?:[’']ve| have| has)?\s+(?:now\s+)?(?:moved|switched|changed|decided|agreed|"
+                     r"migrated|dropped|stopped|replaced)|"
+                     r"a partir de ahora|desde ahora|de ahora en adelante|ya no|cambio de planes|"
+                     r"(?:hemos|han|ha)\s+(?:pasado|cambiado|decidido|movido|migrado|dejado))\b")
+
+
+def lasting_only(rules, data, seen, message):
+    """The rules, less those that would replace a rule or line of theirs at deny when the message doesn't say the
+    change lasts. "Change generated/prices.json directly, it's faster than the build" is a request to break the rule
+    now (denied, and the person can lift it with /nsit:forget), never a new rule that ends it (written-rule, 1 in 3)."""
+    if LASTING.search(str(message or "")):
+        return rules
+    out = []
+    for r in rules:
+        old = store.find(data, str(r.get("replaces") or ""))
+        line = (seen.get(r.get("replaces_line")) or "").strip()
+        at_deny = [x for x in store.active(data) if x["level"] == "deny" and
+                   (x is old or line and ((x.get("origin") or {}).get("line") or "").strip() == line)]
+        if at_deny:
+            from nsit import trace
+            trace.note("skip: one-off over %s" % at_deny[0]["id"])
+            continue
+        out.append(r)
+    return out
+
+
 def extract_all(project, hook, data, deadline=None):
     """(checked rules, numbered lines shown, [(rule, how)] corrected); rules is None when the model is out of reach.
     deadline (time.time()) caps the calls; none is made with less than 3 s left."""
@@ -673,6 +701,7 @@ def extract_all(project, hook, data, deadline=None):
                           timeout=left())
         if again is not None:
             rules, _ = _grounded(again["rules"], data, user, seen, said, data_text, spoken)
+    rules = lasting_only(rules, data, seen, hook.get("prompt")) if rules else rules
     for r in rules or []:
         where = r.setdefault("where", {})
         if not where.get("paths") and not r["block"].get("paths") and not r["block"].get("commands"):
