@@ -219,7 +219,10 @@ def user_prompt_submit(hook):
     session = (hook.get("session_id") or "")[:8]
     current = store.load(project)
     pending = capture.fresh_pending(current)
-    why_not = capture.skip(hook.get("prompt"), project, hook.get("session_id") or "", current)
+    raw = hook.get("prompt") or ""
+    hook = dict(hook, prompt=capture.typed(raw))  # only what the person typed goes on: never harness text
+    why_not = "not typed" if raw.strip() and not hook["prompt"] else \
+        capture.skip(hook.get("prompt"), project, hook.get("session_id") or "", current)
     ask = not why_not
     if why_not:
         trace.note("skip: " + why_not)
