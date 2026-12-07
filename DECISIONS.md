@@ -117,3 +117,8 @@ learns to retry). We register no PostToolUse hook.
 broken, brought up at the prompt, its command or paths touched, said again. Rules with an until are left to it.
 **Why:** a quiet prohibition may be working; only the person knows. **Considered:** ending it silently; counts in
 rules.json (team diff noise).
+
+## 2026-12-07 · A content rule blocks the line that uses it, never the folder
+"dont use moment" denies an added import, require or call of `moment`, and `npm/pnpm/yarn add moment` or `pip install`.
+The name must be in the person's words, whole. **Why:** an over-block is worse than a miss, so not removed lines,
+comments, strings, docs or `moment-timezone`. **Considered:** a word match on the file (blocks "a moment ago").
