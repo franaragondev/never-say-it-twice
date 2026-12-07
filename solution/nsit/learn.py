@@ -3,7 +3,7 @@ session uses what worked instead of failing the same way.
 
 At the end of each turn (Stop) the transcript's new Bash calls are read in order:
   - a failed call (or one that exited 0 but printed a clear error line, as `x | tail` hides the
-    exit code) is a case when calls worked in the next few calls, or other parts of the same call ran
+    exit code; a call with a pipe is read from its output and a printed PIPESTATUS only) is a case when calls worked in the next few calls, or other parts of the same call ran
     (`./broken; ./works`: the part the error names failed, the others are candidates), or its error names something
     ("Use ./tools/check instead"): the model is asked whether it is a lasting lesson and picks the
     fix among those; code checks the fix is one of them and that the "failing" pattern matches the
@@ -156,9 +156,34 @@ def calls(transcript, start=0):
                 if x.get("is_error") and DENIED.search(text):
                     continue  # a hook said no: the command never ran, there is nothing to learn
                 ok = not x.get("is_error")
+                if not read_only(cmd) and PIPE.search(cmd):
+                    out.append((cmd, piped(cmd, text, ok), text))
+                    continue
                 hidden = ok and not read_only(cmd) and CLEAR_ERROR.search(text)
                 out.append((cmd, None if hidden else ok, text))
     return out, len(lines)
+
+
+PIPE = re.compile(r"(?<!\|)\|(?![|&])")
+
+
+def piped(cmd, text, ok):
+    """How a call with a pipe went, from what it printed, not from its last exit code: `x | tail` exits with
+    tail's code, and `x | tail; git diff --quiet` with git's. A printed PIPESTATUS with a non-zero, or an error
+    line, is a failure (None when the call exited 0); a call that printed something and neither is a success."""
+    body = re.sub(r"^Exit code \d+\s*", "", str(text or ""))
+    status = pipestatus(cmd, body)
+    if (status and any(status)) or CLEAR_ERROR.search(body):
+        return None if ok else False
+    return True if body.strip() else ok
+
+
+def pipestatus(cmd, body):
+    """The last PIPESTATUS the call printed ([125, 0]), when it printed one: `echo "${PIPESTATUS[@]}"`."""
+    if "PIPESTATUS" not in cmd:
+        return None
+    found = re.findall(r"(?im)^\s*(?:pipestatus\S*\s*[=:]?\s*)?\(?((?:\d+\s+)+\d+)\)?\s*$", body)
+    return [int(n) for n in found[-1].split()] if found else None
 
 
 def signature(command):
