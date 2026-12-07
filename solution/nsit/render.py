@@ -302,6 +302,10 @@ def _index(project, data, changed, files):
         out += ["## Active rules", ""] + [  # one row each, never a row without why, source and where
             "- %s (%s, broken %d×, in %s): %s" % (r["id"], r["level"], r.get("violations", 0),
                                                  _place(project, r, files), about(r)) for r in act] + [""]
+    if data.get("stale_lines"):  # their lines, left as written: what they point at is gone
+        out += ["## Stale lines: left as you wrote them, check before following", ""] + [
+            "- STALE in %s line %d: %s — %s" % (x["file"], x["number"], re.sub(r"^[-*+]\s+", "", _flat(x["line"])),
+                                              _flat(x["reason"])) for x in data["stale_lines"]] + [""]
     old = [r for r in data["rules"] if r["status"] != "active"]
     retired = data.get("retired_lines") or []
     if old or retired:

@@ -50,8 +50,8 @@ def line(event, data):
             _short(rec["reason"], 110), INDEX)
     if kind == "flagged":
         rec = event[1]
-        return "nsit: your %s line %d points at something gone: %s (left as is)" % (
-            rec["file"], rec["number"], _short(rec["reason"], 90))
+        return "nsit: your %s line %d is stale: %s. Nothing clearly replaces it, so it is left as you wrote it: " \
+               "check before following it" % (rec["file"], rec["number"], _short(rec["reason"], 90))
     rule, detail = event[1], event[2] if len(event) > 2 else ""
     if kind == "confirmed":
         why = (rule.get("confirmed") or [{}])[-1].get("why")

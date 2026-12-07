@@ -9,7 +9,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "solution"))
 
-from nsit import render, stale, store  # noqa: E402
+from nsit import notify, render, stale, store  # noqa: E402
 
 PKG = {"scripts": {"test": "node t.js", "lint": "eslint ."}}
 
@@ -51,16 +51,39 @@ class StaleTest(unittest.TestCase):
         self.git("commit", "-qm", msg)
         return self.git("rev-parse", "--short", "HEAD")
 
-    def test_a_removed_script_removes_the_line_with_why(self):
+    def test_a_removed_script_with_nothing_in_its_place_is_kept_and_marked_stale(self):
+        # an instruction to run checks never vanishes: ho-stale-make-target lost its only one
         self.repo("# Shop\n- Lint with `npm run lint`.\n- Be nice.\n", {"package.json": PKG})
         self.write("package.json", {"scripts": {"test": "node t.js"}})
         sha = self.commit("drop eslint")
         events = stale.apply(self.p, self.data)
         render.sync(self.p, self.data)
-        self.assertEqual(self.read(), "# Shop\n- Be nice.\n")
-        self.assertEqual(events[0][0], "retired")
-        self.assertIn("`npm run lint` is no longer a script in package.json (removed in %s" % sha,
-                      self.read(".claude/nsit/RULES.md"))
+        self.assertEqual(self.read(), "# Shop\n- Lint with `npm run lint`.\n- Be nice.\n")
+        self.assertEqual(events[0][0], "flagged")
+        self.assertIn("Nothing clearly replaces it", notify.line(events[0], self.data))
+        self.assertIn("STALE in CLAUDE.md line 2: Lint with `npm run lint`. — `npm run lint` is no longer a script "
+                      "in package.json (removed in %s" % sha, self.read(".claude/nsit/RULES.md"))
+
+    def test_a_renamed_script_or_target_is_replaced_in_place(self):
+        self.repo("- Lint with `npm run lint`.\n- Check with `make check`.\n",
+                  {"package.json": PKG, "Makefile": "check:\n\tpython3 -m unittest -q\n"})
+        self.write("package.json", {"scripts": {"test": "node t.js", "lint:js": "eslint ."}})  # same command
+        self.write("Makefile", "verify:\n\tpython3 -m unittest -q\n\techo verify >>.make-runs\n")  # same commit
+        self.commit("rename to match CI")
+        events = stale.apply(self.p, self.data)
+        self.assertEqual(self.read(), "- Lint with `npm run lint:js`.\n- Check with `make verify`.\n")
+        self.assertEqual([e[0] for e in events], ["rewrote", "rewrote"])
+        self.assertIn("renamed to `make verify`", events[1][1]["reason"])
+
+    def test_a_target_a_fix_used_in_its_place_replaces_it(self):
+        self.repo("- Check with `make check`.\n", {"Makefile": "check:\n\tpytest\nci:\n\truff .\n"})
+        self.write("Makefile", "ci:\n\truff .\n\tpytest -q\n")
+        self.commit("fold check into ci")
+        store.add(self.data, {"text": "Use `make ci`, not `make check`.", "why": "check is gone", "level": "advise",
+                              "source": "failure", "learned": "`make check` failed, exit 2: No rule to make target "
+                                                              "'check'; `make ci` worked"})
+        stale.apply(self.p, self.data)
+        self.assertEqual(self.read(), "- Check with `make ci`.\n")
 
     def test_a_deleted_path_removes_the_line_and_names_the_commit(self):
         self.repo("- Deploy with `scripts/deploy.sh`.\n- Be nice.\n", {"scripts/deploy.sh": "echo"})
@@ -122,8 +145,9 @@ class StaleTest(unittest.TestCase):
     def test_without_git_paths_are_left_alone_but_scripts_are_checked(self):
         self.write("CLAUDE.md", "- Deploy with `scripts/deploy.sh`.\n- Lint with `npm run lint`.\n")
         self.write("package.json", {"scripts": {"test": "x"}})
-        stale.apply(self.p, self.data)
-        self.assertEqual(self.read(), "- Deploy with `scripts/deploy.sh`.\n")
+        events = stale.apply(self.p, self.data)
+        self.assertEqual(self.read(), "- Deploy with `scripts/deploy.sh`.\n- Lint with `npm run lint`.\n")  # kept
+        self.assertEqual([(e[0], e[1]["number"]) for e in events], [("flagged", 2)])  # and marked
 
     def test_our_rule_follows_a_renamed_file_and_ends_with_a_deleted_one(self):
         self.repo("", {"src/legacy.js": "1", "src/gone.js": "2"})
@@ -188,14 +212,14 @@ class StaleTest(unittest.TestCase):
 
     MAKE = ".PHONY: test lint\ntest:\n\tpytest\nlint:\n\truff .\nbuild: src/app.py\n\tpython -m build\n"
 
-    def test_a_make_target_that_is_gone_removes_the_line_with_why(self):
-        self.repo("# Tide\n- Lint with `make lint`.\n- Test with `make test`.\n- Make sure the docs build.\n",
-                  {"Makefile": self.MAKE})
+    def test_a_make_target_that_is_gone_is_kept_and_marked_with_why(self):
+        claude = "# Tide\n- Lint with `make lint`.\n- Test with `make test`.\n- Make sure the docs build.\n"
+        self.repo(claude, {"Makefile": self.MAKE})
         self.write("Makefile", self.MAKE.replace("lint:\n\truff .\n", "").replace(" lint", ""))
         sha = self.commit("drop ruff")
         stale.apply(self.p, self.data)
         render.sync(self.p, self.data)
-        self.assertEqual(self.read(), "# Tide\n- Test with `make test`.\n- Make sure the docs build.\n")
+        self.assertEqual(self.read(), claude)
         self.assertIn("`make lint` is no longer a target in the Makefile (removed in %s" % sha,
                       self.read(".claude/nsit/RULES.md"))
 

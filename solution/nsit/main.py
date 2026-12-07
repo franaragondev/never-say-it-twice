@@ -57,7 +57,7 @@ def _session_start(hook):
         _look_later(project, hook)
     over = current.get("recovered") and not store.recovering(project, current)  # they deleted the bad ledger
     if not over and not rules and not expire.due(project, current) and not current.get("later") and \
-            all(a == "flag" for a, *_ in lines):
+            all(a == "flag" for a, *_ in lines) and not stale.unmarked(current, lines):
         # nothing to change: say so, but write nothing, not even our folder
         return notify.hook_output("SessionStart", stale.apply(project, current), current)
     with store.update(project) as data:
