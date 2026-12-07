@@ -41,7 +41,7 @@ def _flat(text):
 
 def where_text(rule):
     w = rule["where"]
-    parts = list(w["paths"]) + ["running `%s`" % c for c in w["commands"]]
+    parts = list(dict.fromkeys(list(w["paths"]) + ["running `%s`" % c for c in w["commands"]]))  # older ledgers
     return ", ".join(parts) if parts else "whole project"
 
 

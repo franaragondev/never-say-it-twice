@@ -101,6 +101,22 @@ class PartsTest(unittest.TestCase):
                   "find . -name '*.pyc' -delete", "git status && npm test", "sed -i s/a/b/ x", ""):
             self.assertFalse(learn.read_only(c), c)
 
+    def test_a_loop_that_only_prints_files_is_no_failure_and_costs_no_model_call(self):
+        for c in ['for f in tests/*.py; do echo "=== $f"; cat "$f"; echo; done',
+                  'if [ -f a.txt ]; then cat a.txt; else echo none; fi', 'while read l; do echo "$l"; done < list.txt',
+                  "for f in $(git ls-files | grep -E '\\.py$'); do echo \"=== $f\"; cat \"$f\"; done"]:
+            self.assertTrue(learn.read_only(c), c)
+        for c in ['for f in a b; do python3 run.py "$f"; done', 'for f in a b; do cat "$f"; done > all.txt',
+                  "if [ -f a ]; then make deploy; fi"]:
+            self.assertFalse(learn.read_only(c), c)
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [('for f in tests/*.py; do echo "=== $f"; cat "$f"; echo; done', True,
+                        "=== tests/test_report.py\n# Decimal from the string form avoids binary float error (0.495)"),
+                       ("python3 -m unittest discover -s tests -t . -q", True, "Ran 3 tests\n\nOK")])
+        self.assertEqual([ok for _, ok, _ in learn.calls(t)[0]], [True, True])
+        with mock.patch.object(learn.capture, "ask_model", side_effect=AssertionError("no failure: no model call")):
+            self.assertEqual(learn.look(self.tmp.name, {"session_id": "s1", "transcript_path": t}), [])
+
     def test_a_runner_hidden_behind_a_cat_is_still_a_case(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
         transcript(t, [("cat run-tests.sh && echo ---- && (./run-tests.sh 2>&1 | tail -60)", True,

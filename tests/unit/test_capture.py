@@ -151,6 +151,11 @@ class CheckedTest(unittest.TestCase):
         self.assertEqual(([r["text"] for r in rules], refused), (["Do not edit docs/api.md until the v2 tag is created."], []))
         self.assertEqual(rules[0]["by"], "E2E Tester")
 
+    def test_a_path_given_twice_is_kept_once(self):
+        r = capture.checked(dict(FREEZE, paths=["./pages/pricing.html", "pages/pricing.html"],
+                                 block_paths=["pages/pricing.html", "./pages/pricing.html"]), store.empty())
+        self.assertEqual((r["where"]["paths"], r["block"]["paths"]), (["pages/pricing.html"], ["pages/pricing.html"]))
+
     def test_a_why_that_is_only_a_name_they_said_is_not_given(self):
         said = "Dana wrote: export heights in metres from now on, two decimals"
         for why in ("Dana", "Dana Ruiz", "Dana."):

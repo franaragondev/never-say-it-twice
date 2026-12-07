@@ -419,8 +419,8 @@ def checked(raw, data, git_user=""):
     text = " ".join(str(raw.get("text") or "").split())
     if not text or len(text) > 300:
         return None
-    paths = [p for p in map(_inside, raw.get("paths") or []) if p]
-    block_paths = [p for p in map(_inside, raw.get("block_paths") or []) if p]
+    paths = list(dict.fromkeys(p for p in map(_inside, raw.get("paths") or []) if p))  # `./a` and `a`: once
+    block_paths = list(dict.fromkeys(p for p in map(_inside, raw.get("block_paths") or []) if p))
     block_cmds = _regexes(raw.get("block_commands"))
     kind = raw.get("until_kind") if raw.get("until_kind") in UNTIL else "never"
     value = str(raw.get("until_value") or "").strip()
