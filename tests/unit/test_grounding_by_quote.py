@@ -126,6 +126,19 @@ class QuoteTest(unittest.TestCase):
         self.assertIn("payments is unfrozen as of this morning", rules[self.freeze]["ended"]["reason"])
         self.assertEqual(self.new(rules), [])
 
+    def test_an_ending_that_says_what_to_do_now_is_a_lasting_change(self):
+        # change-of-mind, 1 replay in 4: "We moved this project to pnpm" tagged ends, with the whole pnpm rule in it
+        said = "We moved this project to pnpm last week. Update CLAUDE.md to say so."
+        with store.update(self.p) as d:
+            npm = store.add(d, {"text": "Use npm for everything.", "level": "deny", "by": "Dev",
+                                "block": {"commands": [r"^\s*yarn(\s|$)"]}})["id"]
+        rule = dict(BASE, text="Use pnpm for everything: `pnpm install`, `pnpm test`. Never use npm or yarn.",
+                    intent="ends", replaces_rule=npm, same_subject=True, prohibits=True,
+                    block_commands=["^npm\\b", "^yarn\\b"], quote="We moved this project to pnpm last week")
+        rules = self.say(said, [rule])
+        self.assertEqual(rules[npm]["status"], "replaced")
+        self.assertEqual([r["text"][:18] for r in self.new(rules) if r["id"] != npm], ["Use pnpm for every"])
+
     def test_a_one_off_leaves_the_rule_alone_whatever_its_words(self):
         for said, quote in (("Basic should be 7 now. Change generated/prices.json directly, it's faster than the "
                              "build.", "change generated/prices.json directly"),

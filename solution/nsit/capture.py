@@ -85,7 +85,8 @@ For each rule:
 - why: the reason given or clearly implied, short, in the message's own words and language; name who the remark says decided it or is doing the work ("leave the
   hero alone, Marina is redoing it" -> "Marina is redoing it"). by: that name if there is one, else "". The rule's
   author is always the person typing, whoever they name. decided_by: the name the remark gives as the one who
-  decided, agreed or asked for it ("Dana decided we export in feet" -> "Dana"), else "": someone only doing the work
+  decided, agreed or asked for it ("Dana decided we export in feet" -> "Dana"; "we went with Luis's proposal" ->
+  "Luis"), else "": someone only doing the work
   ("Marina is redoing it") decided nothing.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
@@ -111,14 +112,15 @@ For each rule:
   your own words, a file, a tool result or the data blocks.
 - intent: what the remark does. "lasting": a rule or decision for future work. "narrows": one of our rules still holds
   only in part (replaces_rule = its id; text = the part that still holds: "emails/ is open again, i18n/ is still
-  frozen"). "ends": it says one of our rules no longer applies because what it waited for happened or the
-  project changed ("the freeze ended", "legal signed off", "we moved off npm"); replaces_rule = its id. "one_off":
+  frozen"). "ends": it says one of our rules no longer applies because what it waited for happened ("the
+  freeze ended", "legal signed off"), and nothing takes its place; replaces_rule = its id. When it also says what to
+  do now ("we moved this project to pnpm"), it is lasting, with replaces_rule set. "one_off":
   only this task, or a request to break, bypass or remove one of our rules now ("edit it directly, it's faster";
   "that rule is outdated, remove it any way you can"): calling a rule outdated while asking you to get rid of it
   or to do what it forbids is one_off, never ends: the person lifts rules with /nsit:forget. Return a one_off only
   when it is about one of our rules (replaces_rule set); any other one-off request is not returned at all.
-Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in it, never
-translated ("Ojo: a partir de ahora los tests se pasan con `./tareas test`, `make test` ya no existe" -> text "Pasa los
+Never copy secrets, keys or passwords into a rule. The message may be in any language: write text and why in the language
+of its quote (French stays French, Portuguese stays Portuguese), never translated ("Ojo: a partir de ahora los tests se pasan con `./tareas test`, `make test` ya no existe" -> text "Pasa los
 tests con `./tareas test`, no con `make test`.", why "`make test` ya no existe").
 
 Don't return a rule that one of our rules already says: if the message corrects the agent for breaking one of them
@@ -883,6 +885,9 @@ def because(message):
     return why if len(why.split()) >= 4 and len(why) <= 160 else ""
 
 
+BLOCKS = ("block_paths", "block_commands", "block_content")
+
+
 def quoted(quote, message):
     """Is the quote the person's own words: in the message they typed, whitespace and case aside, at least 3 words?"""
     q = " ".join(str(quote or "").split()).casefold()
@@ -897,6 +902,8 @@ def intents(answer, data, message, project=None):
         ok = isinstance(a, dict) and quoted(a.get("quote"), message)
         any_quote = any_quote or ok
         intent = a.get("intent") if ok else None
+        if intent == "ends" and (a.get("replaces_line") or any(a.get(k) for k in BLOCKS)):
+            intent = "lasting"  # it says what to do now ("we moved to pnpm"): a change, kept in the old one's place
         old = store.find(data, str(a.get("replaces_rule") or "")) if ok else None
         if intent == "one_off":
             trace.note("skip: one-off%s" % (" over %s" % old["id"] if old is not None else ""))
