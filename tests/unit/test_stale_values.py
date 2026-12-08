@@ -51,6 +51,15 @@ class StaleValuesTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "x")
 
+    def test_a_latin1_file_in_the_repo_does_not_lose_the_look(self):
+        # a real project had a latin-1 file (byte 0xf3): strict utf-8 decoding of git grep crashed every look
+        with open(os.path.join(self.p, "notas.txt"), "wb") as f:
+            f.write("La migraci\u00f3n usa el puerto 3000.\n".encode("latin-1"))
+        self.commit()
+        facts.record(self.p, self.data)
+        self.assertIn("config/dev.json", self.data["facts"][LINE]["3000"])
+        self.assertTrue(facts.found(self.p, "3000"))
+
     def test_values_and_where_they_were_found_are_kept(self):
         facts.record(self.p, self.data)
         self.assertEqual(self.data["facts"], {LINE: {"3000": {"config/dev.json": ['"port": 3000']}}})

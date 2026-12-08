@@ -39,7 +39,8 @@ def _exe():
 
 def _git(cwd, *args):
     try:
-        out = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, timeout=30)
+        out = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() if out.returncode == 0 else None

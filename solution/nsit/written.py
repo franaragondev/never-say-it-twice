@@ -134,7 +134,8 @@ def _blame(project, number):
         return "", "", ""  # a symlink out of the project: not its history
     try:
         out = subprocess.run(["git", "-C", project, "blame", "-L", "%d,%d" % (number, number), "--porcelain",
-                              "--", name], capture_output=True, text=True, timeout=5).stdout
+                              "--", name], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return "", "", ""
     author = re.search(r"^author (.+)$", out, re.M)

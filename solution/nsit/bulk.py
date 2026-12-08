@@ -49,7 +49,8 @@ def _git(cwd, *args):
 
 def _run_git(cwd, args):
     try:
-        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -221,7 +222,7 @@ def formatter_reach(cwd, verb, args, depth=0):
     name = IGNORE_FILES.get(tool)
     if name:
         try:
-            with open(os.path.join(cwd, name), encoding="utf-8") as f:
+            with open(os.path.join(cwd, name), encoding="utf-8", errors="replace") as f:
                 ignore = [l.strip() for l in f if l.strip() and not l.startswith("#")]
         except OSError:
             pass

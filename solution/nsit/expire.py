@@ -22,7 +22,8 @@ from nsit import store
 
 def _git(project, *args):
     try:
-        out = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True, timeout=5,
+        out = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=5,
                              env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
     except (OSError, subprocess.SubprocessError):
         return None

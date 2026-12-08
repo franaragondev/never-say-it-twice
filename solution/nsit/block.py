@@ -439,7 +439,8 @@ def bare_push(project, pattern, command):
         if words[:2] == ["git", "push"] and len([w for w in words[2:] if not w.startswith("-")]) <= 1:
             try:
                 branch = subprocess.run(["git", "-C", project, "symbolic-ref", "--short", "HEAD"],
-                                        capture_output=True, text=True, timeout=5).stdout.strip()
+                                        capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                        timeout=5).stdout.strip()
             except (OSError, subprocess.SubprocessError):
                 return False
             return branch in ("main", "master")
@@ -642,7 +643,7 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
         if f not in kept:
             continue
         try:
-            with open(os.path.join(project, f), encoding="utf-8") as fh:
+            with open(os.path.join(project, f), encoding="utf-8", errors="replace") as fh:
                 before = fh.read()
         except OSError:
             continue
@@ -664,7 +665,7 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
 
 def _holds(project, f, tracked, block=True):
     try:
-        with open(os.path.join(project, f), encoding="utf-8") as fh:
+        with open(os.path.join(project, f), encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return False
@@ -745,7 +746,7 @@ def _kept_value(project, rule, field, f):
     commit = (rule.get("origin") or {}).get("commit") or "HEAD"
     try:
         text = subprocess.run(["git", "-C", project, "show", "%s:%s" % (commit, f)], capture_output=True, text=True,
-                              timeout=5).stdout
+                              encoding="utf-8", errors="replace", timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     return next((v for v in (_field_value(field, l) for l in text.splitlines()) if v is not None), None)

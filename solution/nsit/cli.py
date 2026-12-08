@@ -44,7 +44,7 @@ def _who(project):
     import subprocess
     try:
         name = subprocess.run(["git", "-C", project, "config", "user.name"], capture_output=True, text=True,
-                              timeout=5).stdout.strip()
+                              encoding="utf-8", errors="replace", timeout=5).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         name = ""
     return name or "the person"

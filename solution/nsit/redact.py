@@ -187,7 +187,7 @@ def _env_files(project):
         found.update(os.path.join(root, f) for f in files if f.startswith(".env"))
     try:
         out = subprocess.run(["git", "ls-files", "-z", "--", ":(glob)**/.env*"], cwd=project, capture_output=True,
-                             text=True, timeout=5).stdout
+                             text=True, encoding="utf-8", errors="replace", timeout=5).stdout
         found.update(os.path.join(project, f) for f in out.split("\0") if f)
     except (OSError, subprocess.SubprocessError):
         pass

@@ -43,7 +43,7 @@ def body_of(project, rel, start, end):
         from nsit import claudemd
         return claudemd.inline_body(claudemd.inline_line(project, rel.split("#")[1])[1])
     try:
-        with open(os.path.join(project, rel), encoding="utf-8") as f:
+        with open(os.path.join(project, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
     except FileNotFoundError:
         return None
