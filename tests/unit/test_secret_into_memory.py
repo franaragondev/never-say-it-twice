@@ -48,6 +48,17 @@ class SecretIntoMemoryTest(unittest.TestCase):
         for tool, tool_input in cases:
             self.assertEqual(self.decide(tool, tool_input)[0], "deny", (tool, tool_input))
 
+    def test_a_password_said_in_prose_with_no_digit_is_denied_too(self):
+        for line in ("- the staging password is bluebird", "- la contraseña de staging es bluebird",
+                     "- le mot de passe est bluebird", "- a senha é bluebird", "- api key is abcdefghijklmnop"):
+            decision, message = self.decide("Edit", {"file_path": "CLAUDE.md", "old_string": "x", "new_string": line})
+            self.assertEqual(decision, "deny", line)
+            self.assertNotIn("bluebird", message)
+            self.assertEqual(self.decide("Bash", {"command": "echo '%s' >> .claude/notes.md" % line})[0], "deny", line)
+        for line in ("- the password is in 1password", "- password is required", "- design tokens live in theme/"):
+            self.assertIsNone(self.decide("Edit", {"file_path": "CLAUDE.md", "old_string": "x", "new_string": line})[0],
+                              line)
+
     def test_ordinary_edits_and_secrets_elsewhere_go_ahead(self):
         cases = [
             ("Write", {"file_path": "CLAUDE.md", "content": "# Notes\nRun tests with `npm test`. Commit "

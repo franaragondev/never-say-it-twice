@@ -58,6 +58,52 @@ QUOTED = re.compile(r"(?i)\b(%s)([\"']?\s*[:=]\s*)([\"'])((?:(?!\3)[^\n]){1,200}
 ASSIGNED = re.compile(r"(?i)\b(%s)([\"']?)(\s*[:=]\s*|\s+(?:is|es|=)\s+)(['\"]?)([^\s'\"`,;]{4,})\4" % SECRET_NAME)
 SAID = re.compile(r"(?i)\b(contraseña|clave|password|passwd|secreto|secret|token)\b((?:\s+[\w-]{1,12}){0,4}?\s+"
                   r"(?:is|es|=|:)\s+)(['\"]?)([^\s'\"`,;]{4,})\3")
+# A password said in prose, in any of our languages, with no digit needed: "the staging password is bluebird",
+# "use password bluebird", "la contraseña de staging es bluebird", "a senha é bluebird". The next value goes, unless
+# it is a word that talks about the password rather than being it ("is in 1password", "is required").
+PASS_NAME = r"(?:passwords?|pass|passwd|pwd|passphrase|contraseñas?|claves?|mots? de passe|senhas?)"
+OF = r"(?:\s+(?:for|of|de|del|para|pour|do|da|du)\s+(?:the\s+|la\s+|el\s+|le\s+|o\s+|a\s+)?[\w.-]+)?"
+IS = r"\s*(?::|=|\s(?:is|es|est|é|era|was)\b)\s*"
+PASS_IS = re.compile(r"(?i)\b(%s%s%s)(['\"]?)([^\s'\"`,;]{2,})\2" % (PASS_NAME, OF, IS))
+PASS_USE = re.compile(r"(?i)\b((?:use|uses|using|with|enter|type|try|usa|usar|con|utilise[rz]?|avec|com)\s+"
+                      r"(?:the\s+|la\s+|le\s+|a\s+)?(?:[\w-]+\s+){0,2}?%s%s\s+)(['\"]?)([^\s'\"`,;]{2,})\2"
+                      % (PASS_NAME, OF))
+# a user and a password given as a pair: "credentials: admin / bluebird"
+PAIR = re.compile(r"(?i)\b((?:credentials?|creds|login)\s*[:=]\s*(?:\[redacted\]|[\w.@-]+)\s*/\s*)()([^\s'\"`,;]{2,})")
+# key / token / secret said in prose: one token of 12+ characters with no space is a value, word-made or not
+KEY_IS = re.compile(r"(?i)\b((?:api[ _-]?keys?|keys?|tokens?|secrets?|secretos?)%s%s)(['\"]?)([^\s'\"`,;]{12,})\2" % (OF, IS))
+STOP = {"in", "stored", "set", "required", "the", "a", "an", "my", "our", "on", "at", "from", "empty", "changed", "en",
+        "el", "la",
+        # what a sentence says about a password, never the password: kept from the plain rule text of #77
+        "read", "optional", "never", "not", "only", "always", "also", "now", "still", "kept", "managed", "hashed",
+        "rotated", "passed", "handled", "short-lived", "este", "esta", "está", "dans", "est", "é", "no", "nunca", "type",
+        "field", "manager", "reset", "le", "les", "o", "os", "do", "da", "de", "del", "is", "es", "was", "for", "to",
+        "via", "per", "por", "pour", "with", "con", "avec", "com", "same", "misma", "mismo", "one", "uno", "una",
+        "policy", "rules", "length", "hash", "flow", "prompt", "form", "input", "strength", "rotation", "entry", "helper"}
+
+
+def _said_value(value, key=False):
+    """Is this the value after a password-type (or key-type) name in prose, rather than words about it?"""
+    v = value.rstrip(".!?:)").lower()
+    if not v or NOT_A_VALUE.match(v) or v in STOP or re.search(r"(?:ed|ing)$", v) and len(v) > 5 and not key:
+        return False
+    if re.search(r"[/.(=]", value.rstrip(".!?:)")) or value.startswith(("$", "<", "[", "`")):
+        return False  # a path, a file, code (config.auth.password, getSecret(), process.env.X), a placeholder
+    if key and re.search(r"[a-z][A-Z]", value) and _wordmade(value.rstrip(".!?:)")):
+        return False  # an identifier of the code (userId2Locale), not key material
+    return True
+
+
+def _said_sub(pattern, key=False):
+    def one(m):
+        if not _said_value(m.group(3), key):
+            return m.group(0)
+        tail = re.search(r"[.!?:)]+$", m.group(3))
+        return "%s%s[redacted]%s%s" % (m.group(1), m.group(2), m.group(2), tail.group(0) if tail else "")
+    return lambda text: pattern.sub(one, text)
+
+
+PROSE = [_said_sub(PASS_IS), _said_sub(PASS_USE), _said_sub(PAIR), _said_sub(KEY_IS, key=True)]
 # a long base64-looking run (both cases, not words): a blob of key material
 BLOB = re.compile(r"(?<![\w/.+=-])[A-Za-z0-9+_=-]{32,}(?![\w/])(?!\.\w)")
 # a password typed in prose: mixed case and digits, switching back and forth (Tr0ub4dor3x), not UTF8Decoder
@@ -220,6 +266,8 @@ def scrub(text, project=None):
                         "%s%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(4), m.group(4)), text)
     text = SAID.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) or _prose_value_ok(m.group(1), m.group(4)) else
                     "%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(3)), text)
+    for said in PROSE:
+        text = said(text)
     text = BLOB.sub(lambda m: m.group(0) if _wordmade(m.group(0)) or not re.search("[A-Z]", m.group(0))
                     or not re.search("[a-z]", m.group(0)) else "[redacted]", text)
     text = STRONG.sub(lambda m: "[redacted]" if _alternations(m.group(0)) >= 4 and not _wordmade(m.group(0))
