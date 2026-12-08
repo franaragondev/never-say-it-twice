@@ -235,6 +235,28 @@ class PartsTest(unittest.TestCase):
             self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "x"), ("pnpm test", True, "")],
                                                                  "s2")), [])
 
+    def test_an_empty_answer_for_a_real_failure_and_fix_is_asked_once_more(self):
+        # long-project s01: `sh tools/runtests.sh` 401, `python3 -m unittest ...` ran fine in the same call; haiku
+        # answered {"lessons": []} 1 replay in 6, and the lesson was lost
+        answers = iter([[], [LESSON]])
+        with mock.patch.object(learn.capture, "ask_model", side_effect=lambda *a, **k: next(answers)) as ask:
+            rules = learn.look(self.tmp.name, self.turn([("npm test", False, "Exit code 1\nerr"), ("pnpm test", True, "")]))
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn("this project", ask.call_args_list[1][0][0])  # the second ask says why it is asked again
+        self.assertEqual([r["text"] for r in rules], ["Use `pnpm test`, not `npm test` (`npm test` fails here: err)."])
+
+    def test_a_runner_whose_tests_failed_still_ran_so_it_is_a_fix_candidate(self):
+        # learn-failure s1: ./run-tests.sh can't pull its docker image; `python3 -m unittest discover ...` then ran
+        # the tests (one failed: a bug in the code), so its call looked failed and it was never a candidate
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [("./run-tests.sh 2>&1 | tail -80", True, "docker: Error response from daemon: failed to resolve"),
+                       ("python3 -m unittest discover -s tests -t . -q 2>&1 | tail -40", True,
+                        "FAIL: test_discount (tests.test_report.LineTotal)\nAssertionError: 0.49 != 0.5\nFAILED (failures=1)"),
+                       ("./bad-script.sh", False, "Exit code 127\nnot found")])
+        seq, _ = learn.calls(t)
+        self.assertIn("python3 -m unittest discover -s tests -t . -q", learn.pairs(seq)[0][2])
+        self.assertNotIn("./bad-script.sh", learn.pairs(seq)[0][2])  # what plainly failed is never a fix
+
     def test_a_lesson_answer_that_keeps_nothing_says_why_in_the_trace(self):
         from nsit import trace
         for answer, note in (([], "drop: lesson answer empty"),
