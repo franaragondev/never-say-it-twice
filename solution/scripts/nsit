@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # nsit: the person's own way in, used by /nsit:forget and /nsit:review.
 #   nsit forget r3     end rule r3 (it stays in the history)
+#   nsit replay r3     replay the moment r3 came from, with and without it (in the background)
 #   nsit review        what is kept, where, how strong, and what looks stale
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"

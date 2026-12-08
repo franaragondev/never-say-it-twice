@@ -154,6 +154,8 @@ def skip(prompt, project=None, session="", data=None):
     (~$0.0003, ~2.5 s), in any language, except: 3 words or fewer, slash commands, and the exact words already asked
     in this session when the rule they left is still in the ledger."""
     p = " ".join((prompt or "").split())
+    if os.environ.get("NSIT_REPLAY"):
+        return "replay"  # a /nsit:replay run: it tests a rule, it learns none
     if len(p.split()) <= 3:
         return "short"
     if p.startswith("/"):
