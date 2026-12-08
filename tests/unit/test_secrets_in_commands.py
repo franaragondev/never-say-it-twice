@@ -74,11 +74,30 @@ class SafeCommandTest(unittest.TestCase):
             "API_TOKEN=abc123def456 npm run deploy": "API_TOKEN=<secret> npm run deploy",
             "git push https://" "user:tok3n@github.com/o/r.git main": "git push https://github.com/o/r.git main",
             "npm test": "npm test",
+            # -p is also a project file, a port, parents: a file or "." after it is no password
+            "npx --no-install tsc --noEmit -p tsconfig.json": "npx --no-install tsc --noEmit -p tsconfig.json",
+            "tsc -p apps/web/tsconfig.build.json": "tsc -p apps/web/tsconfig.build.json",
+            "tsc --noEmit -p .": "tsc --noEmit -p .",
+            "./deploy.sh -p hunter2 --env staging": "./deploy.sh -p <secret> --env staging",
+            "mysql -u root -p hunter2.json app": "mysql -u <secret> -p <secret> app",
             "python3 -m unittest discover -s tests -v": "python3 -m unittest discover -s tests -v",
         }
         for typed, kept in cases.items():
             self.assertEqual(learn.safe_command(typed), kept, typed)
 
+
+    def test_a_typecheck_lesson_with_tsc_p_holds_up(self):
+        # a real project: no typecheck script, `npx --no-install tsc --noEmit -p tsconfig.json` worked. Its -p value
+        # became <secret>, the model wrote the fix without it, no candidate matched: "drop: no lesson held up"
+        out = 'npm error Missing script: "typecheck"\nnpm error\nnpm error To see a list of scripts, run:'
+        found = learn.pairs([("npm run typecheck", False, out),
+                             ("npx --no-install tsc --noEmit -p tsconfig.json", True, "")])
+        raw = {"case": 1, "fix": "npx --no-install tsc --noEmit -p tsconfig.json", "failed_pattern": "npm run typecheck",
+               "why": "package.json has no typecheck script, so npm says Missing script; tsc runs directly."}
+        kept = learn._lessons([raw], found, "s")[0]
+        self.assertEqual(len(kept), 1)
+        self.assertIn("`npx --no-install tsc --noEmit -p tsconfig.json`", kept[0]["text"])
+        self.assertNotIn("<secret>", kept[0]["text"])
 
     def test_an_error_echoing_the_url_keeps_no_credentials(self):
         out = "Exit code 6\ncurl: (6) Could not resolve host for https://" "deploy:%s@staging.example.com/x?token=t0k3n" % PASS
