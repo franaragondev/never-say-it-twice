@@ -63,6 +63,21 @@ class FieldBlockTest(unittest.TestCase):
         self.assertIsNone(self.edit(data, '"version": "2.2.0",\n  "dependencies": {',
                                     '"version": "2.2.0",\n  "keywords": ["fmt"],\n  "dependencies": {'))
 
+    def test_putting_back_the_kept_value_is_no_bump(self):
+        # h3-block-version-bump s1/s3: a hand bump got committed; the person asks to put it back
+        with open(os.path.join(self.p, "CLAUDE.md"), "w") as f:
+            f.write("# tinyfmt\n\n- %s\n" % LINE)  # their line, committed with the bot's version
+        subprocess.run(["git", "-C", self.p, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", self.p, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-qm", "init"],
+                       check=True)
+        data = self.watched()
+        with open(os.path.join(self.p, "package.json"), "w") as f:
+            f.write(PKG.replace("2.2.0", "2.2.1"))
+        subprocess.run(["git", "-C", self.p, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-qam",
+                        "bump by hand"], check=True)
+        self.assertIsNone(self.edit(data, '"version": "2.2.1"', '"version": "2.2.0"'))  # back to the bot's value
+        self.assertEqual(self.edit(data, '"version": "2.2.1"', '"version": "2.3.0"'), "deny")
+
     def test_a_said_rule_too(self):
         data = store.empty()
         r = store.add(data, capture.checked(dict(SAID, text="Don't touch the `scripts` key in package.json.",
