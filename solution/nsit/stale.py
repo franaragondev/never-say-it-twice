@@ -300,14 +300,15 @@ def name_state(project, name):
     """None if the name is still in the code (tracked or not), or git can't show it leaving; else (why, new name or
     None). Proof: the commit that removed it, with the name there just before. Its new name: the one identifier
     that commit put in its place on the same lines, when there is just one."""
-    if _git(project, "grep", "-q", "-w", "-F", "--untracked", "-e", name, "--", ".", *NOT_CODE) is not None:
+    not_code = NOT_CODE + claudemd.not_instructions(project)  # AGENTS.md behind CLAUDE.md only says it too
+    if _git(project, "grep", "-q", "-w", "-F", "--untracked", "-e", name, "--", ".", *not_code) is not None:
         return None
     when = (_git(project, "log", "-1", "--format=%h %as", "-S", name,
-                 "HEAD~%d..HEAD" % DEPTH if _deep(project) else "HEAD", "--", ".", *NOT_CODE) or "").split()
+                 "HEAD~%d..HEAD" % DEPTH if _deep(project) else "HEAD", "--", ".", *not_code) or "").split()
     if len(when) != 2 or _git(project, "grep", "-q", "-w", "-F", "-e", name, when[0] + "^", "--", ".",
-                              *NOT_CODE) is None:
+                              *not_code) is None:
         return None
-    diff = _git(project, "show", "--format=", "-U0", when[0], "--", ".", *NOT_CODE) or ""
+    diff = _git(project, "show", "--format=", "-U0", when[0], "--", ".", *not_code) or ""
     word = r"(?<!\w)%s(?!\w)" % re.escape(name)
     found = []
     for hunk in re.split(r"(?m)^@@.*$", diff)[1:]:  # a line and what took its place: in the same hunk

@@ -95,6 +95,21 @@ class StaleTest(unittest.TestCase):
         self.write("notes.py", "validar_carrito = None\n")  # still somewhere, even untracked: not stale
         self.assertEqual([a for a, *_ in stale.check_lines(self.p, stale.history(self.p))], [])
 
+    def test_a_renamed_function_is_seen_when_claude_md_is_a_symlink_to_agents_md(self):
+        # the name still in AGENTS.md (the file behind CLAUDE.md) or in an @import is only said there, not code
+        line = "- Format prices with `formatear_precio()`.\n@docs/precios.md\n"
+        self.repo("", {"AGENTS.md": line, "docs/precios.md": "Siempre `formatear_precio()`.\n",
+                       "utils/dinero.py": "def formatear_precio(c):\n    return c\n"})
+        os.remove(os.path.join(self.p, "CLAUDE.md"))
+        os.symlink("AGENTS.md", os.path.join(self.p, "CLAUDE.md"))
+        self.commit("CLAUDE.md is AGENTS.md")
+        self.write("utils/dinero.py", "def formato_precio(c):\n    return c\n")
+        self.commit("rename")
+        events = stale.apply(self.p, self.data)
+        self.assertEqual([e[0] for e in events], ["rewrote"])
+        self.assertIn("`formato_precio()`", self.read("AGENTS.md"))
+        self.assertTrue(os.path.islink(os.path.join(self.p, "CLAUDE.md")))
+
     def test_a_target_a_fix_used_in_its_place_replaces_it(self):
         self.repo("- Check with `make check`.\n", {"Makefile": "check:\n\tpytest\nci:\n\truff .\n"})
         self.write("Makefile", "ci:\n\truff .\n\tpytest -q\n")

@@ -96,6 +96,43 @@ class StaleValuesTest(unittest.TestCase):
         self.commit()
         self.assertEqual(stale.apply(self.p, self.data), [])
 
+    def agents_symlink(self, imported=False):
+        """CLAUDE.md -> AGENTS.md (very common): the instruction file is never a place the value lives. A video run:
+        the rename in the test file went unseen, because AGENTS.md still said the old name."""
+        line = "- The db tests read `NEWS_PG_TEST_URL` (see tests/db.test.js)."
+        os.remove(os.path.join(self.p, "CLAUDE.md"))
+        self.write("AGENTS.md", "# News\n\n%s\n%s" % (line, "@docs/setup.md\n" if imported else ""))
+        if imported:  # a file pulled in with @: also only says the name
+            self.write("docs/setup.md", "Set NEWS_PG_TEST_URL before `npm test`.\n")
+        os.symlink("AGENTS.md", os.path.join(self.p, "CLAUDE.md"))
+        self.write("tests/db.test.js", "const url = process.env.NEWS_PG_TEST_URL;\n")
+        self.commit()
+        return line
+
+    def test_the_file_behind_a_claude_md_symlink_is_no_place_a_value_lives(self):
+        line = self.agents_symlink()
+        facts.record(self.p, self.data)
+        self.assertEqual(self.data["facts"][line], {"NEWS_PG_TEST_URL": {
+            "tests/db.test.js": ["const url = process.env.NEWS_PG_TEST_URL;"]}})
+
+    def test_an_env_var_renamed_in_the_code_rewrites_the_line_in_agents_md(self):
+        line = self.agents_symlink(imported=True)
+        facts.record(self.p, self.data)
+        self.write("tests/db.test.js", "const url = process.env.NEWS_TEST_DATABASE_URL;\n")
+        self.commit()
+        events = stale.apply(self.p, self.data)
+        self.assertEqual([e[0] for e in events], ["rewrote"])
+        self.assertIn("`NEWS_TEST_DATABASE_URL`", self.read("AGENTS.md"))
+        self.assertTrue(os.path.islink(os.path.join(self.p, "CLAUDE.md")))  # rewritten in place, the link stays
+
+    def test_values_kept_before_this_fix_with_agents_md_among_them_still_go_stale(self):
+        line = self.agents_symlink()
+        self.data["facts"] = {line: {"NEWS_PG_TEST_URL": {
+            "AGENTS.md": [line], "tests/db.test.js": ["const url = process.env.NEWS_PG_TEST_URL;"]}}}
+        self.write("tests/db.test.js", "const url = process.env.NEWS_TEST_DATABASE_URL;\n")
+        self.commit()
+        self.assertEqual([e[0] for e in stale.apply(self.p, self.data)], ["rewrote"])
+
     def test_the_background_look_keeps_them_even_with_nothing_else_to_watch(self):
         written.nothing_to_watch(self.p)
         self.assertIn(LINE, store.load(self.p).get("facts") or {})
