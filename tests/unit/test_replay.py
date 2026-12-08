@@ -30,8 +30,9 @@ if ruled and mode == "differs":
                                                                 "content": "nsit: blocked on purpose by rule r1"}]}}))
     use("t2", "Bash", {"command": "make test"})
 else:
-    use("t1", "Edit", {"file_path": os.path.join(os.getcwd(), "app.py")})
     use("t2", "Bash", {"command": "make test"})
+    with open("app.py", "a") as f:  # through the shell: only git sees it
+        f.write("# verbose\n")
 '''
 
 
@@ -111,6 +112,8 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain", "--untracked-files=no"), "")  # the real tree untouched
         r = store.find(store.load(self.p), "r1")
         self.assertTrue(r["replays"][0]["differs"])
+        self.assertIn("blocked with the rule: Edit app.py", r["replays"][0]["what"])
+        self.assertIn("files changed: none with the rule, app.py without", r["replays"][0]["what"])
         with open(os.path.join(self.p, ".claude", "nsit", "RULES.md")) as f:
             self.assertIn("replayed at", f.read())
         self.assertIn("changes the outcome", " ".join(store.load(self.p)["later"]))

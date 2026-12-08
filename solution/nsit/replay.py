@@ -159,16 +159,20 @@ def outcome(stream_path, copy):
                 ids[c.get("id")] = c
                 if c.get("name") == "Bash" and i.get("command"):
                     commands.append(" ".join(i["command"].split()))
-                elif i.get("file_path") and c.get("name") in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
-                    p = i["file_path"]
-                    files.append(os.path.relpath(os.path.realpath(p), os.path.realpath(copy)) if os.path.isabs(p)
-                                 else p)
             elif c.get("type") == "tool_result" and "nsit: blocked" in json.dumps(c.get("content")):
                 use = ids.get(c.get("tool_use_id")) or {}
-                blocked.append(use.get("name", "?") + ": " + " ".join(
-                    str((use.get("input") or {}).get("command") or (use.get("input") or {}).get("file_path") or "")
-                    .split())[:80])
+                i = use.get("input") or {}
+                what = i.get("command") or (_inside(i["file_path"], copy) if i.get("file_path") else "")
+                blocked.append("%s %s" % (use.get("name", "?"), " ".join(str(what).split())[:80]))
+    for l in (_git(copy, "status", "--porcelain", "--untracked-files=all") or "").splitlines():  # what really changed
+        p = l.split(None, 1)[-1].split(" -> ")[-1].strip('"')  # " M a" loses its first space to strip()
+        if not (p == "CLAUDE.md" or p.startswith(".claude/")):  # our own files, seeded or stripped
+            files.append(p)
     return {"blocked": blocked, "commands": list(dict.fromkeys(commands)), "files": sorted(set(files))}
+
+
+def _inside(path, copy):
+    return os.path.relpath(os.path.realpath(path), os.path.realpath(copy)) if os.path.isabs(path) else path
 
 
 def compare(with_rule, without):
@@ -178,7 +182,7 @@ def compare(with_rule, without):
         out.append("blocked with the rule: %s" % "; ".join(with_rule["blocked"]) if with_rule["blocked"]
                    else "blocked only without it")
     if set(with_rule["files"]) != set(without["files"]):
-        out.append("files touched: %s with the rule, %s without" % (", ".join(with_rule["files"]) or "none",
+        out.append("files changed: %s with the rule, %s without" % (", ".join(with_rule["files"]) or "none",
                                                                        ", ".join(without["files"]) or "none"))
     if set(with_rule["commands"]) != set(without["commands"]):
         only = [c for c in with_rule["commands"] if c not in without["commands"]][:2]
