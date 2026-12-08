@@ -11,8 +11,15 @@ import os
 from nsit import fsutil, store
 
 NAME = "seen.json"
-QUIET = 10  # sessions without coming up before /nsit:review asks whether it is still needed
+QUIET = 10  # sessions without coming up before we ask whether it is still needed (NSIT_QUIET_SESSIONS lowers it)
 NEW = ("startup", "clear", None)  # a resume or a compaction is the same session
+
+
+def limit():
+    try:
+        return max(1, int(os.environ.get("NSIT_QUIET_SESSIONS") or QUIET))
+    except ValueError:
+        return QUIET
 
 
 def _path(project):
@@ -65,16 +72,47 @@ def came_up(project, ids):
     seen = _load(project)
     for rid in ids:
         seen["last"][rid] = seen["sessions"]
+        if rid in seen.get("told", []):  # it matters again: should it go quiet later, it is said again
+            seen["told"].remove(rid)
     _save(project, seen)
 
 
 def quiet(project, data):
-    """[(rule, sessions since it last came up)] for our own rules quiet for QUIET sessions or more, quietest first."""
+    """[(rule, sessions since it last came up)] for rules quiet for limit() sessions or more, quietest first: ours and
+    the CLAUDE.md lines we watch (those are only proposed: their line is theirs to change)."""
     seen = _load(project)
     n = seen["sessions"]
     out = [(r, n - seen["last"].get(r["id"], n)) for r in store.active(data)
-           if not r.get("origin") and (r.get("until") or {}).get("kind", "never") == "never"]
-    return sorted([(r, k) for r, k in out if k >= QUIET], key=lambda x: -x[1])
+           if (r.get("until") or {}).get("kind", "never") == "never"]
+    return sorted([(r, k) for r, k in out if k >= limit()], key=lambda x: -x[1])
+
+
+def since(project, rid):
+    """Sessions since rid last came up, on this machine."""
+    seen = _load(project)
+    return seen["sessions"] - seen["last"].get(rid, seen["sessions"])
+
+
+def tell(project, data):
+    """The rules that just went quiet, each said once: a rule that works by being read looks quiet too, so the person
+    decides. Nothing is ended here."""
+    if not os.path.isdir(os.path.dirname(_path(project))):
+        return ""
+    seen = _load(project)
+    told = seen.setdefault("told", [])
+    new = [(r, n) for r, n in quiet(project, data) if r["id"] not in told]
+    if not new:
+        return ""
+    told += [r["id"] for r, _ in new]
+    _save(project, seen)
+    out = []
+    for r, n in new:
+        what = "your CLAUDE.md line" if r.get("origin") else "rule"
+        out.append('nsit: %s %s "%s" hasn\'t come up in %d sessions. If it no longer matters, /nsit:retire %s%s. '
+                   "To keep it, do nothing: nsit never retires a rule by itself."
+                   % (what, r["id"], r["text"], n, r["id"],
+                      " (we stop watching it; the line stays for you to delete)" if r.get("origin") else ""))
+    return "\n".join(out)
 
 
 def broke(project, ids):
