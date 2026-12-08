@@ -65,7 +65,7 @@ def _session_start(hook):
     current = store.load(project)
     quiet.session(project, current, hook.get("source"))
     lines, rules, _ = stale.findings(project, current)
-    if written.due(project, current):  # the model reads their lines in the background: startup never waits on it
+    if written.due(project, current) and not os.environ.get("NSIT_REPLAY"):  # the model reads their lines in the background: startup never waits on it
         _look_later(project, hook)
     over = current.get("recovered") and not store.recovering(project, current)  # they deleted the bad ledger
     if not over and not rules and not expire.due(project, current) and not current.get("later") and \
