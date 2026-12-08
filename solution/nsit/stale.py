@@ -51,7 +51,7 @@ MANAGER = re.compile(r"\b(npm|pnpm|yarn|bun)\s+(?:run|install|i|ci|add|remove|te
 def _git(project, *args):
     try:
         out = subprocess.run(["git", "-c", "core.quotepath=off", "-C", project] + list(args),
-                             capture_output=True, text=True, timeout=5,
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                              env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
     except (OSError, subprocess.SubprocessError):
         return None

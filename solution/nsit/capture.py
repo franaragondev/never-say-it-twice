@@ -213,7 +213,8 @@ def _repeat(project, session, prompt, data):
 
 def _run(args, cwd, timeout=5):
     try:
-        out = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        out = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout if out.returncode == 0 else ""
@@ -362,7 +363,8 @@ def _call(args, cwd, env, timeout):
     """Run the model call in a process group of its own: past its timeout the whole group goes (claude and anything
     it started), so no call outlives its hook or the background look."""
     proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                            start_new_session=True)
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
