@@ -156,15 +156,24 @@ class PromptHookTest(unittest.TestCase):
             f.write("ADMIN_PASS=Gr4pe-Fizz\n")
         out = self.hook("Marina says leave that page alone, admin is Gr4pe-Fizz",
                         claude=os.path.join(self.tmp.name, "missing"))
-        self.assertIn("couldn't reach the model (can't run missing); kept this message", out["systemMessage"])
+        # said only once Stop has tried again and failed too: a timeout read at Stop is no news for the person
+        self.assertNotIn("couldn't reach", json.dumps(out))
         pending = self.ledger()["pending"]
         self.assertEqual(pending[0]["prompt"], "Marina says leave that page alone, admin is [redacted: ADMIN_PASS]")
         self.assertEqual(self.ledger()["rules"], [])
         self.assertFalse(os.path.exists(os.path.join(self.p, "CLAUDE.md")))
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
+        out = self.event("Stop", claude=os.path.join(self.tmp.name, "missing"))
+        self.assertIn("couldn't reach the model (can't run missing); kept 1 message to look for rules in later",
+                      out["systemMessage"])
+        self.assertEqual(len(self.ledger()["pending"]), 1)
+        out = self.event("Stop", claude=os.path.join(self.tmp.name, "missing"))  # still down: said once, not again
+        self.assertNotIn("couldn't reach", json.dumps(out))
+        self.assertEqual(len(self.ledger()["pending"]), 1)
 
     def test_a_pending_remark_is_kept_at_stop_not_stacked_on_the_next_prompt(self):
-        self.hook("Marina says leave that page alone", claude=os.path.join(self.tmp.name, "missing"))
+        out = self.hook("Marina says leave that page alone", claude=os.path.join(self.tmp.name, "missing"))
+        self.assertNotIn("couldn't reach", json.dumps(out))
         none = os.path.join(self.tmp.name, "none")
         with open(none, "w") as f:
             f.write("#!%s\nimport json\nopen(%r, 'a').write('n')\nprint(json.dumps({'structured_output': {'rules': []}}))\n"
@@ -176,6 +185,7 @@ class PromptHookTest(unittest.TestCase):
             self.assertEqual(f.read(), "n")
         out = self.event("Stop")
         self.assertIn('nsit: kept "Leave pages/pricing.html alone."', out["systemMessage"])
+        self.assertNotIn("couldn't reach", out["systemMessage"])  # read at Stop: the person never hears of it
         data = self.ledger()
         self.assertNotIn("pending", data)
         self.assertEqual((data["rules"][0]["by"], data["rules"][0]["session"]), ("user", "abc12345"))
@@ -190,14 +200,15 @@ class PromptHookTest(unittest.TestCase):
         out = self.hook("Marina says leave that page alone until the redesign ships", claude=slow,
                         env={"NSIT_BUDGET": "3"})
         self.assertLess(time.time() - start, 8)
-        self.assertIn("kept this message", out["systemMessage"])
+        self.assertNotIn("couldn't reach", json.dumps(out))
         self.assertEqual(len(self.ledger()["pending"]), 1)
 
-    def event(self, name, **extra):
+    def event(self, name, claude=None, **extra):
         out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "solution", "nsit", "main.py")],
                              input=json.dumps(dict({"hook_event_name": name, "session_id": "abc12345xyz"}, **extra)),
                              capture_output=True, text=True,
-                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=self.stub, TMPDIR=self.tmp.name,
+                             env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, NSIT_CLAUDE=claude or self.stub,
+                                      TMPDIR=self.tmp.name,
                                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"))
         return json.loads(out.stdout) if out.stdout else None
 
