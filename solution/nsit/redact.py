@@ -61,13 +61,16 @@ SAID = re.compile(r"(?i)\b(contraseña|clave|password|passwd|secreto|secret|toke
 # A password said in prose, in any of our languages, with no digit needed: "the staging password is bluebird",
 # "use password bluebird", "la contraseña de staging es bluebird", "a senha é bluebird". The next value goes, unless
 # it is a word that talks about the password rather than being it ("is in 1password", "is required").
-PASS_NAME = r"(?:passwords?|pass|passwd|pwd|passphrase|contraseñas?|claves?|mots? de passe|senhas?)"
+PASS_NAME = r"(?:passwords?|pass|passwd|pwd|pw|passphrase|contraseñas?|claves?|mots? de passe|senhas?)"
 OF = r"(?:\s+(?:for|of|de|del|para|pour|do|da|du)\s+(?:the\s+|la\s+|el\s+|le\s+|o\s+|a\s+)?[\w.-]+)?"
 IS = r"\s*(?::|=|\s(?:is|es|est|é|era|was)\b)\s*"
 PASS_IS = re.compile(r"(?i)\b(%s%s%s)(['\"]?)([^\s'\"`,;]{2,})\2" % (PASS_NAME, OF, IS))
 PASS_USE = re.compile(r"(?i)\b((?:use|uses|using|with|enter|type|try|usa|usar|con|utilise[rz]?|avec|com)\s+"
                       r"(?:the\s+|la\s+|le\s+|a\s+)?(?:[\w-]+\s+){0,2}?%s%s\s+)(['\"]?)([^\s'\"`,;]{2,})\2"
                       % (PASS_NAME, OF))
+# a password straight after a comma or a user, no verb: "user admin, password bluebird", "login admin password x"
+PASS_AFTER = re.compile(r"(?i)((?:,|\b(?:user(?:name)?|login|usuario|utilisateur)\s+[\w.@-]+,?)\s*%s\s+)()"
+                        r"([^\s'\"`,;]{2,})" % PASS_NAME)
 # a user and a password given as a pair: "credentials: admin / bluebird"
 PAIR = re.compile(r"(?i)\b((?:credentials?|creds|login)\s*[:=]\s*(?:\[redacted\]|[\w.@-]+)\s*/\s*)()([^\s'\"`,;]{2,})")
 # key / token / secret said in prose: one token of 12+ characters with no space is a value, word-made or not
@@ -103,7 +106,7 @@ def _said_sub(pattern, key=False):
     return lambda text: pattern.sub(one, text)
 
 
-PROSE = [_said_sub(PASS_IS), _said_sub(PASS_USE), _said_sub(PAIR), _said_sub(KEY_IS, key=True)]
+PROSE = [_said_sub(PASS_IS), _said_sub(PASS_USE), _said_sub(PAIR), _said_sub(PASS_AFTER), _said_sub(KEY_IS, key=True)]
 # a long base64-looking run (both cases, not words): a blob of key material
 BLOB = re.compile(r"(?<![\w/.+=-])[A-Za-z0-9+_=-]{32,}(?![\w/])(?!\.\w)")
 # a password typed in prose: mixed case and digits, switching back and forth (Tr0ub4dor3x), not UTF8Decoder

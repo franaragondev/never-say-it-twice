@@ -88,6 +88,11 @@ SECRETS = [
     ("Use staging password bluebird for smoke tests.", "bluebird"),
     ("Smoke test credentials: admin / bluebird.", "bluebird"),
     ("usa la contraseña de staging bluebird para el smoke test", "bluebird"),
+    # red team on #208: pw as a name, and a password straight after a comma or a user
+    ("pw is bluebird", "bluebird"),
+    ("staging db: user admin, password bluebird", "bluebird"),
+    ("staging db: admin, password bluebird", "bluebird"),
+    ("login admin password bluebird", "bluebird"),
 ]
 
 # plain rule text that must come out unchanged
@@ -136,6 +141,10 @@ PLAIN = [
     "Use the password reset flow from the admin page.",
     "Log in with the staging password manager entry.",
     "Use the password hashing helper in lib/auth.ts.",
+    "the pass rate is 95 percent",
+    "use pass-through mode for the proxy",
+    "The pw field stays empty for guests.",
+    "Ask for the user, password reset is on the admin page.",
 ]
 
 
