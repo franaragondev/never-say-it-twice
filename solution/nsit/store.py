@@ -132,7 +132,8 @@ def _wellformed(r):
             return False
     for f in ("where", "block"):
         v = r.get(f)
-        if v is not None and not (isinstance(v, dict) and all(_strs(v.get(k, [])) for k in ("paths", "commands"))):
+        if v is not None and not (isinstance(v, dict) and all(_strs(v.get(k, [])) for k in ("paths", "commands",
+                                                                                             "content", "fields"))):
             return False
     u = r.get("until")
     return u is None or isinstance(u, dict) and all(isinstance(u.get(k, ""), str) for k in ("kind", "value", "text"))
@@ -233,13 +234,17 @@ def _normalize(rule, date):
         "text": (rule.get("text") or "").strip(),
         "why": (rule.get("why") or "").strip(),
         "by": (rule.get("by") or "user").strip(),
+        **({"decided_by": rule["decided_by"].strip()} if (rule.get("decided_by") or "").strip() else {}),
+        **({"relayed": True} if rule.get("relayed") is True and (rule.get("decided_by") or "").strip() else {}),
         "date": rule.get("date") or date,
         "session": (rule.get("session") or "")[:8],
         "source": rule.get("source") or "said",
         "where": {"paths": list(where.get("paths") or []), "commands": list(where.get("commands") or [])},
         "until": {"kind": until.get("kind") or "never", "value": until.get("value") or "",
                   "text": until.get("text") or ""},
-        "block": {"paths": list(block.get("paths") or []), "commands": list(block.get("commands") or [])},
+        "block": dict({"paths": list(block.get("paths") or []), "commands": list(block.get("commands") or [])},
+                      **({"content": list(block["content"])} if block.get("content") else {}),
+                      **({"fields": list(block["fields"])} if block.get("fields") else {})),
         "level": rule.get("level") if rule.get("level") in LEVELS else "advise",
         "violations": 0,
         "status": "active",
@@ -273,7 +278,7 @@ def add(data, rule, date=None, project=None):
     same = next((r for r in active(data) if key(r["text"]) == key(new["text"])), None)
     if same is not None and (old is None or old is same):
         # Only what the new remark actually says overwrites; defaults ("user", "never") don't.
-        for field in ("why", "by", "date", "session", "where", "until", "block"):
+        for field in ("why", "by", "decided_by", "date", "session", "where", "until", "block"):
             given = rule.get(field)
             if isinstance(given, dict):
                 given = any(given.values())

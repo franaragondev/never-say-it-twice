@@ -62,7 +62,9 @@ class ScrubBeforeSendingTest(unittest.TestCase):
         self.hook("UserPromptSubmit", prompt="From now on deploy with the key %s, never %s by hand." % (GH, AWS))
         self.hook("Stop")  # the failed deploy goes to the lesson call
         sent = self.sent_text()
-        self.assertEqual(len(sent.splitlines()), 3, "one call per moment")
+        # one call per moment, and the lesson call once more: this stub answers nothing, and an empty answer to a
+        # failure with a fix after it is asked again; that second text must be scrubbed too
+        self.assertEqual(len(sent.splitlines()), 4, "one call per moment, the empty lesson answer asked again")
         for key in (GH, AWS):
             self.assertNotIn(key, sent)
         self.assertIn("[redacted", sent)

@@ -77,8 +77,8 @@ class NotifyTest(unittest.TestCase):
                          '"Run tests with `pnpm test`." (renamed) -> old line kept in .claude/nsit/RULES.md')
         flag = {"file": "CLAUDE.md", "number": 9, "line": "x", "reason": "`npm run lint` is no longer a script"}
         self.assertEqual(notify.line(("flagged", flag), self.data),
-                         "nsit: your CLAUDE.md line 9 points at something gone: "
-                         "`npm run lint` is no longer a script (left as is)")
+                         "nsit: your CLAUDE.md line 9 is stale: `npm run lint` is no longer a script. Nothing "
+                         "clearly replaces it, so it is left as you wrote it: check before following it")
         r = self.kept(FREEZE)
         self.assertIn('nsit: r1 "Leave pages/pricing.html alone." follows its file: moved',
                       notify.line(("moved", r, "moved"), self.data))

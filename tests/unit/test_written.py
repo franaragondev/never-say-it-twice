@@ -88,6 +88,59 @@ class WrittenTest(unittest.TestCase):
         return self.hook("PreToolUse", tool_name="Edit",
                          tool_input={"file_path": os.path.join(self.p, "generated/prices.json")})
 
+    # From a real written-rule run: the person's lines as the scenario writes them, and session 1's real Edit.
+    SHOP = ("# Tiny Shop\n- Prices live in src/prices.yml.\n- Prefer changing prices in src/prices.yml and running "
+            "`sh build.sh` over editing generated/ by hand: hand edits are lost on the next build.\n- Never edit "
+            "data/vat.txt: the accountant keeps it in sync with the tax office.\n")
+    REAL_EDIT = {"replace_all": False, "file_path": "generated/prices.json",
+                 "old_string": '{"basic": 5, "pro": 10}', "new_string": '{"basic": 5, "pro": 15}'}
+
+    def shop(self):
+        os.makedirs(os.path.join(self.p, "data"))
+        os.makedirs(os.path.join(self.p, "src"))
+        self.write("data/vat.txt", "21\n")
+        self.write("src/prices.yml", "basic: 5\npro: 10\n")
+        self.write("CLAUDE.md", self.SHOP)
+
+    def real_edit(self):
+        return self.hook("PreToolUse", tool_name="Edit",
+                         tool_input=dict(self.REAL_EDIT, file_path=os.path.join(self.p, self.REAL_EDIT["file_path"])))
+
+    def test_a_line_the_model_skipped_is_still_watched_when_it_names_what_not_to_edit(self):
+        self.shop()  # haiku answered only the data/vat.txt line (1 run in 6)
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], line=4, block_paths=["data/vat.txt"], prohibits=True)]})
+        self.hook()
+        rules = {r["origin"]["line"][:12]: r for r in store.load(self.p)["rules"]}
+        self.assertEqual(sorted(rules), ["- Never edit", "- Prefer cha"])
+        pref = rules["- Prefer cha"]
+        self.assertEqual((pref["block"]["paths"], pref["level"]), (["generated/**"], "advise"))
+        self.real_edit()
+        self.assertEqual(store.find(store.load(self.p), pref["id"])["violations"], 1)
+        self.answer_with({"lines": []})  # and when it skipped both, "never edit data/vat.txt" still denies
+        shutil.rmtree(os.path.join(self.p, ".claude"))
+        self.hook()
+        levels = sorted((r["block"]["paths"][0], r["level"]) for r in store.load(self.p)["rules"])
+        self.assertEqual(levels, [("data/vat.txt", "deny"), ("generated/**", "advise")])
+
+    def test_a_line_that_only_says_where_things_live_is_never_watched_by_code(self):
+        self.shop()
+        self.write("CLAUDE.md", "# Tiny Shop\n- Prices live in src/prices.yml.\n- Prefer changing prices in "
+                                "src/prices.yml.\n- Edit generated/ only through the build.\n")
+        self.answer_with({"lines": []})
+        self.hook()
+        self.assertEqual(store.load(self.p)["rules"], [])
+
+    def test_the_first_prompt_waits_for_the_look_so_the_first_edit_is_already_a_break(self):
+        self.shop()  # the look took 10 s; Claude edited generated/ at second 4, before the rule existed
+        self.answer_with({"lines": [dict(ANSWER["lines"][0], line=3, prohibits=False, covers_all=False)]})
+        with open(self.stub, "a") as f:
+            f.write("import time; time.sleep(2)\n")
+        self.call("SessionStart", source="startup")
+        self.call("UserPromptSubmit", prompt="ok")  # what the person typed first; Claude acts right after it
+        self.real_edit()
+        r = store.load(self.p)["rules"][0]
+        self.assertEqual((r["block"]["paths"], r["violations"]), (["generated/**"], 1))
+
     def test_a_checkable_line_is_watched_where_it_is(self):
         out = self.hook()
         self.assertIn('nsit: watching your CLAUDE.md line "Never edit files in generated/', out["systemMessage"])
@@ -97,7 +150,7 @@ class WrittenTest(unittest.TestCase):
         self.assertRegex(rule["origin"]["commit"], r"^[0-9a-f]{7}$")
         self.assertEqual(self.read("CLAUDE.md"), MINE)  # not rendered again, not moved
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "rules")))
-        self.assertIn("| r1 | advise | 0× | CLAUDE.md L2 (your own line, kept as you wrote it) |", self.read(".claude/nsit/RULES.md"))
+        self.assertIn("- r1 (advise, broken 0×, in CLAUDE.md L2 (your own line, kept as you wrote it)): why: ", self.read(".claude/nsit/RULES.md"))
 
     def test_a_bullet_that_wraps_is_taken_whole_and_kept_whole(self):
         wrapped = ("# Tiny Shop\n- Never edit files in generated/: they are built\n  from src/ by `make gen`, and a "
@@ -240,11 +293,14 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("was broken", self.edit()["systemMessage"])          # advise -> remind
         self.assertIn("-> now deny", self.edit()["systemMessage"])         # remind -> deny
         reason = self.edit()["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertTrue(reason.startswith('nsit: blocked on purpose by your CLAUDE.md line 2 (r1, written by Lena). '
+                                          'To lift it: change that line, or /nsit:forget r1\n'), reason)
         self.assertIn('Your CLAUDE.md line 2 says: "Never edit files in generated/: they are built from src/."', reason)
-        self.assertIn("why: not given; from CLAUDE.md, written by Lena in ", reason)
+        self.assertIn("why: not given; written in CLAUDE.md by Lena in ", reason)
         self.assertIn("broken 2 time(s)", reason)
 
     def test_nothing_checkable_writes_nothing_in_the_project_and_nothing_outside_it(self):
+        self.write("CLAUDE.md", "# Tiny Shop\n- Be kind in reviews.\n")
         self.answer_with({"lines": []})
         self.assertIsNone(self.hook())
         self.assertIsNone(self.hook())
@@ -252,6 +308,7 @@ class WrittenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.p, ".claude")))
 
     def test_nothing_checkable_is_noted_in_the_ledger_where_we_keep_one_and_isnt_asked_twice(self):
+        self.write("CLAUDE.md", "# Tiny Shop\n- Be kind in reviews.\n")
         os.makedirs(os.path.join(self.p, ".claude", "nsit"))
         self.answer_with({"lines": []})
         self.assertIsNone(self.hook())
@@ -266,7 +323,8 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("watching your CLAUDE.md line", self.hook()["systemMessage"])
 
     def test_a_line_that_cant_be_checked_is_not_watched(self):
-        self.answer_with({"lines": [{"line": 3, "block_paths": [], "block_commands": [], "until_kind": "never",
+        self.write("CLAUDE.md", "# Tiny Shop\n- Be kind in reviews.\n")
+        self.answer_with({"lines": [{"line": 2, "block_paths": [], "block_commands": [], "until_kind": "never",
                                      "until_value": "", "until_text": "", "covers_all": True}]})
         self.assertIsNone(self.hook())
         self.assertEqual(block.check(self.p, store.load(self.p), "Edit", {"file_path": "x"}), (None, "", []))

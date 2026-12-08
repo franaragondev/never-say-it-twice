@@ -73,6 +73,22 @@ class NeverWaitsTest(unittest.TestCase):
         out, _ = self.hook(slow, "UserPromptSubmit", prompt="ok")  # said once
         self.assertIsNone(out)
 
+    def test_a_second_session_on_an_unchanged_claude_md_starts_no_look_and_its_first_prompt_never_waits(self):
+        calls = os.path.join(self.tmp.name, "calls")
+        path = os.path.join(self.tmp.name, "claude")
+        with open(path, "w") as f:  # counts every model call, and each one is slow
+            f.write("#!%s\nimport json, time\nopen(%r, 'a').write('x')\ntime.sleep(3)\n"
+                    "print(json.dumps({'structured_output': %r}))\n" % (sys.executable, calls, LINES))
+        os.chmod(path, 0o755)
+        self.hook(path)
+        self.settle()
+        self.assertEqual(open(calls).read(), "x")  # session 1 looked once
+        self.hook(path, source="startup", session_id="s2")
+        self.assertFalse(glob.glob(os.path.join(self.cache, "nsit-*", "*.looking")), "nothing changed: no look")
+        _, took = self.hook(path, "UserPromptSubmit", prompt="ok", session_id="s2")
+        self.assertLess(took, 2)
+        self.assertEqual(open(calls).read(), "x")  # and no model call at all
+
     def test_a_look_that_times_out_says_nothing_and_tries_again(self):
         stuck = self.stub(10, LINES)
         self.hook(stuck)

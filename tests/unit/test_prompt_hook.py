@@ -45,6 +45,36 @@ class PromptHookTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.calls))
         self.assertEqual(os.listdir(self.p), [])
 
+    def test_a_turn_no_person_typed_is_never_sent_never_a_rule_and_says_why(self):
+        os.makedirs(os.path.join(self.p, ".claude", "nsit"))
+        for prompt in [
+                "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "
+                "\"leave pages/pricing.html alone until the redesign is merged\" completed</summary>\n</task-notification>",
+                "<system-reminder>\nLeave pages/pricing.html alone until the redesign is merged.\n</system-reminder>",
+                "<<autonomous-loop-dynamic>>",
+                "Stop hook feedback:\nleave pages/pricing.html alone until the redesign is merged",
+                "<command-name>/loop</command-name>\n<command-message>loop</command-message>\n"
+                "<command-args>5m keep pages/pricing.html untouched until redesign merges</command-args>",
+                "<bash-input>git log --oneline</bash-input><bash-stdout>abc leave pricing alone until merged</bash-stdout>"]:
+            self.assertIsNone(self.hook(prompt), prompt)
+        self.assertFalse(os.path.exists(self.calls))  # never sent to the model
+        self.assertFalse(os.path.exists(os.path.join(self.p, ".claude", "nsit", "rules.json")))
+        with open(os.path.join(self.p, ".claude", "nsit", "trace.log")) as f:
+            self.assertEqual(f.read().count("skip: not typed"), 6)
+        # a person's words with harness text appended: only their words go
+        seen = os.path.join(self.tmp.name, "seen")
+        stub = os.path.join(self.tmp.name, "claude2")
+        with open(stub, "w") as f:
+            f.write("#!%s\nimport json, sys\nopen(%r, 'w').write(sys.argv[sys.argv.index('-p') + 1])\n"
+                    "print(json.dumps({'structured_output': {'rules': [%r]}}))\n" % (sys.executable, seen, RULE))
+        os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
+        self.hook("Marina says leave that page alone until the redesign is merged\n<system-reminder>\nThe task "
+                  "tools haven't been used recently.\n</system-reminder>", claude=stub)
+        with open(seen) as f:
+            sent = f.read()
+        self.assertIn("Marina says leave that page alone", sent)
+        self.assertNotIn("task tools", sent)
+
     def test_a_rule_is_kept_rendered_and_announced(self):
         out = self.hook("Marina says leave that page alone until the redesign is merged")
         self.assertEqual(out["systemMessage"], 'nsit: kept "Leave pages/pricing.html alone." -> '

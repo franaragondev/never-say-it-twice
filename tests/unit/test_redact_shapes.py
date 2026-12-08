@@ -62,6 +62,32 @@ SECRETS = [
     ("the password is Hunter2Xyz9", "Hunter2Xyz9"),
     ("la contraseña es Patata2024x", "Patata2024x"),
     ("password is qwertyuiop12", "qwertyuiop12"),
+    # a password said in prose with no digit (reported: all five came out untouched)
+    ("the staging password is bluebird", "bluebird"),
+    ("use password bluebird for staging", "bluebird"),
+    ("la contraseña de staging es bluebird", "bluebird"),
+    ("the db pass is hunter", "hunter"),
+    ("api key is abcdefghijklmnop", "abcdefghijklmnop"),
+    ("the staging password is bluebird, use it for the smoke test", "bluebird"),
+    ("the password for staging is bluebird", "bluebird"),
+    ("Password: bluebird", "bluebird"),
+    ("pwd = bluebird", "bluebird"),
+    ("the passphrase is correct horse", "correct"),
+    ("la clave es bluebird", "bluebird"),
+    ("usa la contraseña bluebird en staging", "bluebird"),
+    ("le mot de passe est bluebird", "bluebird"),
+    ("le mot de passe de staging est bluebird", "bluebird"),
+    ("a senha é bluebird", "bluebird"),
+    ("a senha do staging é bluebird", "bluebird"),
+    ("the token is abcdefghijklmnopqrst", "abcdefghijklmnopqrst"),
+    ("secret: correcthorsebatterystaple", "correcthorsebatterystaple"),
+    ("el token es abcdefghijklmnop", "abcdefghijklmnop"),
+    # as a model writes it back into a rule
+    ("The smoke test logs in as admin with the staging password bluebird.", "bluebird"),
+    ("Smoke tests use the staging password bluebird.", "bluebird"),
+    ("Use staging password bluebird for smoke tests.", "bluebird"),
+    ("Smoke test credentials: admin / bluebird.", "bluebird"),
+    ("usa la contraseña de staging bluebird para el smoke test", "bluebird"),
 ]
 
 # plain rule text that must come out unchanged
@@ -92,6 +118,24 @@ PLAIN = [
     "The password field is type=password in LoginForm.tsx",  # code after a password name, not a password
     "The password is read from config.auth.password, never logged.",
     "The secret is passed as getSecret() from lib/vault.ts.",
+    # must stay: what is said about a password, not the password
+    "the password is in 1password",
+    "password is required",
+    "The password is stored in the vault, never in the repo.",
+    "The staging password is set in the CI secrets.",
+    "The password is changed every 90 days.",
+    "Ask Sam, the password is on the team wiki.",
+    "la contraseña está en 1password",
+    "la contraseña es la del vault",
+    "design tokens live in theme/",
+    "The token is short-lived.",
+    "The API key is in .env.local, never committed.",
+    "Use a password manager for staging.",
+    "Reset the password from the admin page.",
+    "Use the same password policy as prod.",
+    "Use the password reset flow from the admin page.",
+    "Log in with the staging password manager entry.",
+    "Use the password hashing helper in lib/auth.ts.",
 ]
 
 

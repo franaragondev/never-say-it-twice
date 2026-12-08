@@ -24,6 +24,7 @@ import glob
 import os
 import re
 import shlex
+import subprocess
 import sys
 import unicodedata
 
@@ -408,18 +409,41 @@ def targets(project, tool, tool_input, cwd=None):
     return ([r] if r else []), ""
 
 
-def broken(project, rule, files, command):
+def broken(project, rule, files, command, tool=None, tool_input=None):
     """Why this action breaks the rule, or None."""
+    for name in rule["block"].get("content") or []:
+        what = _uses(project, rule, name, files, command, tool, tool_input or {})
+        if what:
+            return what
     globs = rule["block"]["paths"]
+    if rule["block"].get("fields"):
+        return _changes_field(project, rule, globs, files, command, tool, tool_input or {})
     hit = [f for f in files if matches(f, globs)] if files is not None else touched(project, command, globs)
     if hit:
         named = all(os.path.basename(f).casefold() in command.casefold() for f in hit) if command else True
         return "changes %s%s" % (", ".join(hit), "" if named else
                                  " (the command reaches it in bulk: leave that path out of it)")
     for pattern in rule["block"]["commands"]:
-        if command and runs(pattern, command):
+        if command and (runs(pattern, command) or bare_push(project, pattern, command)):
             return "runs a command matching `%s`" % pattern
     return None
+
+
+def bare_push(project, pattern, command):
+    """A push-to-main rule and a `git push` that names no branch, while main (or master) is checked out."""
+    from nsit import capture
+    if pattern != capture.PUSH_MAIN[1]:
+        return False
+    for text in _texts(command):
+        words = text.split()
+        if words[:2] == ["git", "push"] and len([w for w in words[2:] if not w.startswith("-")]) <= 1:
+            try:
+                branch = subprocess.run(["git", "-C", project, "symbolic-ref", "--short", "HEAD"],
+                                        capture_output=True, text=True, timeout=5).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                return False
+            return branch in ("main", "master")
+    return False
 
 
 INTERPRETERS = {"sh", "bash", "zsh", "python", "python3", "node", "ruby", "perl", "deno", "bun"}
@@ -497,7 +521,10 @@ def deny_message(rule, data, what, project=None):
     from nsit import notify, written
     if rule.get("origin"):
         n = written.number_of(project, rule) if project else None
-        return ("nsit: blocked, this %s. Your %s line%s says: \"%s\" (why: %s; %s on %s). It has been broken %d "
+        first = ("nsit: blocked on purpose by your %s line%s (%s%s). To lift it: change that line, or /nsit:forget %s\n"
+                 % (rule["origin"]["file"], " %d" % n if n else "", rule["id"],
+                    ", written by %s" % rule["by"] if rule.get("by") else "", rule["id"]))
+        return (first + "This %s. Your %s line%s says: \"%s\" (why: %s; %s on %s). It has been broken %d "
                 "time(s) already. Don't work around it: tell the person what you couldn't do and why. Only they "
                 "can lift it: by changing that line in %s, or by typing /nsit:forget %s."
                 % (what, rule["origin"]["file"], " %d" % n if n else "",
@@ -506,10 +533,12 @@ def deny_message(rule, data, what, project=None):
                    rule.get("violations", 0), rule["origin"]["file"],
                    rule["id"]))
     where = notify.place(rule, data)
-    return ("nsit: blocked, this %s. Rule %s: \"%s\" (why: %s; said by %s on %s; until: %s; kept in %s). "
+    first = ('nsit: blocked on purpose by rule %s ("%s", %s). To lift it: /nsit:forget %s\n'
+             % (rule["id"], notify._short(rule["text"], 60), render.source_text(rule), rule["id"]))
+    return (first + "This %s. Rule %s: \"%s\" (why: %s; %s on %s; until: %s; kept in %s). "
             "Don't work around it: tell the person what you couldn't do and why. Only they can lift it: "
             "by typing /nsit:forget %s, or by deleting its line in %s."
-            % (what, rule["id"], rule["text"], rule.get("why") or "-", rule.get("by") or "user", rule.get("date"),
+            % (what, rule["id"], rule["text"], rule.get("why") or "-", render.source_text(rule), rule.get("date"),
                render.until_text(rule), where, rule["id"], where))
 
 
@@ -589,8 +618,10 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
     """Claude may not lift a rule the person set: not by changing our files or our block in CLAUDE.md, not by
     removing or rewording a line of theirs that a rule tracks, not by running our scripts or the forget command."""
     tool_input = tool_input or {}
-    if tool in ("Skill", "SlashCommand") and "nsit:forget" in " ".join(str(v) for v in tool_input.values()):
-        return LIFT % "it runs the forget command"
+    said = " ".join(str(v) for v in tool_input.values())
+    named = [c for c in ("forget", "retire", "replay", "lint") if "nsit:" + c in said]
+    if tool in ("Skill", "SlashCommand") and named:  # the person's: replay costs two sessions, lint yes edits config
+        return LIFT % "it runs the %s command" % named[0]
     if files is None and any(_runs_ours(seg) for seg in _segments(command)):
         return LIFT % "it runs never-say-it-twice itself"
     # reformatting our files lifts nothing; deleting or restoring them (git clean, stash -u, checkout) does
@@ -640,6 +671,132 @@ def _holds(project, f, tracked, block=True):
     return block and bool(_block(text)) or any(line in {l.strip() for l in text.splitlines()} for _, line in tracked)
 
 
+DOCS = re.compile(r"(?i)\.(?:md|mdx|markdown|txt|rst|adoc)$")
+COMMENT = re.compile(r"^\s*(?://|#|\*|/\*|<!--|--)")
+STRING = re.compile(r"""(['"`])(?:\\.|(?!\1).)*\1""")
+INSTALL = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+(?:add|install|i)|(?:python3?\s+-m\s+)?pip3?\s+install|"
+                     r"uv\s+(?:pip\s+install|add)|poetry\s+add)\b")
+
+
+def uses(name, line):
+    """Does this added line of code use `name`: import, require or from it (or a subpath: lodash/fp), or call it
+    (`moment(d)`, `console.log(x)`)? Never in a comment or inside a string; `moment-timezone` is not `moment`."""
+    if COMMENT.match(line):
+        return False
+    n = re.escape(name)
+    if re.search(r"""(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"`]%s(?:/[^'"`]*)?['"`]""" % n, line):
+        return True
+    s = line.strip()
+    if re.match(r"^(?:import|from)\s+%s(?:\.\w+)*(?![\w-])" % n, s) and not re.match(r"^import\s.*\bfrom\s*['\"`]", s):
+        return True  # Python: import lodash / from lodash import chunk
+    code = re.sub(r"\s(?://|#).*$", "", STRING.sub('""', line))
+    return bool(re.search(r"(?<![\w.$-])%s(?:\.\w+)?\s*\(" % n, code))
+
+
+def installs(name, command):
+    """The package install in this command that adds `name` (`pnpm add moment`, `pip install lodash==4`), or None."""
+    for seg in _segments(command or ""):
+        line = " ".join(seg)
+        m = INSTALL.match(line)
+        if not m:
+            continue
+        for w in line[m.end():].split():
+            if w.startswith("-"):
+                continue
+            pkg = re.sub(r"(?<=.)@[^/@]*$", "", w)  # moment@2.30 -> moment; @scope/x stays
+            pkg = re.split(r"[=<>~!\[]", pkg)[0]
+            if pkg.casefold() == name.casefold():
+                return line
+    return None
+
+
+def _uses(project, rule, name, files, command, tool, tool_input):
+    """Why this action uses what a content rule forbids, naming the line it saw, or None."""
+    if files is not None and tool in ("Edit", "Write", "MultiEdit"):
+        scope = rule["where"].get("paths") or []
+        for f in files:
+            if DOCS.search(f) or (scope and not matches(f, scope)):
+                continue
+            old, new = _before_after(project, f, tool, tool_input)
+            count = lambda text: sum(1 for l in text.splitlines() if uses(name, l))
+            if count(new) <= count(old):
+                continue  # only a new use is blocked: one already there, kept or reflowed, is not this edit's
+            before = set(old.splitlines())
+            for l in new.splitlines():
+                if l not in before and uses(name, l):
+                    return "adds `%s` to %s (it uses %s)" % (" ".join(l.split())[:120], f, name)
+    hit = installs(name, command) if command else None
+    return "installs %s (`%s`)" % (name, hit) if hit else None
+
+
+def _sets_field(field, line):
+    """Does this line set that field: `"version": ...`, `version = ...`, `version: ...`?"""
+    return bool(re.search(r"(?:^|[\s\"'{,])%s[\"']?\s*[:=]" % re.escape(field), line))
+
+
+def _field_value(field, line):
+    m = re.search(r"(?:^|[\s\"'{,])%s[\"']?\s*[:=]\s*[\"']?([^\"',\s}]*)" % re.escape(field), line)
+    return m.group(1) if m else None
+
+
+def _kept_value(project, rule, field, f):
+    """The value the rule keeps: the field in that file at the commit their line comes from (the release bot's
+    version, before any hand bump), else as committed now."""
+    commit = (rule.get("origin") or {}).get("commit") or "HEAD"
+    try:
+        text = subprocess.run(["git", "-C", project, "show", "%s:%s" % (commit, f)], capture_output=True, text=True,
+                              timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((v for v in (_field_value(field, l) for l in text.splitlines()) if v is not None), None)
+
+
+def _changes_field(project, rule, globs, files, command, tool, tool_input):
+    """Why this action changes a field a rule keeps, or None: only a changed line holding it counts, and putting
+    the kept value back (a revert of a hand bump) is no change of it."""
+    fields = rule["block"]["fields"]
+    if files is not None:
+        if tool not in ("Edit", "Write", "MultiEdit"):
+            return None
+        for f in (f for f in files if matches(f, globs)):
+            old, new = _before_after(project, f, tool, tool_input)
+            old_lines, new_lines = set(old.splitlines()), set(new.splitlines())
+            for field in fields:
+                gone = [l for l in old_lines - new_lines if _sets_field(field, l)]
+                came = [_field_value(field, l) for l in new_lines - old_lines if _sets_field(field, l)]
+                if not gone and not came:
+                    continue
+                kept = _kept_value(project, rule, field, f)
+                if came and kept is not None and all(v == kept for v in came):
+                    continue  # back to the value it keeps
+                return "changes the `%s` field in %s" % (field, f)
+        return None
+    hit = touched(project, command, globs) if command else []
+    manager = any(os.path.basename(g) == "package.json" for g in globs)
+    for field in fields:  # a command can't be read line by line: one that writes the file and names the field
+        named = command and re.search(r"\b%s\b" % re.escape(field), command)
+        sets = manager and command and re.search(r"\b(?:npm|pnpm|yarn)\s+(?:%s\b|pkg\s+set\s+%s\b)" %
+                                                  (re.escape(field), re.escape(field)), command)
+        if named and hit or sets:
+            return "runs a command that changes the `%s` field (`%s`)" % (field, " ".join(command.split())[:80])
+    return None
+
+
+def _before_after(project, f, tool, tool_input):
+    """(text before, text after) of what this edit replaces: the file on disk for a Write, else each old_string and
+    new_string, joined."""
+    if tool == "Write":
+        try:
+            with open(os.path.join(project, f), encoding="utf-8", errors="replace") as fh:
+                return fh.read(), str(tool_input.get("content") or "")
+        except OSError:
+            return "", str(tool_input.get("content") or "")
+    edits = tool_input.get("edits") if tool == "MultiEdit" else [tool_input]
+    edits = [e for e in edits or [] if isinstance(e, dict)]
+    return ("\n".join(str(e.get("old_string") or "") for e in edits),
+            "\n".join(str(e.get("new_string") or e.get("new_source") or "") for e in edits))
+
+
 def _added(tool, tool_input):
     """The text this edit puts in: lines of the new text that weren't in the old one."""
     if tool == "MultiEdit":
@@ -680,7 +837,7 @@ def check(project, data, tool, tool_input, cwd=None):
     hits = []
     for rule in store.active(data):
         if any(rule.get("block", {}).values()):
-            what = broken(project, rule, files, command)
+            what = broken(project, rule, files, command, tool, tool_input)
             if what:
                 if rule["level"] == "deny" and not rule.get("part"):
                     return "deny", deny_message(rule, data, what, project), [(rule, what)]
@@ -708,8 +865,8 @@ def moments(data, tool, tool_input):
         for pattern in r["where"]["commands"]:
             try:
                 if command and runs(pattern, command):
-                    out.append("Before this command: rule %s says \"%s\" (why: %s; by %s)." % (
-                        r["id"], r["text"], r.get("why") or "-", r.get("by") or "user"))
+                    out.append("Before this command: rule %s says \"%s\" (why: %s; %s)." % (
+                        r["id"], r["text"], r.get("why") or "-", render.who(r)))
                     break
             except re.error:
                 continue
@@ -741,7 +898,7 @@ def at_prompt(data, prompt, ids=None):
     picked = [r for _, _, r in sorted(scored)[:AT_PROMPT]]
     if ids is not None:  # the caller counts them as come up (quiet.py)
         ids += [r["id"] for r in picked]
-    return ['rule %s: "%s" (why: %s; by %s)' % (r["id"], r["text"], r.get("why") or "-", r.get("by") or "user")
+    return ['rule %s: "%s" (why: %s; %s)' % (r["id"], r["text"], r.get("why") or "-", render.who(r))
             for r in picked]
 
 

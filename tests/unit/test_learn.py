@@ -88,6 +88,16 @@ class PartsTest(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
 
+    def test_a_pipe_that_exits_0_counts_only_with_a_clear_error_line(self):
+        # h3-learn-php-harness: `| head` hid the exit 2; a clear error line says it failed, vague words never do
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        cmd = '(php tests/SlugTest.php 2>&1 | head -100); echo "exit: $?"'
+        transcript(t, [(cmd, True, "Error: SlugTest.php can't run on its own.\nRun the suite with: php tools/harness.php "
+                                   "tests\nexit: 0"),
+                       (cmd, True, "SlugTest.php: this file can't run on its own.\nexit: 0")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([ok for _, ok, _ in seq], [None, True])
+
     def test_a_pipe_is_read_from_its_output_and_pipestatus_not_its_last_exit_code(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
         docker = ('docker: Error response from daemon: failed to resolve reference "registry.example.invalid/ci:3": '
@@ -235,10 +245,56 @@ class PartsTest(unittest.TestCase):
             self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "x"), ("pnpm test", True, "")],
                                                                  "s2")), [])
 
+    def test_an_empty_answer_for_a_real_failure_and_fix_is_asked_once_more(self):
+        # long-project s01: `sh tools/runtests.sh` 401, `python3 -m unittest ...` ran fine in the same call; haiku
+        # answered {"lessons": []} 1 replay in 6, and the lesson was lost
+        answers = iter([[], [LESSON]])
+        with mock.patch.object(learn.capture, "ask_model", side_effect=lambda *a, **k: next(answers)) as ask:
+            rules = learn.look(self.tmp.name, self.turn([("npm test", False, "Exit code 1\nerr"), ("pnpm test", True, "")]))
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn("this project", ask.call_args_list[1][0][0])  # the second ask says why it is asked again
+        self.assertEqual([r["text"] for r in rules], ["Use `pnpm test`, not `npm test` (`npm test` fails here: err)."])
+
+    def test_a_runner_whose_tests_failed_still_ran_so_it_is_a_fix_candidate(self):
+        # learn-failure s1: ./run-tests.sh can't pull its docker image; `python3 -m unittest discover ...` then ran
+        # the tests (one failed: a bug in the code), so its call looked failed and it was never a candidate
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        transcript(t, [("./run-tests.sh 2>&1 | tail -80", True, "docker: Error response from daemon: failed to resolve"),
+                       ("python3 -m unittest discover -s tests -t . -q 2>&1 | tail -40", True,
+                        "FAIL: test_discount (tests.test_report.LineTotal)\nAssertionError: 0.49 != 0.5\nFAILED (failures=1)"),
+                       ("./bad-script.sh", False, "Exit code 127\nnot found")])
+        seq, _ = learn.calls(t)
+        self.assertIn("python3 -m unittest discover -s tests -t . -q", learn.pairs(seq)[0][2])
+        self.assertNotIn("./bad-script.sh", learn.pairs(seq)[0][2])  # what plainly failed is never a fix
+
+    def test_a_lesson_answer_that_keeps_nothing_says_why_in_the_trace(self):
+        from nsit import trace
+        for answer, note in (([], "drop: lesson answer empty"),
+                             ([dict(LESSON, fix="yarn test")], "drop: no lesson held up")):
+            del trace._notes[:]
+            with mock.patch.object(learn.capture, "ask_model", return_value=answer):
+                self.assertEqual(learn.look(self.tmp.name, self.turn([("npm test", False, "Exit code 1\nerr"),
+                                                                      ("pnpm test", True, "")], note[-5:])), [])
+            self.assertIn(note, trace._notes)
+
     def turn(self, calls, session="s1"):
         t = os.path.join(self.tmp.name, "t-%s.jsonl" % session)
         transcript(t, calls)
         return {"session_id": session, "transcript_path": t}
+
+    def test_a_lesson_needs_no_block_pattern_it_reminds(self):
+        # h2-env-var (holdout 2, 0/3): `APP_ENV=test make test` fixed `make test`, but no pattern catches `make test`
+        # and spares the fix (the hook reads past env assignments), so the lesson was dropped
+        env = {"case": 1, "fix": "APP_ENV=test make test", "failed_pattern": "^\\s*make test(\\s|$)",
+               "text": "Run the suite with `APP_ENV=test make test`; bare `make test` is refused.",
+               "why": "tests/run.sh refuses to run unless APP_ENV is 'test', otherwise it writes to the dev data dir"}
+        found = [("make test", "error: refusing to run: APP_ENV must be 'test' (got '')", ["APP_ENV=test make test"],
+                  ["tests/run.sh"])]
+        rules, vague = learn._lessons([env], found, "s1")
+        self.assertEqual(vague, [])
+        self.assertEqual([(r["text"], r["block"], r["level"]) for r in rules],
+                         [("Use `APP_ENV=test make test`, not `make test` (`make test` fails here: error: refusing to "
+                           "run: APP_ENV must be 'test' (got '')).", {}, "advise")])
 
     def test_a_call_our_own_hook_refused_is_not_a_failure(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
@@ -301,6 +357,59 @@ class PartsTest(unittest.TestCase):
         self.assertIsNone(learn.lesson_rule(dict(raw, fix="python3 -m pytest"), "./run-tests.sh", "e",
                                             [unittest_ + " && python3 report.py data/sales.csv"]))
 
+    def test_a_real_why_is_kept_even_when_the_models_own_text_said_it_too(self):
+        # long-project s01: the model's text (which code never keeps) carried the reason, so the why "restated" it,
+        # the lesson was refused, and the ask-once-more check, narrower, never asked: nothing learned, no word
+        raw = {"case": 1, "fix": "python3 -m unittest discover -s tests -t .",
+               "text": "Run tests with `python3 -m unittest discover -s tests -t .` (runtests.sh token revoked).",
+               "why": "tools/runtests.sh gets 401 Unauthorized because its token is revoked, so no tests run; the "
+                      "unittest command runs them.",
+               "failed_pattern": "sh\\s+tools/runtests\\.sh", "replaces_line": 0}
+        found = [("sh tools/runtests.sh", "runtests: 401 Unauthorized (token [redacted] revoked)",
+                  ["python3 -m unittest discover -s tests -t ."], [])]
+        r = learn.lesson_rule(raw, *found[0])
+        self.assertIsNotNone(r)
+        self.assertIn("token is revoked", r["why"])
+        rules, vague = learn._lessons([raw], found, "s1")
+        self.assertEqual((len(rules), vague), (1, []))
+
+    def test_a_why_that_only_restates_the_kept_text_is_asked_again_not_dropped_silently(self):
+        raw = dict(LESSON, why="use pnpm test, not npm test")
+        rules, vague = learn._lessons([dict(raw, case=1)], [("npm test", "e", ["pnpm test"], [])], "s1")
+        self.assertEqual((rules, vague), ([], [1]))
+
+    def test_where_a_fix_sends_its_output_never_makes_it_a_one_off(self):
+        # ho-failure-flag (holdout, 1/3): the fix was refused as a temp path for its `> /tmp/...` alone
+        raw = dict(LESSON, failed_pattern="^python3 tool.py convert", text="Pass --config local.toml.",
+                   why="tool.py reads config.toml by default, and that file only exists on the build server")
+        for typed in ("python3 tool.py --config local.toml convert data/sales.csv > /tmp/sales_out.json",
+                      "python3 tool.py --config local.toml convert data/sales.csv 2>/tmp/err.log",
+                      "python3 tool.py --config local.toml convert data/sales.csv | tee /tmp/out.json",
+                      "python3 tool.py --config local.toml convert data/sales.csv >> /tmp/x 2>&1"):
+            r = learn.lesson_rule(dict(raw, fix=typed), "python3 tool.py convert data/sales.csv",
+                                  "config.toml not found", [typed])
+            self.assertIsNotNone(r, typed)
+            self.assertNotIn("/tmp", r["text"] + r["learned"], typed)
+            self.assertIn("`python3 tool.py --config local.toml convert data/sales.csv`", r["text"], typed)
+
+    def test_a_one_off_run_is_no_lesson_and_a_why_never_cites_the_prompts_case_numbers(self):
+        raw = dict(LESSON, fix="python3 -m tidewatch data/sample.csv /tmp/tw-check/summary.csv",
+                   failed_pattern="^python3 -I", text="Use the module run, not -I.",
+                   why="-I drops the current directory from sys.path, so the package is not found")
+        self.assertIsNone(learn.lesson_rule(raw, "python3 -I -m tidewatch x.csv", "No module named tidewatch",
+                                            ["python3 -m tidewatch data/sample.csv /tmp/tw-check/summary.csv"]))
+        cases = dict(LESSON, why="pnpm is what cases 2 and 3 used; the npm lockfile is gone")
+        self.assertIsNone(learn.lesson_rule(cases, "npm test", "e", ["pnpm test"]))
+        self.assertEqual(learn._lessons([dict(cases, case=1)], [("npm test", "e", ["pnpm test"], [])], "s1")[1], [1])
+
+    def test_a_failure_that_became_a_lesson_is_no_longer_counted(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        seq = [("npm test", False, "Exit code 1\nnpm error Missing script"), ("pnpm test", True, "ok")]
+        learn.keeps_failing(self.tmp.name, seq[:1], "s1")
+        learn.forget_failures(self.tmp.name, ["npm test"])
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertEqual(json.load(f), {})
+
     def test_the_fix_must_be_a_candidate_and_the_pattern_must_catch_the_failure_and_spare_it(self):
         r = learn.lesson_rule(LESSON, "npm test", "exit 1: err", ["ls", "pnpm test"])
         self.assertEqual(r["block"], {"commands": ["^npm test"]})
@@ -325,6 +434,42 @@ class PartsTest(unittest.TestCase):
         r = learn.instruction(*due[0])
         self.assertEqual(r["text"], "`npm run e2e` keeps failing here: find out why before running it again.")
         self.assertEqual(r["learned"], "`npm run e2e` failed: exit 1: Error: no browser")
+
+    def test_a_failure_in_a_chain_is_counted_under_the_part_that_failed(self):
+        # holdout ho-go: failures.json kept "cat go.mod" with the error "go: command not found"
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        for cmd, out in (("cat go.mod && go build ./...", "Exit code 127\nzsh: command not found: go"),
+                         ("cd svc && ls && go test ./...", "Exit code 127\nzsh: command not found: go"),
+                         ("npm ci; sh tools/runtests.sh", "Exit code 1\nruntests: 401 Unauthorized")):
+            learn.keeps_failing(self.tmp.name, [(cmd, False, out)], "s1")
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertEqual(sorted(json.load(f)), ["go build ./...", "go test ./...", "sh tools/runtests.sh"])
+        learn.forget_failures(self.tmp.name, ["go build ./..."])  # what a lesson names: the same part
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            self.assertNotIn("go build ./...", json.load(f))
+
+    def test_the_record_of_a_failure_its_lesson_names_is_dropped_whatever_shell_was_around_it(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        for cmd in ('sh tools/runtests.sh; echo "exit=$?"', "sh tools/runtests.sh 2>&1 | tail -5",
+                    "cd %s && sh tools/runtests.sh && echo ok" % self.tmp.name, "CI=1 sh tools/runtests.sh || true"):
+            learn.keeps_failing(self.tmp.name, [(cmd, False, "exit 1: 401 Unauthorized")], "s1", "2026-12-07")
+            with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+                self.assertEqual(list(json.load(f)), ["sh tools/runtests.sh"], cmd)
+            learn.forget_failures(self.tmp.name, ["sh tools/runtests.sh"])  # its lesson was written
+            with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+                self.assertEqual(json.load(f), {}, cmd)
+        self.assertEqual(learn.signature("cat tidewatch/parse.py && python3 -m tidewatch x.csv"), "cat tidewatch/parse.py")
+
+    def test_a_record_waiting_for_its_fix_says_why_source_and_where(self):
+        os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))
+        learn.keeps_failing(self.tmp.name, [("make docs --all", False, "Exit code 2\nError: no sphinx")], "a55bfa0c",
+                            "2026-12-07")
+        with open(os.path.join(self.tmp.name, ".claude", "nsit", "failures.json")) as f:
+            rec = json.load(f)["make docs --all"]
+        self.assertEqual(rec["why"], "kept until a fix for it is seen; then a lesson replaces it (failed 1×, no fix yet)")
+        self.assertEqual(rec["source"], "the failed `make docs --all`, session a55bfa0c, 2026-12-07")
+        self.assertEqual(rec["where"], "`make docs --all` in this repo")
+        self.assertEqual(rec["error"], "exit 2: Error: no sphinx")
 
     def test_a_success_resets_the_count(self):
         os.makedirs(os.path.join(self.tmp.name, ".claude", "nsit"))

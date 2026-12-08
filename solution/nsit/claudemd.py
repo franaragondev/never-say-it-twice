@@ -53,15 +53,32 @@ must should shall can could may might will would use uses using used run runs ru
 when before after while until please keep don t s new old one way""".split())
 
 
+FENCED = ("work-log",)  # a block a kit or tool owns ("<!-- DO NOT EDIT -->"): its lines are nobody's rules
+TAG = re.compile(r"^\s*</?[A-Za-z][\w-]*\s*/?>\s*$")
+
+
 def _outside(lines):
-    """Indexes of the lines outside our managed block."""
-    inside = False
+    """Indexes of the lines that are the person's text: outside our managed block, outside HTML comments (one line or
+    several) and a kit's <work-log> block, and not a bare tag line."""
+    inside, comment, fenced = False, False, None
     for i, l in enumerate(lines):
-        if l.strip() == START:
+        t = l.strip()
+        if t == START:
             inside = True
-        elif l.strip() == END and inside:
+        elif t == END and inside:
             inside = False
-        elif not inside:
+        elif inside:
+            continue
+        elif fenced:
+            if re.match(r"^</%s>$" % re.escape(fenced), t):
+                fenced = None
+        elif comment:
+            comment = "-->" not in t
+        elif re.match(r"^<(%s)>" % "|".join(FENCED), t):
+            fenced = re.match(r"^<([\w-]+)>", t).group(1)
+        elif t.startswith("<!--"):
+            comment = "-->" not in t[4:]
+        elif not TAG.match(t):
             yield i
 
 
@@ -164,6 +181,22 @@ def _locate(lines, number, seen):
     return hits[0] if len(hits) == 1 else None
 
 
+def _who(project, rule, reason):
+    """Who changed a line of theirs, and how: the rule's own source ("said by Ana", "learned from a failure"), or for
+    a path gone in git, the commit and its author ("nsit, from git: 1a2b3c4 by Dana")."""
+    if rule is not None:
+        if rule.get("source") == "failure":
+            from nsit import render
+            return render.lesson_source(rule)
+        return "said by %s" % (rule.get("by") or "user")
+    m = re.search(r"\bin ([0-9a-f]{7,40}) \(", reason or "")
+    if not m:
+        return "nsit, from your uncommitted changes" if "uncommitted" in (reason or "") else "nsit"
+    from nsit import capture
+    author = capture._run(["git", "show", "-s", "--format=%an", m.group(1)], project).strip()
+    return "nsit, from git: %s%s" % (m.group(1), " by %s" % author if author else "")
+
+
 def _change(project, data, number, seen, reason, rule, rel, date, now=None):
     path, text = _read(project, rel)
     if text is None or not (seen or "").strip():
@@ -179,7 +212,7 @@ def _change(project, data, number, seen, reason, rule, rel, date, now=None):
         lines[i] = now
     fsutil.write_atomic(path, "\n".join(lines))
     record = {"file": rel, "line": old.strip(), "date": date or store.today(), "reason": reason,
-              "replaced_by": rule["id"] if rule else ""}
+              "replaced_by": rule["id"] if rule else "", "by": _who(project, rule, reason)}
     if now is not None and rule is None:  # a path renamed in it; a rule in its place says so itself
         record["now"] = now.strip()
     data.setdefault("retired_lines", []).append(redact.scrub_tree(record, project))

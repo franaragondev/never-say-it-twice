@@ -23,7 +23,7 @@ import os
 import re
 import tempfile
 
-from nsit import block, capture, claudemd, fsutil, redact, store, untrusted
+from nsit import block, capture, claudemd, fsutil, redact, store, trace, untrusted
 
 WINDOW = 5            # calls after a failure that may hold its fix
 KEEPS_FAILING = 3     # failures without a fix before it becomes an instruction
@@ -228,9 +228,22 @@ def pipestatus(cmd, body):
 
 
 def signature(command):
-    """What makes two failures "the same command": its first three words, without env assignments."""
-    words = [w for w in command.split() if not re.match(r"^\w+=", w)]
+    """What makes two failures "the same command": the first three words of its first real part (a leading `cd X &&`,
+    what follows `;`, `&&`, `||` or `|`, env assignments and redirections left out), so a record and its lesson agree."""
+    parts = [p for p in re.split(r"\s*(?:&&|\|\||;|\|)\s*", command or "") if p.strip()]
+    parts = [p for p in parts if not re.match(r"^\s*cd(?:\s|$)", p)] or parts
+    words = [w for w in (parts[0] if parts else "").split() if not re.match(r"^(?:\w+=|\d*[<>])", w)]
     return " ".join(words[:3])
+
+
+def _described(sig, c):
+    """A record that waits for its fix says why it is kept, where it came from and where it applies, like any entry."""
+    sessions = c.get("sessions") or []
+    return dict({"why": "kept until a fix for it is seen; then a lesson replaces it (failed %d×, no fix yet)" % c["n"],
+                 "source": "the failed `%s`, session%s %s, %s" % (sig, "s" if len(sessions) > 1 else "",
+                                                                 ", ".join(sessions), c.get("date") or store.today()),
+                 "where": "`%s` in this repo" % sig},
+                **{k: v for k, v in c.items() if k not in ("why", "source", "where")})
 
 
 def named(output, project=None):
@@ -275,13 +288,16 @@ def safe_command(command, project=None):
     return redact.scrub(c, project)
 
 
+CUT = re.compile(r"(?<!/)\.\.\.")  # a command shown cut off; Go's `./...` is a path, not a cut
+
+
 def command_parts(command):
     """The parts of a call that do something, each as a person would type it: no `| tail`, `| head`, `2>&1`,
     subshell parentheses, and none of the parts that only read (`cd x`, `cat y`, `echo ----`):
     `cat a && (./run.sh 2>&1 | tail); ./b` -> [`./run.sh`, `./b`]. None when it can't be shown whole (cut off,
     several lines, a part too long)."""
     c = safe_command(command or "")
-    if "…" in c or "..." in c or "\n" in c.strip():
+    if "…" in c or CUT.search(c) or "\n" in c.strip():
         return None
     for pattern in NOISE:
         c = re.sub(pattern, " ", c)
@@ -330,7 +346,7 @@ def segments(command):
         if "$(" not in p:
             p = re.sub(r"(^|[\s;&|])\(\s*|\s*\)(?=$|[\s;&|])", r"\1 ", p)
         p = " ".join(p.split())
-        if p and len(p) <= 100 and "..." not in p and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
+        if p and len(p) <= 100 and not CUT.search(p) and p.count("'") % 2 == 0 and p.count('"') % 2 == 0 \
                 and not read_only(p) and p not in found:
             found.append(p)
     return found
@@ -348,6 +364,13 @@ def culprit(parts, output):
         words = {os.path.splitext(os.path.basename(x))[0].lower() for x in names}
         return sum(1 for w in words if len(w) >= 4 and re.search(r"\b%s\b" % re.escape(w), errors))
     return max(parts, key=lambda p: (named_in_error(p), -parts.index(p)))
+
+
+def says_nothing(why, text, model_text=""):
+    """A lesson's why that only repeats the rule, "use X, not Y" (the error may be the why). Checked against the text
+    code keeps and the model's own wording of the rule, less what it put in brackets: "(runtests.sh token revoked)"
+    is a reason the why may well repeat, and that wording is thrown away anyway."""
+    return restates(why, "%s %s" % (text.split(" (`")[0], re.sub(r"\([^)]*\)", " ", str(model_text or ""))))
 
 
 def restates(why, text):
@@ -372,7 +395,7 @@ def pairs(seq, project=None):
         # pattern catches the failing part and spares the fix)
         worked = [p for p in parts if p != mine and not read_only(p)]
         for c, good, _ in seq[i + 1:i + 1 + WINDOW]:
-            if not good:
+            if good is False:  # plainly failed; an unclear one (a runner whose tests failed) still ran: a candidate
                 continue
             c = redact.scrub(c, project)
             whole = clean_command(c)  # the call as typed, then each of its parts: one ran fine if the call did
@@ -392,25 +415,43 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     command and the lesson talks about what the line does (as for a remark); the line goes to history."""
     if not isinstance(raw, dict):
         return None
-    fix = safe_command(" ".join(str(raw.get("fix") or "").split()))
+    fix = bare(safe_command(" ".join(str(raw.get("fix") or "").split())))
     pattern = str(raw.get("failed_pattern") or "")
     if not fix:
         return None
     # Code writes the text, always the same shape: it reads right at every level, a deny on Y included.
     text = lesson_text(fix, failed, error)
-    ran = fix in worked or any(fix in segments(w) for w in worked)  # `a && b` worked: so did a
+    ran = any(fix == bare(w) or fix in map(bare, segments(w)) for w in worked)  # `a && b` worked: so did a
     if not ran and not any(fix == n or fix in n or n in fix for n in names):
         return None
     from nsit import block  # the same matching the hook uses: a pattern it can't hit is no block
     ok = bool(pattern) and block.runs(pattern, failed) and not block.runs(pattern, fix)
     why = " ".join(str(raw.get("why") or "").split())
-    if restates(why, "%s %s" % (raw.get("text") or "", text.split(" (`")[0])):  # the error may be the why
+    if ELSEWHERE.search(fix):
+        return None  # a one-off run on a temp or home path is no way the project works
+    if CASES.search(why):
+        return None  # "cases 2 and 3": our prompt's numbering, no reader sees it; asked once more
+    if says_nothing(why, text, raw.get("text")):
         return None  # "use X, not Y" is no reason: look() asks once more
     return {"text": text, "session": session, "source": "failure", "by": "learned from a failure",
             "why": why,  # short: it is loaded every session; what happened goes to RULES.md
             "learned": "`%s` failed, %s; `%s` %s" % (failed, error, fix, "worked" if ran else "named in the error"),
             "block": {"commands": [pattern]} if ok else {}, "level": "advise",
             **_replaced(raw, failed, text, (seen or {}))}
+
+
+OUTPUT_TO = re.compile(r"\s*(?<!\S)(?:\d*>>?|&>>?)(?!&)\s*[^\s;&|]+|\s*\|\s*tee\b(?:\s+-a)?\s+[^\s;&|]+|"
+                       r"\s*(?<!\S)\d*>&\d")  # a redirect starts a word: never the > of <secret>
+
+
+def bare(command):
+    """The command without where its output goes: `x > /tmp/out.json`, `x 2>/tmp/e`, `x | tee /tmp/o` -> `x`.
+    Where output goes says nothing about how the project works, and a temp path there makes no fix a one-off."""
+    return " ".join(OUTPUT_TO.sub(" ", command or "").split())
+
+
+ELSEWHERE = re.compile(r"(?:^|[\s=\"'])(?:/tmp/|/var/|/private/|~/|/Users/|/home/|\$\{?TMPDIR)")
+CASES = re.compile(r"(?i)\bcases? \d")
 
 
 def lesson_text(fix, failed, error):
@@ -444,7 +485,9 @@ def keeps_failing(project, seq, session, date=None):
     counts = _load(path, {})
     due = []
     for cmd, ok, output in seq:
-        sig = redact.scrub(signature(cmd), project)
+        parts = command_parts(cmd) if ok is False else None
+        # a failure is counted under the part that failed, as learn pairs it: `cat go.mod && go build` -> go build
+        sig = redact.scrub(signature(culprit(parts, output) if parts else cmd), project)
         if not sig:
             continue
         if ok:
@@ -452,7 +495,7 @@ def keeps_failing(project, seq, session, date=None):
             continue
         if ok is None:
             continue  # only looked like a failure: the model may learn from it, the count doesn't
-        c = counts.setdefault(sig, {"n": 0, "sessions": [], "error": ""})
+        c = counts.setdefault(sig, {"n": 0, "sessions": [], "error": "", "date": date or store.today()})
         c["n"] += 1
         c["error"] = summary(output, project, cmd)
         if session not in c["sessions"]:
@@ -461,7 +504,7 @@ def keeps_failing(project, seq, session, date=None):
             c["kept"] = date or store.today()
             due.append((sig, c["error"], c["n"], len(c["sessions"])))
     fsutil.ignore(folder, FAILURES)
-    _save(path, counts)
+    _save(path, {k: _described(k, v) for k, v in counts.items() if isinstance(v, dict) and "n" in v})
     return due
 
 
@@ -489,9 +532,11 @@ def _lessons(answer, found, session, seen=None):
             continue
         f, e, w, n = found[case - 1]
         r = lesson_rule(raw, f, e, w, n, session=session, seen=seen)
-        if r is None and restates(raw.get("why"), raw.get("text")):
+        fix = safe_command(" ".join(str(raw.get("fix") or "").split()))
+        if r is None and ((fix and says_nothing(raw.get("why"), lesson_text(fix, f, e), raw.get("text"))) or
+                          CASES.search(str(raw.get("why") or ""))):
             vague.append(case)
-        elif r and r["block"] and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n),
+        elif r and not untrusted.ungrounded(r["text"], " ".join([f, e] + w + n),  # a lesson reminds: no block needed
                                                             extra=r.get("replaces_text", "")):
             rules.append(r)
     return rules, vague
@@ -515,6 +560,13 @@ def look(project, hook):
             % (f, e, " | ".join(w) or "-", " | ".join(n) or "-"))) for i, (f, e, w, n) in enumerate(found))
         text += "\n\nThe person's CLAUDE.md lines:\n" + untrusted.fence("claudemd", shown)
         answer = capture.ask_model(text, project, SYSTEM, SCHEMA, "lessons") or []
+        tried = [i + 1 for i, (_, _, w, _) in enumerate(found) if w]
+        if not answer and tried:  # a failure with a command that did the job after it: asked once more, never lost
+            answer = capture.ask_model(
+                text + "\n\nYou returned no lesson, but in case(s) %s a command failed and another one ran fine "
+                "right after it. If that one is how this project really does the job here, return its lesson; return "
+                "[] only if it did something unrelated." % ", ".join(map(str, tried)),
+                project, SYSTEM, SCHEMA, "lessons") or []
         kept, vague = _lessons(answer, found, session, seen)
         if vague:  # once more, for the lessons whose why only restated the rule
             again = capture.ask_model(text + "\n\nFor case(s) %s your why only restated the rule. Say why the failing "
@@ -522,9 +574,24 @@ def look(project, hook):
                                       project, SYSTEM, SCHEMA, "lessons") or []
             kept += _lessons([a for a in again if isinstance(a, dict) and a.get("case") in vague], found, session,
                              seen)[0]
+        if not kept:  # an answer that keeps nothing says why, as capture does
+            trace.note("drop: lesson answer empty" if not answer else "drop: no lesson held up")
         rules += kept
     fixed = {signature(f) for f, _, _, _ in found}
     for sig, error, n, sessions in keeps_failing(project, seq, session):
         if sig not in fixed:
             rules.append(instruction(sig, error, n, sessions, session))
+    learned = [m.group(1) for m in (re.match(r"`([^`]+)` failed", r.get("learned") or "") for r in rules) if m]
+    forget_failures(project, learned)  # a lesson now says how it works: its count would only tell it again
     return rules
+
+
+def forget_failures(project, commands):
+    """Drop the failure counts of these commands (a lesson was kept for them)."""
+    path = os.path.join(project, ".claude", "nsit", FAILURES)
+    counts = _load(path, None)
+    if not commands or not isinstance(counts, dict):
+        return
+    sigs = {redact.scrub(signature(c), project) for c in commands}
+    if sigs & set(counts):
+        _save(path, {k: v for k, v in counts.items() if k not in sigs})

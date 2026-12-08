@@ -1,0 +1,87 @@
+# interactive.exp: one interactive Claude Code session, driven like a person at the keyboard.
+#   expect interactive.exp <claude and its options...>
+# Reads from the environment:
+#   IX_PROMPT  file with what the person types (one message)
+#   IX_LOG     where the raw screen goes
+#   IX_HOOKS   the plugin's debug log: one line per hook as it starts ("... Stop" when a turn ends)
+#   IX_EVENTS  where it notes what happened: trust, each permission prompt and what it answered, timing
+# It trusts the (throwaway) folder, waits for the input box, types the message, answers every permission prompt
+# "Yes" like a person who accepts, waits until the turn is done (a Stop hook ran, then the screen and the hooks have
+# been quiet for 6 s), then types /exit.
+
+set prompt_file $env(IX_PROMPT)
+set hooks $env(IX_HOOKS)
+set events [open $env(IX_EVENTS) a]
+set f [open $prompt_file]; set message [string trimright [read $f] "\n"]; close $f
+proc note {what} { global events start; puts $events "[expr {[clock seconds] - $start}]s $what"; flush $events }
+proc stops {} {
+  global hooks
+  if {![file exists $hooks]} { return 0 }
+  set f [open $hooks]; set n [regexp -all -line {^\S+ Stop$} [read $f]]; close $f
+  return $n
+}
+proc hooksize {} { global hooks; if {[file exists $hooks]} { return [file size $hooks] }; return 0 }
+# words on the screen are split by cursor moves (ESC [ n C forward, ESC [ n G to a column) as often as by spaces
+set SP {(?:\s|\x1b\[[0-9;]*[CG])+}
+
+set start [clock seconds]
+set stty_init "rows 60 cols 200"
+log_file -noappend $env(IX_LOG)
+spawn {*}$argv
+set base [stops]
+
+# 1. Start-up: trust the folder (the dialog defaults to "No, exit"), then let the input box come up.
+set trusted 0
+set timeout 2
+set until [expr {[clock seconds] + 12}]
+while {[clock seconds] < $until} {
+  expect {
+    -re "trust" { if {!$trusted} { set trusted 1; note "trust dialog: chose Yes"; sleep 1; send "\033\[B"; sleep 0.5; send "\r" } }
+    eof { note "claude exited during start-up"; exit 1 }
+    timeout {}
+  }
+}
+note "typing the message"
+send -- $message
+sleep 1
+send "\r"
+
+# 2. The turn: answer prompts, wait for the end.
+set timeout 2
+set deadline [expr {[clock seconds] + 480}]
+set quiet 0
+set lastsize [hooksize]
+set asked 0
+while {[clock seconds] < $deadline} {
+  expect {
+    -re "Do${SP}you${SP}want(.{0,160})" {
+      incr asked
+      regsub -all {\x1b\[[0-9;?]*[ -/]*[@-~]} $expect_out(1,string) " " what
+      note "permission prompt $asked: Do you want[string range [regsub -all {\s+} $what " "] 0 120] -> Yes"
+      sleep 1; send "\r"; set quiet 0; continue
+    }
+    -re "Esc${SP}to${SP}cancel" {
+      regsub -all {\x1b\[[0-9;?]*[ -/]*[@-~]} $expect_out(buffer) " " what
+      if {[regexp {1\.\s*Yes} $what]} {
+        note "permission prompt (redrawn) -> Yes"
+      } else {
+        note "UNKNOWN dialog -> Enter: [string range [regsub -all {\s+} $what " "] end-200 end]"
+      }
+      sleep 1; send "\r"; set quiet 0; continue
+    }
+    eof { note "claude exited by itself"; break }
+    timeout {}
+  }
+  set size [hooksize]
+  if {[stops] > $base && $size == $lastsize} { incr quiet } else { set quiet 0 }
+  set lastsize $size
+  if {$quiet >= 3} { note "turn done ($asked permission prompts)"; break }
+}
+if {[clock seconds] >= $deadline} { note "TIMEOUT: the turn never ended" }
+
+# 3. Leave.
+send "/exit"; sleep 0.5; send "\r"
+set timeout 20
+expect { eof {} timeout { note "/exit did not end it: Ctrl-C"; send "\x03"; sleep 1; send "\x03"; expect { eof {} timeout { note "still running: closed" } } } }
+note "end"
+close $events

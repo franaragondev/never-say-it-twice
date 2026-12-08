@@ -59,18 +59,37 @@ def until_shown(rule):
     return _flat(u.get("text"))[:80]
 
 
-def source_text(rule):
-    """How it was learned, in words."""
+def source_text(rule, short=False):
+    """How it was learned, in words. short: for a loaded line (a lesson's command and session are in RULES.md)."""
     by = _flat(rule.get("by")) or "the person"
     kind = rule.get("source")
     if kind == "failure":
-        return "from a failure"
+        return "learned by nsit from a failure" if short else lesson_source(rule)
     if kind == "hand":
         return "hand edit by %s" % by
     if kind == "claude-md":
         commit = (rule.get("origin") or {}).get("commit")
-        return "from CLAUDE.md, written by %s%s" % (by, " in %s" % commit if commit else "")
-    return "said by %s" % by
+        return "written in CLAUDE.md by %s%s" % (by, " in %s" % commit if commit else "")
+    decided = _flat(rule.get("decided_by"))
+    # a pasted message (Slack, email, review): the person only passed it on; its sender is who asked
+    verb = "relayed" if rule.get("relayed") and decided else "said"
+    return "%s by %s%s" % (verb, by, ", decided by %s" % decided if decided and decided != by else "")
+
+
+def who(rule):
+    """Who a reminder names: "by Dev", or with the one who decided ("relayed by Dev, decided by Sam Okafor")."""
+    by = _flat(rule.get("by")) or "user"
+    decided = _flat(rule.get("decided_by"))
+    if decided and decided != by:
+        return "%s by %s, decided by %s" % ("relayed" if rule.get("relayed") else "said", by, decided)
+    return "by %s" % by
+
+
+def lesson_source(rule):
+    """Who learned a lesson and from what: "learned by nsit from the failed `npm test`, session 1a2b3c4d"."""
+    m = re.match(r"`([^`]+)` failed", rule.get("learned") or "")
+    return "learned by nsit from %s%s" % ("the failed `%s`" % m.group(1) if m else "a failure",
+                                          ", session %s" % rule["session"] if rule.get("session") else "")
 
 
 def enforced_text(rule):
@@ -106,13 +125,11 @@ def why_text(rule):
 
 
 def line(rule, cut=True):
-    """The rule with its provenance inline, about LIMIT characters: why, how it was learned and when, where (unless
-    the whole project), until (unless it never ends), what enforcement did, and its id (for /nsit:forget, and to
+    """The rule with its provenance inline, about LIMIT characters: why, how it was learned and when, where ("whole
+    project" said too), until (unless it never ends), what enforcement did, and its id (for /nsit:forget, and to
     match a hand-edited line back). The session and what a failure showed live in RULES.md."""
-    parts = ["source: %s, %s" % (source_text(rule), rule["date"])]
-    where = _flat(where_text(rule))
-    if where != "whole project":
-        parts.append("where: %s" % where)
+    parts = ["source: %s, %s" % (source_text(rule, short=cut), rule["date"])]
+    parts.append("where: %s" % _flat(where_text(rule)))  # "whole project" said, never left out
     if until_shown(rule):
         parts.append("until: %s" % until_shown(rule))
     if enforced_text(rule):
@@ -123,13 +140,19 @@ def line(rule, cut=True):
     return head + (short_why(rule, LIMIT - len(head) - len(tail)) if cut else why) + tail
 
 
-def detail(rule):
-    """Everything about a rule, for RULES.md (never loaded): the full why, session, what a failure showed."""
+def detail(rule, whole=False):
+    """Everything about a rule, for RULES.md (never loaded): the full why, session, what a failure showed.
+    whole: the why is already shown in full beside it (history), so it isn't said twice."""
     out = ["session %s" % (rule["session"] or "n/a")]
-    if short_why(rule) != (why_text(rule)):
+    if not whole and short_why(rule) != (why_text(rule)):
         out.insert(0, "why in full: %s" % _flat(rule["why"]))
     if rule.get("learned"):
         out.append("learned: %s" % _flat(rule["learned"]))
+    for b in rule.get("backed") or []:  # /nsit:lint: the project's linter checks it too
+        out.append("backed by %s (%s), accepted by %s, %s" % (b.get("file"), b.get("what"), _flat(b.get("by")),
+                                                             b.get("date") or "?"))
+    for x in rule.get("replays") or []:  # /nsit:replay: did it change what Claude did?
+        out.append("%s, %s" % (_flat(x.get("what")), x.get("date") or "?"))
     for c in rule.get("confirmed") or []:  # said again: their line stays, what they added is kept here
         out.append("confirmed by %s, %s%s" % (_flat(c.get("by")), c.get("date") or "?",
                                               ": %s" % _flat(c["why"]) if c.get("why") else ""))
@@ -140,8 +163,7 @@ def about(rule):
     """An active rule's provenance in full, for RULES.md: why, who and when, where, until, then detail(). Its text is
     not repeated: the table says where its one copy is."""
     parts = ["why: %s" % (why_text(rule)), "source: %s, %s" % (source_text(rule), rule["date"])]
-    if where_text(rule) != "whole project":
-        parts.append("where: %s" % _flat(where_text(rule)))
+    parts.append("where: %s" % _flat(where_text(rule)))
     parts.append("until: %s" % _flat(until_text(rule)))
     if enforced_text(rule):
         parts.append(enforced_text(rule))
@@ -291,12 +313,15 @@ def _gone(rule, data):
 def _index(project, data, changed, files):
     act = store.active(data)
     out = ["# never-say-it-twice: where each rule lives, and its history", OWNED, "",
-           "Each active rule has one readable copy, in the file named here. This file never repeats it.", ""]
+           "Each active rule's text is in one place only, the file named here; below is where each came from.", ""]
     if act:
-        out += ["## Active rules", "", "| id | level | broken | in |", "|---|---|---|---|"] + [
-            "| %s | %s | %d× | %s |" % (r["id"], r["level"], r.get("violations", 0), _place(project, r, files))
-            for r in act] + ["", "## Details of active rules", ""] + [
-            "- %s: %s" % (r["id"], about(r)) for r in act] + [""]
+        out += ["## Active rules", ""] + [  # one row each, never a row without why, source and where
+            "- %s (%s, broken %d×, in %s): %s" % (r["id"], r["level"], r.get("violations", 0),
+                                                 _place(project, r, files), about(r)) for r in act] + [""]
+    if data.get("stale_lines"):  # their lines, left as written: what they point at is gone
+        out += ["## Stale lines: left as you wrote them, check before following", ""] + [
+            "- STALE in %s line %d: %s — %s" % (x["file"], x["number"], re.sub(r"^[-*+]\s+", "", _flat(x["line"])),
+                                              _flat(x["reason"])) for x in data["stale_lines"]] + [""]
     old = [r for r in data["rules"] if r["status"] != "active"]
     retired = data.get("retired_lines") or []
     if old or retired:
@@ -304,16 +329,29 @@ def _index(project, data, changed, files):
                 "Kept for the record only. Nothing below is a rule or an instruction any more.", ""]
     if old:
         out += ["- %s: ~~%s~~ — %s · %s · %s" % (_gone(r, data), _flat(r["text"]), _flat(r["ended"]["reason"]),
-                                                line(r, cut=False)[2:].split(" — ", 1)[1], detail(r))
+                                                line(r, cut=False)[2:].split(" — ", 1)[1], detail(r, whole=True))
                 for r in old] + [""]
     if retired:
-        out += ["- %s: ~~%s~~ — %s%s" % (
+        out += ["- %s: ~~%s~~ — why: %s · source: %s, %s · where: %s%s" % (
             ("CHANGED in %s %s" % (x["file"], x["date"])) if x.get("now") else
             ("REPLACED BY %s %s" % (x["replaced_by"], x["date"])) if x.get("replaced_by") else
             ("REMOVED from %s %s" % (x["file"], x["date"])),
-            re.sub(r"^[-*+]\s+", "", _flat(x["line"])), _flat(x["reason"]),
+            re.sub(r"^[-*+]\s+", "", _flat(x["line"])), _flat(x["reason"]) or "not given", _retired_by(x), x["date"],
+            "whole project (their line in %s)" % x["file"] if os.path.basename(x["file"]) == "CLAUDE.md" and
+            os.path.dirname(x["file"]) in ("", ".") else "%s (their line)" % x["file"],
             " · now: %s" % re.sub(r"^[-*+]\s+", "", _flat(x["now"])) if x.get("now") else "") for x in retired] + [""]
     _write(os.path.join(project, ".claude", "nsit", "RULES.md"), "\n".join(out), changed)
+
+
+def _retired_by(record):
+    """Who changed or removed a line of theirs: the record's own who, or (a ledger from before it kept one) nsit,
+    with the rule or the git change that did it."""
+    if record.get("by"):
+        return _flat(record["by"])
+    if record.get("replaced_by"):
+        return "nsit, for %s" % record["replaced_by"]
+    m = re.search(r"\bin ([0-9a-f]{7,40}) \(", record.get("reason") or "")
+    return "nsit, from git: %s" % m.group(1) if m else "nsit"
 
 
 def render(project, data):

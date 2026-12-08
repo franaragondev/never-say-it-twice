@@ -41,6 +41,13 @@ class PreToolUseHookTest(unittest.TestCase):
         self.assertIn("the redesign rewrites it", out["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertTrue(out["systemMessage"].startswith("nsit: blocked an action that changes pages/pricing.html"))
 
+    def test_the_reasons_first_line_reads_as_a_block_on_purpose_and_says_how_to_lift_it(self):
+        self.keep(FREEZE)
+        out = self.hook("Bash", {"command": "sed -i 's/10/15/' pages/pricing.html"})
+        first = out["hookSpecificOutput"]["permissionDecisionReason"].split("\n")[0]
+        self.assertEqual(first, 'nsit: blocked on purpose by rule r1 ("Leave pages/pricing.html alone.", said by '
+                                'Marina). To lift it: /nsit:forget r1')
+
     def test_a_reminded_rule_lets_it_through_tells_claude_and_counts(self):
         self.keep(dict(FREEZE, level="remind"))
         out = self.hook("Edit", {"file_path": os.path.join(self.p, "pages/pricing.html")})

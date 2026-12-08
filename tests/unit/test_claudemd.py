@@ -48,7 +48,7 @@ class RetireLineTest(unittest.TestCase):
         self.assertNotIn("`npm test`", text)
         self.assertIn("Run tests with `pnpm test`.", text)
         self.assertEqual(rec["line"], NPM)
-        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — contradicted by r1",
+        self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~ — why: contradicted by r1",
                       self.read(os.path.join(".claude", "nsit", "RULES.md")))
 
     def test_the_rule_watching_a_line_ends_with_it_when_it_is_replaced_or_removed(self):
@@ -77,11 +77,11 @@ class RetireLineTest(unittest.TestCase):
         lines = self.read().split("\n")
         self.assertEqual(lines[2:5], ["## Commands",  # its own section, its own place: no block at the bottom
                                       "- Run tests with `pnpm test`. — why: we moved to pnpm · source: said by Ana, %s "
-                                      "· id: r1 <!-- nsit:r1 -->" % new["date"], "- Lint with `npm run lint`."])
+                                      "· where: whole project · id: r1 <!-- nsit:r1 -->" % new["date"], "- Lint with `npm run lint`."])
         self.assertNotIn(render.START, self.read())
         index = self.read(os.path.join(".claude", "nsit", "RULES.md"))
         self.assertIn("- REPLACED BY r1 2026-12-05: ~~Run tests with `npm test`.~~", index)
-        self.assertIn("| r1 | advise | 0× | CLAUDE.md L4 (in place of your line) |", index)
+        self.assertIn("- r1 (advise, broken 0×, in CLAUDE.md L4 (in place of your line)): why: ", index)
         self.assertNotIn("L4: - Run tests with `pnpm", claudemd.numbered(self.p)[0])  # ours: not one of their lines
         self.write(self.read().replace("`pnpm test`.", "`pnpm test -r`."))  # the person edits it: taken in
         render.sync(self.p, self.data)
@@ -142,6 +142,19 @@ class RetireLineTest(unittest.TestCase):
         n = self.read().split("\n").index(ours) + 1
         self.assertIsNone(claudemd.retire_line(self.p, self.data, n, ours, "x"))
         self.assertNotIn("Use pnpm.", [t for _, t in claudemd.user_lines(self.p)])
+
+    def test_html_comments_markers_and_the_work_log_block_are_never_their_lines(self):
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            kit = f.read()  # the kit's own CLAUDE.md, as is: a <work-log> block that opens with <!-- DO NOT EDIT -->
+        self.write(kit + "\n<!--\nan old note,\nleft as a comment\n-->\n- Keep functions small.\n")
+        shown, seen = claudemd.numbered(self.p)
+        self.assertNotIn("<!--", shown)
+        self.assertNotIn("work-log", shown)
+        self.assertNotIn("Keep a work log", shown)
+        self.assertNotIn("left as a comment", shown)
+        self.assertIn("# This repo", seen.values())
+        self.assertIn("- Keep functions small.", seen.values())
+        self.assertEqual(kit, self.read()[:len(kit)])  # read, never changed
 
     def test_user_lines_lists_non_empty_lines_with_numbers(self):
         self.assertEqual(claudemd.user_lines(self.p)[:2], [(1, "# Shop"), (3, "## Commands")])
