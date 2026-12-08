@@ -24,6 +24,7 @@ import glob
 import os
 import re
 import shlex
+import subprocess
 import sys
 import unicodedata
 
@@ -421,9 +422,26 @@ def broken(project, rule, files, command, tool=None, tool_input=None):
         return "changes %s%s" % (", ".join(hit), "" if named else
                                  " (the command reaches it in bulk: leave that path out of it)")
     for pattern in rule["block"]["commands"]:
-        if command and runs(pattern, command):
+        if command and (runs(pattern, command) or bare_push(project, pattern, command)):
             return "runs a command matching `%s`" % pattern
     return None
+
+
+def bare_push(project, pattern, command):
+    """A push-to-main rule and a `git push` that names no branch, while main (or master) is checked out."""
+    from nsit import capture
+    if pattern != capture.PUSH_MAIN[1]:
+        return False
+    for text in _texts(command):
+        words = text.split()
+        if words[:2] == ["git", "push"] and len([w for w in words[2:] if not w.startswith("-")]) <= 1:
+            try:
+                branch = subprocess.run(["git", "-C", project, "symbolic-ref", "--short", "HEAD"],
+                                        capture_output=True, text=True, timeout=5).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                return False
+            return branch in ("main", "master")
+    return False
 
 
 INTERPRETERS = {"sh", "bash", "zsh", "python", "python3", "node", "ruby", "perl", "deno", "bun"}

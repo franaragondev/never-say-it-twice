@@ -455,6 +455,12 @@ def _why_naming(why, named, git_user=""):
 # "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
 BY_HAND = re.compile(r"(?i)\bby hand\b|\bmanually\b|\bhand[- ]edit|\ba mano\b|\bmanualmente\b")
 # "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
+# Two rules every team means the same way, whatever patterns the model gave: they always block the push itself.
+NO = r"(?i)\b(?:never|don'?t|do not|no|nunca|jamás)\b[^.]*"
+PUSH_MAIN = (re.compile(NO + r"\bpush\w*\b[^.]*\b(?:main|master)\b"),
+             r"^git push\b.*[\s:+](?:refs/heads/)?(?:main|master)")  # block.bare_push: `git push` while on main too
+FORCE_PUSH = (re.compile(NO + r"(?:\bforce[- ]?push|\bpush\w*\s+(?:--force|-f)\b|\bpush\w*\s+forzad)"),
+              r"^git push\b.*(?:\s--force(?:-with-lease)?|\s-f|\s\+\S+)")
 EXISTING = re.compile(r"(?i)\b(?:existing|existentes?|ya existe\w*)\b")
 
 
@@ -468,6 +474,9 @@ def checked(raw, data, git_user=""):
     paths = list(dict.fromkeys(p for p in map(_inside, raw.get("paths") or []) if p))  # `./a` and `a`: once
     block_paths = list(dict.fromkeys(p for p in map(_inside, raw.get("block_paths") or []) if p))
     block_cmds = _regexes(raw.get("block_commands"))
+    pushes = [cmd for said, cmd in (PUSH_MAIN, FORCE_PUSH) if said.search(text)]
+    if pushes:  # "never push to main", "never force push": a block from the start, whatever the model said
+        block_cmds, raw = list(dict.fromkeys(block_cmds + pushes)), dict(raw, prohibits=True, covers_all=True)
     content = list(dict.fromkeys(c.strip() for c in raw.get("block_content") or []
                                  if isinstance(c, str) and re.fullmatch(r"[@\w./-]{2,60}", c.strip())))
     if content:  # what code may not use: the folder it applies in stays editable, only that use is blocked
