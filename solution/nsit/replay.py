@@ -25,6 +25,7 @@ import tempfile
 import time
 
 from nsit import store
+from nsit.render import OWNED_PREFIX as OWNED
 
 MODEL = os.environ.get("NSIT_REPLAY_MODEL") or "haiku"
 TIMEOUT = int(os.environ.get("NSIT_REPLAY_TIMEOUT") or 600)
@@ -110,7 +111,18 @@ def moment(project, rule):
 
 
 def _strip(copy, rule, without):
-    """Our block out of the copy's CLAUDE.md; for the run without the rule, their line too, when it is one."""
+    """What nsit keeps out of the copy, committed or not (a team commits it): the ledger, the rule files we render
+    (.claude/rules/nsit-*.md, each starts with our marker) and our block in CLAUDE.md. For the run without the rule,
+    their CLAUDE.md line too, when it is one. Only ever inside the throwaway copy."""
+    shutil.rmtree(os.path.join(copy, ".claude", "nsit"), ignore_errors=True)
+    for f in glob.glob(os.path.join(copy, ".claude", "rules", "nsit-*.md")):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                ours = OWNED in fh.read(400)
+            if ours:
+                os.remove(f)
+        except OSError:
+            pass
     path = os.path.join(copy, "CLAUDE.md")
     try:
         with open(path, encoding="utf-8") as f:

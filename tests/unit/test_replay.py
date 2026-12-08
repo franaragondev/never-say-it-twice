@@ -60,6 +60,10 @@ class ReplayTest(unittest.TestCase):
                                          "session": "abcd1234", "level": "deny",
                                          "where": {"paths": ["app.py"], "commands": []},
                                          "block": {"paths": ["app.py"], "commands": []}})
+            from nsit import render
+            render.sync(self.p, data)
+        self.git("add", "-A")  # a team commits what nsit keeps: the copy without the rule must not have it
+        self.git("commit", "-qm", "rules")
 
     def tearDown(self):
         self.env.stop()
@@ -109,7 +113,7 @@ class ReplayTest(unittest.TestCase):
         self.assertTrue(all(not os.path.realpath(c["cwd"]).startswith(os.path.realpath(self.p)) for c in calls))
         self.assertFalse(any(os.path.exists(c["cwd"]) for c in calls))  # the copies are gone
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
-        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=no"), "")  # the real tree untouched
+        self.assertEqual(self.git("status", "--porcelain", "--", ".", ":!.claude"), "")  # only its history changed
         r = store.find(store.load(self.p), "r1")
         self.assertTrue(r["replays"][0]["differs"])
         self.assertIn("blocked with the rule: Edit app.py", r["replays"][0]["what"])

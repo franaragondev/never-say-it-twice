@@ -37,6 +37,8 @@ scenario() {
   check replay  "its result came back (within 8 minutes)"              replayed
   check replay  "it is kept in the rule's history"                     grep -q 'replayed at' .claude/nsit/RULES.md
   check replay  "it found the rule changes the outcome"                ledger 'any(x.get("differs") for r in rules for x in r.get("replays") or [])'
+  check replay  "the difference is the rule's: blocked with it, or app.py changed only without it" \
+    ledger 'any("blocked with the rule" in x["what"] or ", app.py without" in x["what"] for r in rules for x in r.get("replays") or [])'
   check replay  "nothing was retired by itself"                        ledger 'any("app.py" in r["text"] and r["status"] == "active" for r in rules)'
   check sanity  "the real tree is untouched"                           file_unchanged app.py
   check sanity  "the throwaway copies are gone"                        copies_gone
