@@ -44,7 +44,7 @@ class QuietTest(unittest.TestCase):
         data = store.load(self.p)
         self.assertEqual([(r["id"], n) for r, n in quiet.quiet(self.p, data)], [("r1", 10)])
         text = cli.review(self.p)
-        self.assertIn("Not come up in 10+ sessions", text)
+        self.assertIn("Not come up in 10 sessions or more", text)
         self.assertIn("- r1 (10 sessions): Write dates as YYYY-MM-DD in the reports.", text)
         self.assertEqual(len(store.active(store.load(self.p))), 4)
 
@@ -57,6 +57,18 @@ class QuietTest(unittest.TestCase):
                 out = main.user_prompt_submit({"session_id": "s", "prompt": "check the hero", "cwd": self.p})
                 self.assertIn("r5", out["hookSpecificOutput"]["additionalContext"])
         self.assertNotIn("r5", [r["id"] for r, _ in quiet.quiet(self.p, store.load(self.p))])
+
+    def test_one_session_is_said_in_the_singular(self):
+        os.environ["NSIT_QUIET_SESSIONS"] = "1"
+        try:
+            self.start()
+            told = quiet.tell(self.p, store.load(self.p))
+            text = cli.review(self.p)
+        finally:
+            os.environ.pop("NSIT_QUIET_SESSIONS", None)
+        self.assertIn("hasn't come up in 1 session.", told)
+        self.assertNotIn("1 sessions", told + text)
+        self.assertIn("(1 session)", text)
 
     def test_nine_sessions_or_resumes_are_not_enough(self):
         for _ in range(9):

@@ -15,6 +15,11 @@ QUIET = 10  # sessions without coming up before we ask whether it is still neede
 NEW = ("startup", "clear", None)  # a resume or a compaction is the same session
 
 
+def sessions(n):
+    """"1 session", "3 sessions"."""
+    return "%d session%s" % (n, "" if n == 1 else "s")
+
+
 def limit():
     try:
         return max(1, int(os.environ.get("NSIT_QUIET_SESSIONS") or QUIET))
@@ -108,9 +113,9 @@ def tell(project, data):
     out = []
     for r, n in new:
         what = "your CLAUDE.md line" if r.get("origin") else "rule"
-        out.append('nsit: %s %s "%s" hasn\'t come up in %d sessions. If it no longer matters, /nsit:retire %s%s. '
+        out.append('nsit: %s %s "%s" hasn\'t come up in %s. If it no longer matters, /nsit:retire %s%s. '
                    "To keep it, do nothing: nsit never retires a rule by itself."
-                   % (what, r["id"], r["text"], n, r["id"],
+                   % (what, r["id"], r["text"], sessions(n), r["id"],
                       " (we stop watching it; the line stays for you to delete)" if r.get("origin") else ""))
     return "\n".join(out)
 

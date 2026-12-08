@@ -64,11 +64,11 @@ def retire(project, rule_id):
         r = store.find(store.load(project), rule_id)
         if r is None or r.get("status") != "active":
             return "nsit: %s isn't an active rule. /nsit:review lists them." % rule_id
-        return ("nsit: %s isn't quiet: it came up %d session(s) ago. /nsit:forget %s ends it anyway."
-                % (rule_id, n, rule_id))
+        return ("nsit: %s isn't quiet: it came up %s ago. /nsit:forget %s ends it anyway."
+                % (rule_id, quiet.sessions(n), rule_id))
     with store.update(project) as data:
         why = "no difference when replayed (%s)" % last[-1].get("commit") if same and n < quiet.limit() else \
-            "never came up in %d sessions" % n
+            "never came up in %s" % quiet.sessions(n)
         r = store.end(data, rule_id, "retired: %s (confirmed by %s)" % (why, _who(project)), status="retired")
         if r is None:
             return "nsit: %s isn't an active rule. /nsit:review lists them." % rule_id
@@ -106,9 +106,9 @@ def review(project):
         out += ["- %s: its condition is met: %s" % (r["id"], why) for r, why in due]
     hush = quiet.quiet(project, data)
     if hush:
-        out += ["", "Not come up in %d+ sessions on this machine (still needed? /nsit:retire <id> retires one; we "
-                    "retire none ourselves):" % quiet.limit()]
-        out += ["- %s (%d sessions): %s" % (r["id"], n, r["text"]) for r, n in hush]
+        out += ["", "Not come up in %s or more on this machine (still needed? /nsit:retire <id> retires one; "
+                    "we retire none ourselves):" % quiet.sessions(quiet.limit())]
+        out += ["- %s (%s): %s" % (r["id"], quiet.sessions(n), r["text"]) for r, n in hush]
     if data.get("pending"):
         out += ["", "%d remark(s) waiting for the model (it couldn't be reached)." % len(data["pending"])]
     old = [r for r in data["rules"] if r.get("status") != "active"][-5:]
