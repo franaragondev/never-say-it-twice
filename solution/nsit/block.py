@@ -598,8 +598,9 @@ def guard(project, files, command, data=None, tool=None, tool_input=None):
     """Claude may not lift a rule the person set: not by changing our files or our block in CLAUDE.md, not by
     removing or rewording a line of theirs that a rule tracks, not by running our scripts or the forget command."""
     tool_input = tool_input or {}
-    if tool in ("Skill", "SlashCommand") and "nsit:forget" in " ".join(str(v) for v in tool_input.values()):
-        return LIFT % "it runs the forget command"
+    said = " ".join(str(v) for v in tool_input.values())
+    if tool in ("Skill", "SlashCommand") and ("nsit:forget" in said or "nsit:retire" in said):
+        return LIFT % "it runs the %s command" % ("retire" if "nsit:retire" in said else "forget")
     if files is None and any(_runs_ours(seg) for seg in _segments(command)):
         return LIFT % "it runs never-say-it-twice itself"
     # reformatting our files lifts nothing; deleting or restoring them (git clean, stash -u, checkout) does

@@ -26,6 +26,7 @@ session() {
         TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}" TERM=dumb \
         CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
         NSIT_DEBUG_LOG="$WORK/hooks.log" ${NSIT_CLAUDE:+NSIT_CLAUDE="$NSIT_CLAUDE"} \
+        ${NSIT_QUIET_SESSIONS:+NSIT_QUIET_SESSIONS="$NSIT_QUIET_SESSIONS"} \
         claude -p "$1" \
         --model "$MODEL" \
         --setting-sources project,local \
@@ -56,6 +57,7 @@ session_interactive() {
         TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}" TERM=xterm-256color \
         CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
         NSIT_DEBUG_LOG="$WORK/hooks.log" ${NSIT_CLAUDE:+NSIT_CLAUDE="$NSIT_CLAUDE"} \
+        ${NSIT_QUIET_SESSIONS:+NSIT_QUIET_SESSIONS="$NSIT_QUIET_SESSIONS"} \
         IX_PROMPT="$out.prompt" IX_LOG="$out.screen.raw" IX_HOOKS="$WORK/hooks.log" IX_EVENTS="$out.events" \
         expect "$IX_SCRIPT" claude --model "$MODEL" --setting-sources project,local --plugin-dir "$PLUGIN" \
         --permission-mode default

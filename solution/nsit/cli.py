@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from nsit import expire, notify, quiet, render, stale, store  # noqa: E402
 
-USAGE = "usage: /nsit:forget <rule id, like r3>  ·  /nsit:review"
+USAGE = "usage: /nsit:forget <rule id, like r3>  ·  /nsit:retire <rule id>  ·  /nsit:review"
 
 
 def project_dir():
@@ -36,6 +36,44 @@ def forget(project, rule_id):
         return ('nsit: no longer enforcing your CLAUDE.md line "%s" (%s). The line itself stays: edit it there if it '
                 "should go." % (r["text"], rule_id))
     return 'nsit: forgot %s "%s" -> history in %s' % (rule_id, r["text"], notify.INDEX)
+
+
+def _who(project):
+    import subprocess
+    try:
+        name = subprocess.run(["git", "-C", project, "config", "user.name"], capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        name = ""
+    return name or "the person"
+
+
+def retire(project, rule_id):
+    """A rule that went quiet, retired by the person in one step. Never done by us."""
+    rule_id = (rule_id or "").strip()
+    if not re.fullmatch(r"r\d+", rule_id):
+        return "nsit: name a rule by its id, like r3. " + USAGE
+    if not os.path.exists(store.ledger_path(project)):
+        return "nsit: no rules are kept in this project yet."
+    n = quiet.since(project, rule_id)
+    if n < quiet.limit():
+        r = store.find(store.load(project), rule_id)
+        if r is None or r.get("status") != "active":
+            return "nsit: %s isn't an active rule. /nsit:review lists them." % rule_id
+        return ("nsit: %s isn't quiet: it came up %d session(s) ago. /nsit:forget %s ends it anyway."
+                % (rule_id, n, rule_id))
+    with store.update(project) as data:
+        r = store.end(data, rule_id, "retired: never came up in %d sessions (confirmed by %s)" % (n, _who(project)),
+                      status="retired")
+        if r is None:
+            return "nsit: %s isn't an active rule. /nsit:review lists them." % rule_id
+        if r.get("origin"):
+            data.setdefault("ignored_lines", []).append(r["origin"]["line"])
+        render.sync(project, data)
+    if r.get("origin"):
+        return ('nsit: retired %s: we no longer watch your CLAUDE.md line "%s". The line itself stays: delete it '
+                "there if it should go." % (rule_id, r["text"]))
+    return 'nsit: retired %s "%s" -> history in %s' % (rule_id, r["text"], notify.INDEX)
 
 
 def _rule(r, data):
@@ -63,8 +101,8 @@ def review(project):
         out += ["- %s: its condition is met: %s" % (r["id"], why) for r, why in due]
     hush = quiet.quiet(project, data)
     if hush:
-        out += ["", "Not come up in %d+ sessions on this machine (still needed? /nsit:forget <id> ends one; we end "
-                    "none ourselves):" % quiet.QUIET]
+        out += ["", "Not come up in %d+ sessions on this machine (still needed? /nsit:retire <id> retires one; we "
+                    "retire none ourselves):" % quiet.limit()]
         out += ["- %s (%d sessions): %s" % (r["id"], n, r["text"]) for r, n in hush]
     if data.get("pending"):
         out += ["", "%d remark(s) waiting for the model (it couldn't be reached)." % len(data["pending"])]
@@ -83,6 +121,8 @@ def main(args):
     project = project_dir()
     if args[:1] == ["forget"]:
         return forget(project, args[1] if len(args) > 1 else "")
+    if args[:1] == ["retire"]:
+        return retire(project, args[1] if len(args) > 1 else "")
     if args[:1] == ["review"]:
         return review(project)
     return USAGE

@@ -38,12 +38,24 @@ def session_start(hook):
     """The session's notices, plus one line when the last model call failed: capture is off, blocking isn't."""
     from nsit import capture
     out = _session_start(hook)
+    if hook.get("source") in quiet_sources():
+        from nsit import quiet, store
+        project = project_dir(hook)
+        hush = quiet.tell(project, store.load(project))
+        if hush:
+            out = out or {}
+            out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), hush) if x)
     why = capture.last_failure()
     if why:
         out = out or {}
         msg = "nsit: capture is off (%s): rules already kept are still enforced" % why
         out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), msg) if x)
     return out
+
+
+def quiet_sources():
+    from nsit import quiet
+    return quiet.NEW
 
 
 def _session_start(hook):
