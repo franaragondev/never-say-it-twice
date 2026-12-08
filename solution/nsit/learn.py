@@ -263,6 +263,7 @@ NOISE = [r"\s*2>&1", r"\s*\|\s*(?:tail|head)\b[^|;&)]*", r"\s*(?:;|&&|\|\|)\s*ec
 
 
 SECRETISH = r"[A-Za-z_]*(?:PASS|PW|PWD|SECRET|KEY|TOKEN|CRED|AUTH)[A-Za-z0-9_]*"
+FILE_ARG = r"(?:\.{1,2}/?|[\w./-]*\.(?:jsonc?|ya?ml|toml|[cm]?[jt]s|py|ini|cfg|conf|xml))"
 SAFE = [  # (pattern, replacement): a command is never kept as typed
     (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"]*@(?=[\w.-]+(?:[:/'\"\s]|$))"), r"\1"),  # user:pass@ (/ or @ in it too)
     (re.compile(r"(?i)\b((?:https?|wss?)://[^\s'\"?#]+)[?#][^\s'\"]*"), r"\1"),           # query string, fragment
@@ -271,7 +272,11 @@ SAFE = [  # (pattern, replacement): a command is never kept as typed
     (re.compile(r"(?i)(\s--(?:password|passwd|pass|token|with-token|api-key|apikey|key|secret|user|auth|access-key|"
                 r"secret-key|client-secret|private-key|credentials?)(?:=|\s+))(?!-)(?:'[^']*'|\"[^\"]*\"|\S+)"),
      r"\1<secret>"),                                                                       # --token X, --password=X
-    (re.compile(r"(\s-[up]\s+)(?!-)(?!\d+(?:\s|$))(?:'[^']*'|\"[^\"]*\"|\S+)"), r"\1<secret>"),  # -u X (not -p 22)
+    (re.compile(r"(?i)(\b(?:mysql\w*|mariadb\w*)\b[^\n;&|]*?\s-p\s+)(?!-)(?:'[^']*'|\"[^\"]*\"|\S+)"),
+     r"\1<secret>"),                                                                       # mysql -p X: always it
+    (re.compile(r"(\s-u\s+)(?!-)(?!\d+(?:\s|$))(?:'[^']*'|\"[^\"]*\"|\S+)"), r"\1<secret>"),    # -u X
+    # -p X (not -p 22, and not a file or "." either: `tsc -p tsconfig.json` names the project, no password)
+    (re.compile(r"(\s-p\s+)(?!-)(?!\d+(?:\s|$))(?!%s(?:\s|$))(?:'[^']*'|\"[^\"]*\"|\S+)" % FILE_ARG), r"\1<secret>"),
     (re.compile(r"(\s-[up])(?=[^\s-])(?!\d+(?:\s|$))\S+"), r"\1<secret>"),                   # -uroot, -pX
     (re.compile(r"(?:(?<=^)|(?<=[\s;&|(]))(%s)=(?:'[^']*'|\"[^\"]*\"|\S+)" % SECRETISH), r"\1=<secret>"),  # TOKEN=x cmd
 ]
