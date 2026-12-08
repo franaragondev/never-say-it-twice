@@ -462,6 +462,10 @@ def _why_naming(why, named, git_user=""):
 
 # "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
 BY_HAND = re.compile(r"(?i)\bby hand\b|\bmanually\b|\bhand[- ]edit|\ba mano\b|\bmanualmente\b")
+# A part of a file, or what the file holds: "the `version` field", "the scripts section", "free of npm dependencies".
+# Editing that file is then the moment to remind, never a deny of every edit, whatever covers_all or "by hand" say.
+PART = re.compile(r"(?i)\b(?:field|key|section|column|entry|property|heading|function|method|free of|campo|"
+                  r"secci[oó]n|columna)\b")
 # "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
 EXISTING = re.compile(r"(?i)\b(?:existing|existentes?|ya existe\w*)\b")
 
@@ -492,8 +496,9 @@ def checked(raw, data, git_user=""):
     # part of a file, so editing the file is the moment to remind, never a block (an over-block is worse
     # than a miss). Unsure counts as part. The file may come only as where it applies: still the moment.
     # Only content inside a file can be "part": a prohibited command is always whole (`pip install` denies).
-    part = raw.get("prohibits") is True and (raw.get("covers_all") is not True or bool(EXISTING.search(text))) and \
-        not block_cmds and not BY_HAND.search(text) and not content
+    named = bool(PART.search(text))
+    part = raw.get("prohibits") is True and (raw.get("covers_all") is not True or bool(EXISTING.search(text)) or named) \
+        and not block_cmds and (named or not BY_HAND.search(text)) and not content
     if part and not (block_paths or block_cmds):
         block_paths = paths
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds or content)

@@ -215,8 +215,9 @@ def reconcile(project, data, answer, seen, session="", date=None):
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
             forbids = item.get("prohibits") is True and bool(NEGATION.search(full))
             # a prohibition of part of a file: remind when it's edited, never deny (preferences climb as before)
-            part = forbids and item.get("covers_all") is not True and not spec["block"]["commands"] and \
-                not capture.BY_HAND.search(full)  # a command, or "by hand" (all of Claude's edits): whole
+            named = bool(capture.PART.search(full))  # a field, a section, what it holds: part, whatever else it says
+            part = not spec["block"]["commands"] and (named or forbids and item.get("covers_all") is not True and
+                                                      not capture.BY_HAND.search(full))  # a command, or "by hand": whole
             want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part, more=more,
                                              level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []
