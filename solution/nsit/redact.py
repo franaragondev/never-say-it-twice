@@ -82,7 +82,9 @@ STOP = {"in", "stored", "set", "required", "the", "a", "an", "my", "our", "on", 
         "rotated", "passed", "handled", "short-lived", "este", "esta", "está", "dans", "est", "é", "no", "nunca", "type",
         "field", "manager", "reset", "le", "les", "o", "os", "do", "da", "de", "del", "is", "es", "was", "for", "to",
         "via", "per", "por", "pour", "with", "con", "avec", "com", "same", "misma", "mismo", "one", "uno", "una",
-        "policy", "rules", "length", "hash", "flow", "prompt", "form", "input", "strength", "rotation", "entry", "helper"}
+        "policy", "rules", "length", "hash", "flow", "prompt", "form", "input", "strength", "rotation", "entry", "helper",
+        # verbs right after the name, never the password: "values, passwords said in prose"
+        "said", "says", "are", "were", "be", "must", "should", "can", "will", "stay", "stays", "need", "needs"}
 
 
 def _said_value(value, key=False):

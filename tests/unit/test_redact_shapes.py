@@ -143,6 +143,9 @@ PLAIN = [
     "Use the password hashing helper in lib/auth.ts.",
     "the pass rate is 95 percent",
     "use pass-through mode for the proxy",
+    "Text is scrubbed of secrets (key shapes, `.env` values, passwords said in prose) before it is sent",
+    "Two users, passwords are hashed with argon2.",
+    "For the admin, password must be rotated monthly.",
     "The pw field stays empty for guests.",
     "Ask for the user, password reset is on the admin page.",
 ]
