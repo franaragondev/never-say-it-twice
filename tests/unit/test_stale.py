@@ -75,6 +75,26 @@ class StaleTest(unittest.TestCase):
         self.assertEqual([e[0] for e in events], ["rewrote", "rewrote"])
         self.assertIn("renamed to `make verify`", events[1][1]["reason"])
 
+    def test_a_renamed_function_is_replaced_and_a_deleted_one_kept_and_marked(self):
+        # ho-spanish-stale (holdout, 0/3): `formatear_precio()` was renamed everywhere; only paths were checked
+        claude = ("- Para mostrar precios usa siempre `formatear_precio()` de `utils/dinero.py`.\n"
+                  "- Valida con `validar_carrito`.\n- Usa `pnpm` y `print_debug`.\n")
+        self.repo(claude, {"utils/dinero.py": "def formatear_precio(c):\n    return c\n\n\ndef validar_carrito(c):\n"
+                                              "    return c\n",
+                           "resumen.py": "from utils.dinero import formatear_precio\nx = formatear_precio(1)\n"})
+        self.assertEqual(stale.check_lines(self.p, stale.history(self.p)), [])  # all there: nothing to do
+        for rel in ("utils/dinero.py", "resumen.py"):
+            self.write(rel, self.read(rel).replace("formatear_precio", "formato_precio")
+                       .replace("\n\n\ndef validar_carrito(c):\n    return c\n", "\n"))
+        sha = self.commit("renombrar formatear_precio a formato_precio, quitar validar_carrito")
+        events = stale.apply(self.p, self.data)
+        self.assertEqual(self.read(), claude.replace("formatear_precio", "formato_precio"))
+        self.assertEqual([e[0] for e in events], ["rewrote", "flagged"])
+        self.assertIn("`formatear_precio` was renamed to `formato_precio` in %s" % sha, events[0][1]["reason"])
+        self.assertIn("`validar_carrito` is gone from the code (removed in %s" % sha, events[1][1]["reason"])
+        self.write("notes.py", "validar_carrito = None\n")  # still somewhere, even untracked: not stale
+        self.assertEqual([a for a, *_ in stale.check_lines(self.p, stale.history(self.p))], [])
+
     def test_a_target_a_fix_used_in_its_place_replaces_it(self):
         self.repo("- Check with `make check`.\n", {"Makefile": "check:\n\tpytest\nci:\n\truff .\n"})
         self.write("Makefile", "ci:\n\truff .\n\tpytest -q\n")

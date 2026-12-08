@@ -28,6 +28,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 from nsit import claudemd, store
 
@@ -277,6 +278,50 @@ def script_state(project, written, name, scripts):
         written, " (removed in %s, %s)" % tuple(when) if len(when) == 2 else ""), None
 
 
+NAME = re.compile(r"`([A-Za-z_][A-Za-z0-9_]{2,})(?:\(\))?`")
+NOT_CODE = [":!*CLAUDE.md", ":!.claude"]  # where the name is only said, never where it lives
+MAX_NAMES = 12  # names looked up per session start: one git grep each, a bounded log for the missing ones
+NAMES_TIME = 1.0  # seconds a session start may spend on names, at most
+DEPTH = 500  # commits back a name's removal is looked for, as history() does for paths
+
+
+def _deep(project):
+    return (_git(project, "rev-parse", "-q", "--verify", "HEAD~%d" % DEPTH) or "").strip() != ""
+
+
+def names_in(line):
+    """The identifiers a line names in backticks: `formatear_precio()`, `validar_carrito`."""
+    return list(dict.fromkeys(NAME.findall(line)))
+
+
+def name_state(project, name):
+    """None if the name is still in the code (tracked or not), or git can't show it leaving; else (why, new name or
+    None). Proof: the commit that removed it, with the name there just before. Its new name: the one identifier
+    that commit put in its place on the same lines, when there is just one."""
+    if _git(project, "grep", "-q", "-w", "-F", "--untracked", "-e", name, "--", ".", *NOT_CODE) is not None:
+        return None
+    when = (_git(project, "log", "-1", "--format=%h %as", "-S", name,
+                 "HEAD~%d..HEAD" % DEPTH if _deep(project) else "HEAD", "--", ".", *NOT_CODE) or "").split()
+    if len(when) != 2 or _git(project, "grep", "-q", "-w", "-F", "-e", name, when[0] + "^", "--", ".",
+                              *NOT_CODE) is None:
+        return None
+    diff = _git(project, "show", "--format=", "-U0", when[0], "--", ".", *NOT_CODE) or ""
+    word = r"(?<!\w)%s(?!\w)" % re.escape(name)
+    found = []
+    for hunk in re.split(r"(?m)^@@.*$", diff)[1:]:  # a line and what took its place: in the same hunk
+        lines = hunk.strip("\n").splitlines()
+        gone = [l[1:] for l in lines if l.startswith("-") and not l.startswith("---")]
+        came = [l[1:] for l in lines if l.startswith("+") and not l.startswith("+++")]
+        for old, now in zip(gone, came) if len(gone) == len(came) else []:
+            if re.search(word, old):
+                m = re.match("^" + re.sub(re.escape(re.escape(name)), r"(\\w+)", re.escape(old)) + "$", now)
+                found += [m.group(1)] if m and m.group(1) != name else []
+    new = _one(found)
+    if new:
+        return "`%s` was renamed to `%s` in %s (%s)" % ((name, new) + tuple(when)), new
+    return "`%s` is gone from the code (removed in %s, %s)" % ((name,) + tuple(when)), None
+
+
 def used_instead(data, written):
     """What a lesson of ours says worked in place of this command ("`make check` failed ...; `make ci` worked")."""
     for r in store.active(data or store.empty()):
@@ -307,12 +352,16 @@ def check_lines(project, gone, rel="CLAUDE.md", data=None):
     lines = claudemd.user_lines(project, rel)
     scripts, targets, lock = _scripts(project), _targets(project), _lock(project)
     fenced = _fenced(lines)
-    plan = []
+    plan, budget, until = [], {}, time.time() + NAMES_TIME
     for n, text in lines:
         refs = [(p, path_state(project, p, gone)) for p in paths_in(text)]
         commands = [(w, script_state(project, w, s, scripts)) for w, s in scripts_in(text)]
         commands += [(w, make_state(project, w, t, targets)) for w, t in makes_in(text, n in fenced)]
         commands = [(w, (st[0], st[1] or used_instead(data, w)) if st else st) for w, st in commands]
+        if gone is not None and time.time() < until:  # names, with git to prove them gone: a few, quickly
+            names = [x for x in names_in(text) if x not in budget][:MAX_NAMES - len(budget)]
+            budget.update({x: name_state(project, x) for x in names})
+            commands += [(x, budget[x]) for x in names_in(text) if x in budget]
         refs += commands
         dead = [(r, st) for r, st in refs if st]
         wrong = manager_state(project, text, lock, gone)
