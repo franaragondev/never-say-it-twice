@@ -108,11 +108,14 @@ def _marks(project):
 
 def nothing_to_watch(project):
     """These lines hold nothing checkable: noted in the ledger, so we don't ask again, but only in a project we
-    already keep something in. Elsewhere nothing is noted, and the next session asks again in the background."""
-    if not os.path.isdir(os.path.dirname(store.ledger_path(project))):
-        return
+    already keep something in, or whose lines state values we keep an eye on (facts.py). Elsewhere nothing is noted,
+    and the next session asks again in the background."""
+    from nsit import facts
+    if not os.path.isdir(os.path.dirname(store.ledger_path(project))) and not facts.record(project, store.empty()):
+        return  # nothing kept here, and no values of theirs to keep an eye on
     with store.update(project) as data:
         data["claude_md"] = {"hash": digest(project)}
+        facts.record(project, data)
 
 
 def due(project, data):
@@ -245,6 +248,8 @@ def reconcile(project, data, answer, seen, session="", date=None):
                            **({"commit": commit} if commit else {}))
         events.append(("tracked", r))
     data["claude_md"] = {"hash": digest(project)}
+    from nsit import facts
+    facts.record(project, data)  # the values their lines state, and where the project says them
     return events
 
 

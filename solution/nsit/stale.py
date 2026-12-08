@@ -13,6 +13,8 @@ And at two kinds of reference:
     package.json has scripts and this one isn't among them;
   - a make target in code, `make lint`: gone if the Makefile defines every target plainly (no include,
     no pattern or variable targets), not this one, and git shows it was removed. `make -C x`, `make VAR=1 t`, prose "make sure" aside;
+  - a value, a port or a version or an env var name (facts.py): gone from every file it was found in when we first
+    read the line. Rewritten when one clear value took its place on the same file line, else flagged;
   - a package manager, `npm install`: contradicted when the project's one kind of lockfile is another
     manager's and the line names none of that one. Only flagged: what to write instead is the person's call.
 
@@ -30,7 +32,7 @@ import re
 import subprocess
 import time
 
-from nsit import claudemd, store
+from nsit import claudemd, facts, store
 
 EXTENSIONS = set("""md mdx txt json jsonc yml yaml toml ini cfg conf env lock js mjs cjs jsx ts tsx vue svelte
 py rb go rs java kt swift c h cc cpp hpp cs php sh bash zsh ps1 sql html htm css scss sass less xml
@@ -362,6 +364,7 @@ def check_lines(project, gone, rel="CLAUDE.md", data=None):
             names = [x for x in names_in(text) if x not in budget][:MAX_NAMES - len(budget)]
             budget.update({x: name_state(project, x) for x in names})
             commands += [(x, budget[x]) for x in names_in(text) if x in budget]
+        commands += facts.state(project, data, text)  # a value moved on in config: never removed, like a command
         refs += commands
         dead = [(r, st) for r, st in refs if st]
         wrong = manager_state(project, text, lock, gone)
@@ -441,4 +444,6 @@ def apply(project, data, date=None):
             events.append(("moved", r, why))
         elif store.end(data, r["id"], why, date):
             events.append(("ended", r, why))
+    if any(e[0] == "rewrote" for e in events):
+        facts.record(project, data)  # the rewritten line's values, where they are now
     return events
