@@ -454,13 +454,13 @@ def _why_naming(why, named, git_user=""):
 
 # "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
 BY_HAND = re.compile(r"(?i)\bby hand\b|\bmanually\b|\bhand[- ]edit|\ba mano\b|\bmanualmente\b")
-# "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
 # Two rules every team means the same way, whatever patterns the model gave: they always block the push itself.
 NO = r"(?i)\b(?:never|don'?t|do not|no|nunca|jamás)\b[^.]*"
 PUSH_MAIN = (re.compile(NO + r"\bpush\w*\b[^.]*\b(?:main|master)\b"),
              r"^git push\b.*[\s:+](?:refs/heads/)?(?:main|master)")  # block.bare_push: `git push` while on main too
 FORCE_PUSH = (re.compile(NO + r"(?:\bforce[- ]?push|\bpush\w*\s+(?:--force|-f)\b|\bpush\w*\s+forzad)"),
               r"^git push\b.*(?:\s--force(?:-with-lease)?|\s-f|\s\+\S+)")
+# "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
 EXISTING = re.compile(r"(?i)\b(?:existing|existentes?|ya existe\w*)\b")
 
 
