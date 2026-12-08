@@ -10,6 +10,9 @@
     "PreToolUse": [
       { "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\"", "timeout": 30 } ] }
     ],
+    "InstructionsLoaded": [
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\"", "timeout": 10 } ] }
+    ],
     "Stop": [
       { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\"", "timeout": 40 } ] }
     ]

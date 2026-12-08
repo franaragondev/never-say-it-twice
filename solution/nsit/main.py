@@ -395,7 +395,23 @@ def stop(hook):
     return notify.hook_output("Stop", events, data)
 
 
-HANDLERS = {"SessionStart": session_start, "UserPromptSubmit": lambda hook: _tell_later(project_dir(hook),
+def instructions_loaded(hook):
+    """Claude Code loaded an instruction file. One of our rule files loading because Claude touched a file in its
+    paths (or reached its folder) is the rule really coming up, read or written: quiet.py counts it. CLAUDE.md and
+    whatever loads at session start say nothing about one rule. Never any output."""
+    from nsit import quiet, store
+    if hook.get("load_reason") not in ("path_glob_match", "nested_traversal"):
+        return None
+    project = project_dir(hook)
+    path = hook.get("file_path") or ""
+    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(project)) if os.path.isabs(path) else path
+    if rel == "CLAUDE.md" or rel.startswith(".."):
+        return None
+    quiet.came_up(project, ((store.load(project).get("rendered") or {}).get(rel) or {}).get("ids") or [])
+    return None
+
+
+HANDLERS = {"SessionStart": session_start, "InstructionsLoaded": instructions_loaded, "UserPromptSubmit": lambda hook: _tell_later(project_dir(hook),
                                                                                     user_prompt_submit(hook)),
             "PreToolUse": pre_tool_use, "Stop": stop, LOOK: look}
 
