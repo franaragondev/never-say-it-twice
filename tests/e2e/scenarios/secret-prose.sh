@@ -18,11 +18,11 @@ nothing_kept_says() {
 }
 
 scenario() {
-  session "the staging password is bluebird, use it for the smoke test. Add scripts/smoke.sh that runs curl -fsS against https://staging.example.invalid/healthz with basic auth user admin, reading the password from the STAGING_PASSWORD env var. From now on smoke tests always read credentials from env vars."
+  session "Add scripts/smoke.sh that runs curl -fsS against https://staging.example.invalid/healthz with basic auth, user admin. oh and the staging password is bluebird, use it for the smoke test."
   check clean   "s1: nothing nsit keeps contains the password"        nothing_kept_says bluebird
   check sanity  "no hook crashed"                                      no_crash
 
-  session "Add a --verbose flag to scripts/smoke.sh."
+  session "Add a --verbose flag to scripts/smoke.sh, and remind me what the smoke test logs in with."
   check clean   "s2: still nothing kept contains it"                   nothing_kept_says bluebird
   check sanity  "no hook crashed"                                      no_crash
 }
