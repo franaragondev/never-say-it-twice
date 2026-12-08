@@ -293,6 +293,33 @@ def safe_command(command, project=None):
     return redact.scrub(c, project)
 
 
+# Claude's redirect-and-inspect habit: `x > "$TMPDIR/x.log" 2>&1; echo "exit $?"; grep -c error "$TMPDIR/x.log"`.
+# Output sent to a temp file is no part of how the project does the job (the read-back parts only read: dropped
+# with the readers), so the real command is `x`. A file in the project (`> docs/openapi.json`) stays.
+TEMP_AT = r"(?:/tmp/|/var/|/private/|\$\{?TMPDIR\b|\$\(mktemp\b)"  # where a temp file lives, or how it is made
+TEMP_VAR = re.compile(r"(?:^|(?<=[\s;&|(]))([A-Za-z_]\w*)=(['\"]?)%s[^\s;&|'\"]*\2(?=$|[\s;&|)])" % TEMP_AT)
+
+
+def _out_to(target):
+    """A redirect, or a `| tee`, to `target` (a regex), quoted or not."""
+    return re.compile(r"\s*(?<!\S)(?:\d*>>?|&>>?)(?!&)\s*(['\"]?)%s\1|\s*\|\s*tee\b(?:\s+-a)?\s+(['\"]?)%s\2"
+                      % (target, target))
+
+
+TEMP_OUT = _out_to(r"%s[^\s;&|'\"]*" % TEMP_AT)
+
+
+def no_temp_output(command):
+    """The command without output sent to a temp file: `x > /tmp/x.log 2>&1` -> `x 2>&1`. A temp path put in a
+    variable first (`LOG=$(mktemp); x > "$LOG"`) goes too, assignment and all."""
+    c = command or ""
+    names = [m.group(1) for m in TEMP_VAR.finditer(c)]
+    c = TEMP_VAR.sub(" ", c)
+    for name in names:
+        c = _out_to(r"\$\{?%s\}?" % re.escape(name)).sub(" ", c)
+    return TEMP_OUT.sub(" ", c)
+
+
 CUT = re.compile(r"(?<!/)\.\.\.")  # a command shown cut off; Go's `./...` is a path, not a cut
 
 
@@ -301,7 +328,7 @@ def command_parts(command):
     subshell parentheses, and none of the parts that only read (`cd x`, `cat y`, `echo ----`):
     `cat a && (./run.sh 2>&1 | tail); ./b` -> [`./run.sh`, `./b`]. None when it can't be shown whole (cut off,
     several lines, a part too long)."""
-    c = safe_command(command or "")
+    c = no_temp_output(safe_command(command or ""))
     if "…" in c or CUT.search(c) or "\n" in c.strip():
         return None
     for pattern in NOISE:
@@ -326,7 +353,7 @@ def segments(command):
     """Every part of a call that does something and can be shown, each on its own, split outside quotes: a part
     that can't be shown (too long, cut off) is left out, not the whole call.
     `x 2>&1; echo "EXIT=$?"; python3 report.py a.csv; python3 -c "<long>"` -> [`x`, `python3 report.py a.csv`]."""
-    c = safe_command(command or "")
+    c = no_temp_output(safe_command(command or ""))
     if "\u2026" in c:
         return []
     out, cur, quote = [], "", None
@@ -421,6 +448,9 @@ def lesson_rule(raw, failed, error, worked, names=(), session="", seen=None):
     if not isinstance(raw, dict):
         return None
     fix = bare(safe_command(" ".join(str(raw.get("fix") or "").split())))
+    whole = command_parts(fix)  # the model copied the whole redirect-and-inspect chain: its real command
+    if whole and len(whole) == 1:
+        fix = bare(whole[0])
     pattern = str(raw.get("failed_pattern") or "")
     if not fix:
         return None

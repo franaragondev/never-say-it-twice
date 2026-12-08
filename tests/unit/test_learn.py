@@ -25,6 +25,43 @@ def transcript(path, calls):
 
 
 class PartsTest(unittest.TestCase):
+    # Claude's redirect-and-inspect habit: run it into a temp log, then read the log back. The real command is the
+    # first part alone (a video run: "drop: lesson answer empty", both asks, for this exact chain)
+    T = "/var/folders/3_/abcd1234/T/claude-5f2a"
+    CHAIN = ('npx --no-install tsc --noEmit --incremental false > "%s/tsc.log" 2>&1; echo "exit $?"; '
+             'grep -c \'error TS\' "%s/tsc.log"; head -30 "%s/tsc.log"' % (T, T, T))
+
+    def test_a_redirect_to_a_temp_log_and_its_read_back_reduce_to_the_real_command(self):
+        real = "npx --no-install tsc --noEmit --incremental false"
+        self.assertEqual(learn.command_parts(self.CHAIN), [real])
+        self.assertEqual(learn.segments(self.CHAIN), [real])
+        self.assertEqual(learn.command_parts('pytest -q > "$TMPDIR/out.txt" 2>&1; tail -20 "$TMPDIR/out.txt"'),
+                         ["pytest -q"])
+        self.assertEqual(learn.command_parts("go test ./pkg/... 2>&1 | tee /tmp/go.log | tail -5"),
+                         ["go test ./pkg/..."])
+        # the log path in a variable first: the assignment and the redirect to it go (seen on main: a lesson
+        # "Use `npx tsc --noEmit`, not `LOG="${TMPDIR:-/tmp}/typecheck.log"`")
+        self.assertEqual(learn.command_parts('LOG="${TMPDIR:-/tmp}/typecheck.log"; npm run typecheck > "$LOG" 2>&1; '
+                                             'echo "exit $?"; grep -c "error TS" "$LOG"; head -30 "$LOG"'),
+                         ["npm run typecheck"])
+        self.assertEqual(learn.segments('LOG=$(mktemp); npx tsc --noEmit -p tsconfig.app.json > "${LOG}" 2>&1; '
+                                        'echo "exit=$?"; head -30 "$LOG"'),
+                         ["npx tsc --noEmit -p tsconfig.app.json"])
+        # a file the project keeps is part of the job: it stays
+        self.assertEqual(learn.command_parts("npx openapi-gen > docs/openapi.json"),
+                         ["npx openapi-gen > docs/openapi.json"])
+
+    def test_the_typecheck_lesson_holds_up_from_the_chain(self):
+        out = 'npm error Missing script: "typecheck"\nnpm error\nnpm error To see a list of scripts, run:'
+        found = learn.pairs([("npm run typecheck", False, out), (self.CHAIN, True, "exit 0\n0\n")])
+        self.assertEqual(found[0][2], ["npx --no-install tsc --noEmit --incremental false"])
+        why = "package.json has no typecheck script, so npm says Missing script; tsc runs directly."
+        for fix in ("npx --no-install tsc --noEmit --incremental false", self.CHAIN):  # the model may copy it whole
+            kept = learn._lessons([{"case": 1, "fix": fix, "failed_pattern": "npm run typecheck", "why": why}],
+                                  found, "s")[0]
+            self.assertEqual([r["text"].split(",")[0] for r in kept],
+                             ["Use `npx --no-install tsc --noEmit --incremental false`"], fix)
+
     def setUp(self):
         redact._cache.clear()
         self.tmp = tempfile.TemporaryDirectory()
