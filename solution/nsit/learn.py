@@ -274,6 +274,7 @@ SAFE = [  # (pattern, replacement): a command is never kept as typed
      r"\1<secret>"),                                                                       # --token X, --password=X
     (re.compile(r"(?i)(\b(?:mysql\w*|mariadb\w*)\b[^\n;&|]*?\s-p\s+)(?!-)(?:'[^']*'|\"[^\"]*\"|\S+)"),
      r"\1<secret>"),                                                                       # mysql -p X: always it
+    (redact.DB_PASS, r"\1<secret>"),                                                   # redis-cli -a X, mongosh -p X
     (re.compile(r"(\s-u\s+)(?!-)(?!\d+(?:\s|$))(?:'[^']*'|\"[^\"]*\"|\S+)"), r"\1<secret>"),    # -u X
     # -p X (not -p 22, and not a file or "." either: `tsc -p tsconfig.json` names the project, no password)
     (re.compile(r"(\s-p\s+)(?!-)(?!\d+(?:\s|$))(?!%s(?:\s|$))(?:'[^']*'|\"[^\"]*\"|\S+)" % FILE_ARG), r"\1<secret>"),

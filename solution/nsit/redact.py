@@ -52,6 +52,10 @@ QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|a
                    r"client[_-]?secret|code)=)[^&\s'\"#]+")
 CLI = re.compile(r"(?i)\b((?:curl|wget|http)\b[^\n]*?\s(?:-u|--user)[\s=]+)(['\"]?)(?!<\w+>)[^\s'\"]+\2|"
                  r"\b((?:mysql\w*|mariadb\w*)\b[^\n]*?\s-p)(?=\S)(?!<\w+>)\S+")
+# the password flags of database shells: redis-cli -a X / --pass X, mongosh and mongo -p X / --pass(word) X
+DB_PASS = re.compile(r"(?i)\b((?:redis-cli\b[^\n;&|]*?\s(?:-a\s*|--pass(?:=|\s+))|"
+                     r"(?:mongosh|mongo)\b[^\n;&|]*?\s(?:-p\s*|--pass(?:word)?(?:=|\s+))))"
+                     r"(?!-)(?!<\w+>|\[redacted)([^\s'\"]+)")
 SECRET_NAME = (r"[\w.-]*(?:passw(?:or)?d|passphrase|pass|pwd|pw|secret|token|api[_-]?key|apikey|access[_-]?key|"
                r"private[_-]?key|accountkey|key|credentials?|creds?|auth(?!or)|authorization)[\w.-]*")
 QUOTED = re.compile(r"(?i)\b(%s)([\"']?\s*[:=]\s*)([\"'])((?:(?!\3)[^\n]){1,200})\3" % SECRET_NAME)
@@ -263,6 +267,7 @@ def scrub(text, project=None):
     text = BEARER.sub(r"\1[redacted]", text)
     text = CLI.sub(lambda m: (m.group(1) + m.group(2) + "[redacted]" + m.group(2)) if m.group(1) else
                    m.group(3) + "[redacted]", text)
+    text = DB_PASS.sub(r"\1[redacted]", text)
     text = QUOTED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(4)) else
                       "%s%s%s[redacted]%s" % (m.group(1), m.group(2), m.group(3), m.group(3)), text)
     text = ASSIGNED.sub(lambda m: m.group(0) if NOT_A_VALUE.match(m.group(5)) or
