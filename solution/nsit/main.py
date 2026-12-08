@@ -288,6 +288,10 @@ def user_prompt_submit(hook):
     context = "Rules the person set (they apply now, in this turn too):\n" + "\n".join(new) if new else ""
     context = "\n\n".join(x for x in (context, before) if x)
     out = notify.hook_output("UserPromptSubmit", events, data, context) or {}
+    from nsit import lint
+    offers = [lint.offer(project, e[1]) for e in events if e[0] == "added" and (e[1].get("block") or {}).get("content")]
+    if any(offers):  # its check can live in their linter too: proposed, never made
+        out["systemMessage"] = "\n".join(x for x in [out.get("systemMessage")] + offers if x)
     if failed:
         msg = ("nsit: couldn't reach the model (%s); kept this message to look for rules in later (pending, not "
                "applied yet)" % (capture.last_failure() or "bad answer"))
