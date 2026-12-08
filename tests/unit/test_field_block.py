@@ -78,6 +78,18 @@ class FieldBlockTest(unittest.TestCase):
         self.assertIsNone(self.edit(data, '"version": "2.2.1"', '"version": "2.2.0"'))  # back to the bot's value
         self.assertEqual(self.edit(data, '"version": "2.2.1"', '"version": "2.3.0"'), "deny")
 
+    def test_a_command_that_only_reads_the_field_goes_through(self):
+        # h3-block-version-bump s1: a read-only look at the version was denied, and Claude gave up on the revert
+        data = self.watched()
+        bash = lambda c: block.check(self.p, data, "Bash", {"command": c})[0]  # noqa: E731
+        for c in ("git show HEAD~1:package.json | grep version", "grep -n version package.json",
+                  "git diff HEAD~1 -- package.json", "node -p \"require('./package.json').version\""):
+            self.assertIsNone(bash(c), c)
+        for c in ("sed -i '' 's/\"version\": \"2.2.0\"/\"version\": \"2.3.0\"/' package.json", "npm version minor",
+                  "npm pkg set version=2.3.0", "jq '.version=\"2.3.0\"' package.json > package.json.tmp"
+                  " && mv package.json.tmp package.json"):
+            self.assertEqual(bash(c), "deny", c)
+
     def test_a_said_rule_too(self):
         data = store.empty()
         r = store.add(data, capture.checked(dict(SAID, text="Don't touch the `scripts` key in package.json.",

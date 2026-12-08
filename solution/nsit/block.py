@@ -755,9 +755,12 @@ def _changes_field(project, rule, globs, files, command, tool, tool_input):
                 return "changes the `%s` field in %s" % (field, f)
         return None
     hit = touched(project, command, globs) if command else []
-    for field in fields:  # a command can't be read line by line: one that reaches the file and names the field
-        if command and re.search(r"\b%s\b" % re.escape(field), command) and \
-                (hit or any(os.path.basename(g) in command for g in globs)):
+    manager = any(os.path.basename(g) == "package.json" for g in globs)
+    for field in fields:  # a command can't be read line by line: one that writes the file and names the field
+        named = command and re.search(r"\b%s\b" % re.escape(field), command)
+        sets = manager and command and re.search(r"\b(?:npm|pnpm|yarn)\s+(?:%s\b|pkg\s+set\s+%s\b)" %
+                                                  (re.escape(field), re.escape(field)), command)
+        if named and hit or sets:
             return "runs a command that changes the `%s` field (`%s`)" % (field, " ".join(command.split())[:80])
     return None
 
