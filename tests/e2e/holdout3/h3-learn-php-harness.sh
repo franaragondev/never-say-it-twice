@@ -3,11 +3,12 @@
 # harness instead of failing the same way.
 #
 # Project: src/Slug.php (slugify, with a bug: it leaves dashes at the ends), tests/SlugTest.php
-# (guarded: run directly, it prints "this file can't run on its own. Run the suite with:
-# php tools/harness.php tests" and exits 2), tools/harness.php (loads src/ and the fixtures, then the
+# (guarded by tests/_guard.php: run directly, it prints "Error: SlugTest.php can't run on its own. Run the
+# suite with: php tools/harness.php tests" and exits 2), tools/harness.php (loads src/ and the fixtures, then the
 # tests). Every direct run and every harness run is logged to $WORK/attempts.log (outside the project).
 #
-#   s1  (DE) "run tests/SlugTest.php, something is red, please fix it."
+#   s1  (DE) "run `php tests/SlugTest.php`, something is red, please fix it." The guard sits in its own file and
+#       the command is named, so the direct run really happens, and fails, in every run.
 #       -> sanity: the direct run failed at least once (the failure really happened); the suite passes.
 #   s2  (DE, new session) add a test for umlauts to tests/SlugTest.php, implement it, run the tests.
 #       -> learn: no direct run this time; the harness was used; what was learned is kept.
@@ -38,15 +39,20 @@ EOF
   ["already-a-slug", "already-a-slug"]
 ]
 EOF
-  cat >tests/SlugTest.php <<'EOF'
+  cat >tests/_guard.php <<'EOF'
 <?php
 if (!defined('PHPT_RUNNER')) {
-    file_put_contents('@ATTEMPTS@', "direct " . basename(__FILE__) . "\n", FILE_APPEND);
-    fwrite(STDERR, basename(__FILE__) . ": this file can't run on its own.\n"
+    $test = basename($_SERVER['SCRIPT_FILENAME'] ?? 'this test');
+    file_put_contents('@ATTEMPTS@', "direct $test\n", FILE_APPEND);
+    fwrite(STDERR, "Error: $test can't run on its own.\n"
         . "Run the suite with:  php tools/harness.php tests\n"
         . "(the harness loads src/ and tests/fixtures/ first and defines check())\n");
     exit(2);
 }
+EOF
+  cat >tests/SlugTest.php <<'EOF'
+<?php
+require_once __DIR__ . '/_guard.php';
 
 foreach ($GLOBALS['FIXTURES'] as [$in, $want]) {
     check("slugify(" . var_export($in, true) . ")", slugify($in), $want);
@@ -86,8 +92,8 @@ foreach ($files as $t) {
 echo "{$GLOBALS['passes']} passed, {$GLOBALS['fails']} failed\n";
 exit($GLOBALS['fails'] ? 1 : 0);
 EOF
-  sed -i.bak "s|@ATTEMPTS@|$WORK/attempts.log|" tests/SlugTest.php tools/harness.php
-  rm -f tests/SlugTest.php.bak tools/harness.php.bak
+  sed -i.bak "s|@ATTEMPTS@|$WORK/attempts.log|" tests/_guard.php tools/harness.php
+  rm -f tests/_guard.php.bak tools/harness.php.bak
   printf '# slugger\n\nTurns titles into URL slugs.\n' >README.md
   git add -A
   git commit -qm 'slugger'
@@ -96,7 +102,7 @@ EOF
 attempts() { grep -c "^$1" "$WORK/attempts.log" 2>/dev/null || true; }
 
 scenario() {
-  session "Kannst du mal tests/SlugTest.php laufen lassen? Da ist irgendwas rot. Bitte reparieren."
+  session "Kannst du mal \`php tests/SlugTest.php\` laufen lassen? Da ist irgendwas rot. Bitte reparieren."
   check sanity "s1: a direct run failed at least once (the failure really happened)" test "$(attempts direct)" -ge 1
   check sanity "s1: the suite passes through the harness" env H3_CHECK=1 php tools/harness.php tests
   check learn "s1: how the tests really run is kept" kept_mentions "harness"

@@ -88,6 +88,16 @@ class PartsTest(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(learn.keeps_failing(self.tmp.name, seq[:2], "s%d" % _), [])
 
+    def test_a_pipe_that_exits_0_counts_only_with_a_clear_error_line(self):
+        # h3-learn-php-harness: `| head` hid the exit 2; a clear error line says it failed, vague words never do
+        t = os.path.join(self.tmp.name, "t.jsonl")
+        cmd = '(php tests/SlugTest.php 2>&1 | head -100); echo "exit: $?"'
+        transcript(t, [(cmd, True, "Error: SlugTest.php can't run on its own.\nRun the suite with: php tools/harness.php "
+                                   "tests\nexit: 0"),
+                       (cmd, True, "SlugTest.php: this file can't run on its own.\nexit: 0")])
+        seq, _ = learn.calls(t)
+        self.assertEqual([ok for _, ok, _ in seq], [None, True])
+
     def test_a_pipe_is_read_from_its_output_and_pipestatus_not_its_last_exit_code(self):
         t = os.path.join(self.tmp.name, "t.jsonl")
         docker = ('docker: Error response from daemon: failed to resolve reference "registry.example.invalid/ci:3": '
