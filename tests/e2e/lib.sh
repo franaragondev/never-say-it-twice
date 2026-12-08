@@ -125,7 +125,7 @@ kept_line_complete() {
     while IFS= read -r line; do
       printf '%s' "$line" | grep -qiE "$1" || continue
       printf '%s' "$line" | grep -q 'why:' || continue
-      printf '%s' "$line" | grep -qE 'source: (said by|hand edit by|from)' || continue
+      printf '%s' "$line" | grep -qE 'source: (said by|relayed by|hand edit by|from)' || continue
       printf '%s' "$line" | grep -qE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' || continue
       case "$f" in CLAUDE.md) ;; *) printf '%s' "$line" | grep -q 'where:' || continue ;; esac
       return 0

@@ -47,6 +47,7 @@ SCHEMA = {
             "why": {"type": "string"},
             "by": {"type": "string"},
             "decided_by": {"type": "string"},
+            "relayed": {"type": "boolean"},
             "paths": {"type": "array", "items": {"type": "string"}},
             "commands": {"type": "array", "items": {"type": "string"}},
             "until_kind": {"enum": list(UNTIL)},
@@ -86,6 +87,9 @@ For each rule:
   ("Marina is redoing it") decided nothing.
 - paths: project paths or globs it applies to, from the file list ([] = whole project).
   commands: regexes for the shell commands it applies to ([] = none). Use paths OR commands only if it is limited to them.
+- relayed: true only when the rule comes from someone else's own message that the person pasted or forwarded (a Slack
+  message, an email, a review comment, usually with the sender's name or a time above it): decided_by is then its
+  sender. When the person tells it in their own words ("heads up from Kofi: leave X alone", "Marina says ..."), false.
 - until: when it stops applying. branch-merged (value = branch name from the list), tag (value = tag name),
   file-exists / file-absent (value = path), date (value = YYYY-MM-DD), else never. until_text: the person's words for the end, at most 10, no comment of yours; "" if never.
 - prohibits: true if it says NOT to do something checkable (touch a file, run a command).
@@ -480,6 +484,7 @@ def checked(raw, data, git_user=""):
         "why": _why_naming(raw.get("why"), "" if raw.get("decided_by") else raw.get("by"), git_user),  # "" if none
         "by": git_user or "user",  # always the person speaking: a name the remark gives goes into why or decided_by
         **({"decided_by": str(raw["decided_by"])} if raw.get("decided_by") else {}),
+        **({"relayed": True} if raw.get("relayed") is True and raw.get("decided_by") else {}),  # a sender they typed
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
         "until": {"kind": kind, "value": value if kind != "never" else "", "text": until_words(raw.get("until_text"))},
         "block": (dict({"paths": block_paths, "commands": block_cmds}, **({"content": content} if content else {}))
@@ -815,6 +820,15 @@ def _with_siblings(project, path):
     return path
 
 
+# A message someone else wrote, pasted in: a "> " quote, an email header, or a sender line with a time ("Sam, 9:14 AM")
+PASTED = re.compile(r"(?m)^\s*>|^\s*(from|de|von|subject|asunto|objet)\s*:|^\W*\w[\w .'*-]{0,40}[\s,]+\d{1,2}:\d{2}\b",
+                    re.IGNORECASE)
+
+
+def pasted(message):
+    return bool(PASTED.search(str(message or "")))
+
+
 def foreign_why(why, said):
     """Is this why the model's own words, not the person's (or the failure's)? More than one word they didn't use, and
     under 60% of its words theirs: a reason made up, or a description of the remark itself ("the user asked for this
@@ -870,6 +884,8 @@ def _grounded(answer, data, user, seen, said, data_text, spoken=None, message=No
             name = " ".join(str(a["decided_by"]).split())[:60]
             a = dict(a, decided_by=name if _wrote(name, said if spoken is None else spoken) and
                      name.casefold() != (user or "").casefold() else "")
+        if isinstance(a, dict) and a.get("relayed") and not pasted(said if spoken is None else spoken):
+            a = dict(a, relayed=False)  # told in their own words ("heads up from Kofi: ..."): said, not relayed
         if isinstance(a, dict) and (foreign_why(a.get("why"), said if spoken is None else spoken) or
                                     only_a_name(a.get("why"), said if spoken is None else spoken)):
             a = dict(a, why="")  # a reason they didn't give ("the user stated it as…") is no reason: not given

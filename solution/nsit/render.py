@@ -71,7 +71,18 @@ def source_text(rule, short=False):
         commit = (rule.get("origin") or {}).get("commit")
         return "written in CLAUDE.md by %s%s" % (by, " in %s" % commit if commit else "")
     decided = _flat(rule.get("decided_by"))
-    return "said by %s%s" % (by, ", decided by %s" % decided if decided and decided != by else "")
+    # a pasted message (Slack, email, review): the person only passed it on; its sender is who asked
+    verb = "relayed" if rule.get("relayed") and decided else "said"
+    return "%s by %s%s" % (verb, by, ", decided by %s" % decided if decided and decided != by else "")
+
+
+def who(rule):
+    """Who a reminder names: "by Dev", or with the one who decided ("relayed by Dev, decided by Sam Okafor")."""
+    by = _flat(rule.get("by")) or "user"
+    decided = _flat(rule.get("decided_by"))
+    if decided and decided != by:
+        return "%s by %s, decided by %s" % ("relayed" if rule.get("relayed") else "said", by, decided)
+    return "by %s" % by
 
 
 def lesson_source(rule):

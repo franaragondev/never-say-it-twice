@@ -790,8 +790,8 @@ def moments(data, tool, tool_input):
         for pattern in r["where"]["commands"]:
             try:
                 if command and runs(pattern, command):
-                    out.append("Before this command: rule %s says \"%s\" (why: %s; by %s)." % (
-                        r["id"], r["text"], r.get("why") or "-", r.get("by") or "user"))
+                    out.append("Before this command: rule %s says \"%s\" (why: %s; %s)." % (
+                        r["id"], r["text"], r.get("why") or "-", render.who(r)))
                     break
             except re.error:
                 continue
@@ -823,7 +823,7 @@ def at_prompt(data, prompt, ids=None):
     picked = [r for _, _, r in sorted(scored)[:AT_PROMPT]]
     if ids is not None:  # the caller counts them as come up (quiet.py)
         ids += [r["id"] for r in picked]
-    return ['rule %s: "%s" (why: %s; by %s)' % (r["id"], r["text"], r.get("why") or "-", r.get("by") or "user")
+    return ['rule %s: "%s" (why: %s; %s)' % (r["id"], r["text"], r.get("why") or "-", render.who(r))
             for r in picked]
 
 

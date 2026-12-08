@@ -235,6 +235,7 @@ def _normalize(rule, date):
         "why": (rule.get("why") or "").strip(),
         "by": (rule.get("by") or "user").strip(),
         **({"decided_by": rule["decided_by"].strip()} if (rule.get("decided_by") or "").strip() else {}),
+        **({"relayed": True} if rule.get("relayed") is True and (rule.get("decided_by") or "").strip() else {}),
         "date": rule.get("date") or date,
         "session": (rule.get("session") or "")[:8],
         "source": rule.get("source") or "said",

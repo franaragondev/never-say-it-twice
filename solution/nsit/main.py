@@ -332,13 +332,14 @@ def pre_tool_use(hook):
                 continue
             if r.get("part"):  # the rule forbids part of this file: touching it is no break, only the moment
                 r["reminded"] = r.get("reminded", 0) + 1
-                remind.append("This %s. Rule %s covers part of it: \"%s\" (why: %s; by %s). Leave that part as it "
-                              "is." % (what, r["id"], r["text"], r["why"], r["by"]))
+                remind.append("This %s. Rule %s covers part of it: \"%s\" (why: %s; %s). Leave that part as it "
+                              "is." % (what, r["id"], r["text"], r["why"], render.who(r)))
                 continue
             if r["level"] == "remind":
                 r["reminded"] = r.get("reminded", 0) + 1
-                remind.append("This %s, which breaks rule %s: \"%s\" (why: %s; by %s). Unless the person asked "
-                              "for exactly this, stop and do it another way." % (what, r["id"], r["text"], r["why"], r["by"]))
+                remind.append("This %s, which breaks rule %s: \"%s\" (why: %s; %s). Unless the person asked "
+                              "for exactly this, stop and do it another way." % (what, r["id"], r["text"], r["why"],
+                                                                                   render.who(r)))
             events.append(("broken", r, what, block.count(data, r)))
         render.sync(project, data, session)
     quiet.broke(project, [e[1]["id"] for e in events])  # the person may correct it at the next prompt
