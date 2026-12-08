@@ -80,6 +80,15 @@ class SafeCommandTest(unittest.TestCase):
             "tsc --noEmit -p .": "tsc --noEmit -p .",
             "./deploy.sh -p hunter2 --env staging": "./deploy.sh -p <secret> --env staging",
             "mysql -u root -p hunter2.json app": "mysql -u <secret> -p <secret> app",
+            "redis-cli -a S3cretPw": "redis-cli -a <secret>",
+            "redis-cli -h db -a S3cretPw ping": "redis-cli -h db -a <secret> ping",
+            "redis-cli -aS3cretPw ping": "redis-cli -a<secret> ping",
+            "redis-cli --pass S3cretPw ping": "redis-cli --pass <secret> ping",
+            "mongosh -u admin -p S3cretPw": "mongosh -u <secret> -p <secret>",
+            "mongosh --password=S3cretPw": "mongosh --password=<secret>",
+            "mongo -pS3cretPw": "mongo -p<secret>",
+            "redis-cli -h db -p 6379 ping": "redis-cli -h db -p 6379 ping",
+            "tar -a -cf out.tar.zst dist": "tar -a -cf out.tar.zst dist",
             "python3 -m unittest discover -s tests -v": "python3 -m unittest discover -s tests -v",
         }
         for typed, kept in cases.items():
