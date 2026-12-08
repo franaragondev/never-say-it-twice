@@ -415,6 +415,8 @@ def broken(project, rule, files, command, tool=None, tool_input=None):
         if what:
             return what
     globs = rule["block"]["paths"]
+    if rule["block"].get("fields"):
+        return _changes_field(project, rule["block"]["fields"], globs, files, command, tool, tool_input or {})
     hit = [f for f in files if matches(f, globs)] if files is not None else touched(project, command, globs)
     if hit:
         named = all(os.path.basename(f).casefold() in command.casefold() for f in hit) if command else True
@@ -707,6 +709,31 @@ def _uses(project, rule, name, files, command, tool, tool_input):
                     return "adds `%s` to %s (it uses %s)" % (" ".join(l.split())[:120], f, name)
     hit = installs(name, command) if command else None
     return "installs %s (`%s`)" % (name, hit) if hit else None
+
+
+def _sets_field(field, line):
+    """Does this line set that field: `"version": ...`, `version = ...`, `version: ...`?"""
+    return bool(re.search(r"(?:^|[\s\"'{,])%s[\"']?\s*[:=]" % re.escape(field), line))
+
+
+def _changes_field(project, fields, globs, files, command, tool, tool_input):
+    """Why this action changes a field a rule keeps, or None: only a changed line holding it counts."""
+    if files is not None:
+        if tool not in ("Edit", "Write", "MultiEdit"):
+            return None
+        for f in (f for f in files if matches(f, globs)):
+            old, new = _before_after(project, f, tool, tool_input)
+            changed = set(old.splitlines()) ^ set(new.splitlines())
+            for field in fields:
+                if any(_sets_field(field, l) for l in changed):
+                    return "changes the `%s` field in %s" % (field, f)
+        return None
+    hit = touched(project, command, globs) if command else []
+    for field in fields:  # a command can't be read line by line: one that reaches the file and names the field
+        if command and re.search(r"\b%s\b" % re.escape(field), command) and \
+                (hit or any(os.path.basename(g) in command for g in globs)):
+            return "runs a command that changes the `%s` field (`%s`)" % (field, " ".join(command.split())[:80])
+    return None
 
 
 def _before_after(project, f, tool, tool_input):

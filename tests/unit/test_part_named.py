@@ -41,12 +41,14 @@ class PartNamedTest(unittest.TestCase):
                                           "until_text": ""}], seen)
         return written.tracked(data), data
 
-    def test_a_line_about_a_field_reminds_when_the_file_is_edited(self):
+    def test_a_line_about_a_field_never_denies_the_whole_file(self):
+        # a named field blocks only where it changes (test_field_block.py); other edits of the file go through
         rules, data = self.line("Never change the `version` field in package.json by hand: the release bot bumps it.",
                                 ["package.json"])
-        self.assertEqual([(r["level"], r.get("part")) for r in rules], [("remind", True)])
-        decision, _, hits = block.check(self.p, data, "Edit", {"file_path": os.path.join(self.p, "package.json")})
-        self.assertEqual((decision, len(hits)), (None, 1))
+        self.assertEqual([r["block"].get("fields") for r in rules], [["version"]])
+        decision, _, _ = block.check(self.p, data, "Edit", {"file_path": os.path.join(self.p, "package.json"),
+                                                            "old_string": "{", "new_string": "{ "})
+        self.assertIsNone(decision)
 
     def test_a_line_about_what_a_file_holds_reminds(self):
         rules, data = self.line("Keep merge.js free of npm dependencies.", ["merge.js"])
