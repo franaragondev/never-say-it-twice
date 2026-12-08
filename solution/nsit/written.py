@@ -108,11 +108,14 @@ def _marks(project):
 
 def nothing_to_watch(project):
     """These lines hold nothing checkable: noted in the ledger, so we don't ask again, but only in a project we
-    already keep something in. Elsewhere nothing is noted, and the next session asks again in the background."""
-    if not os.path.isdir(os.path.dirname(store.ledger_path(project))):
-        return
+    already keep something in, or whose lines state values we keep an eye on (facts.py). Elsewhere nothing is noted,
+    and the next session asks again in the background."""
+    from nsit import facts
+    if not os.path.isdir(os.path.dirname(store.ledger_path(project))) and not facts.record(project, store.empty()):
+        return  # nothing kept here, and no values of theirs to keep an eye on
     with store.update(project) as data:
         data["claude_md"] = {"hash": digest(project)}
+        facts.record(project, data)
 
 
 def due(project, data):
@@ -212,8 +215,9 @@ def reconcile(project, data, answer, seen, session="", date=None):
         if spec and any(spec["block"].values()) and seen[n].strip() not in (data.get("ignored_lines") or []):
             forbids = item.get("prohibits") is True and bool(NEGATION.search(full))
             # a prohibition of part of a file: remind when it's edited, never deny (preferences climb as before)
-            part = forbids and item.get("covers_all") is not True and not spec["block"]["commands"] and \
-                not capture.BY_HAND.search(full)  # a command, or "by hand" (all of Claude's edits): whole
+            named = bool(capture.PART.search(full))  # a field, a section, what it holds: part, whatever else it says
+            part = not spec["block"]["commands"] and (named or forbids and item.get("covers_all") is not True and
+                                                      not capture.BY_HAND.search(full))  # a command, or "by hand": whole
             want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part, more=more,
                                              level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []
@@ -245,6 +249,8 @@ def reconcile(project, data, answer, seen, session="", date=None):
                            **({"commit": commit} if commit else {}))
         events.append(("tracked", r))
     data["claude_md"] = {"hash": digest(project)}
+    from nsit import facts
+    facts.record(project, data)  # the values their lines state, and where the project says them
     return events
 
 

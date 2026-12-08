@@ -148,6 +148,8 @@ def detail(rule, whole=False):
         out.insert(0, "why in full: %s" % _flat(rule["why"]))
     if rule.get("learned"):
         out.append("learned: %s" % _flat(rule["learned"]))
+    for x in rule.get("replays") or []:  # /nsit:replay: did it change what Claude did?
+        out.append("%s, %s" % (_flat(x.get("what")), x.get("date") or "?"))
     for c in rule.get("confirmed") or []:  # said again: their line stays, what they added is kept here
         out.append("confirmed by %s, %s%s" % (_flat(c.get("by")), c.get("date") or "?",
                                               ": %s" % _flat(c["why"]) if c.get("why") else ""))

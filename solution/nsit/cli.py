@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from nsit import expire, notify, quiet, render, stale, store  # noqa: E402
 
-USAGE = "usage: /nsit:forget <rule id, like r3>  ·  /nsit:retire <rule id>  ·  /nsit:review"
+USAGE = ("usage: /nsit:forget <rule id, like r3>  ·  /nsit:retire <rule id>  ·  /nsit:replay <rule id>  ·  "
+         "/nsit:review")
 
 
 def project_dir():
@@ -56,15 +57,18 @@ def retire(project, rule_id):
     if not os.path.exists(store.ledger_path(project)):
         return "nsit: no rules are kept in this project yet."
     n = quiet.since(project, rule_id)
-    if n < quiet.limit():
+    last = (store.find(store.load(project), rule_id) or {}).get("replays") or [{}]
+    same = last[-1].get("differs") is False  # /nsit:replay showed no difference: the person may retire it now
+    if n < quiet.limit() and not same:
         r = store.find(store.load(project), rule_id)
         if r is None or r.get("status") != "active":
             return "nsit: %s isn't an active rule. /nsit:review lists them." % rule_id
         return ("nsit: %s isn't quiet: it came up %d session(s) ago. /nsit:forget %s ends it anyway."
                 % (rule_id, n, rule_id))
     with store.update(project) as data:
-        r = store.end(data, rule_id, "retired: never came up in %d sessions (confirmed by %s)" % (n, _who(project)),
-                      status="retired")
+        why = "no difference when replayed (%s)" % last[-1].get("commit") if same and n < quiet.limit() else \
+            "never came up in %d sessions" % n
+        r = store.end(data, rule_id, "retired: %s (confirmed by %s)" % (why, _who(project)), status="retired")
         if r is None:
             return "nsit: %s isn't an active rule. /nsit:review lists them." % rule_id
         if r.get("origin"):
@@ -123,6 +127,13 @@ def main(args):
         return forget(project, args[1] if len(args) > 1 else "")
     if args[:1] == ["retire"]:
         return retire(project, args[1] if len(args) > 1 else "")
+    if args[:1] == ["replay"]:
+        from nsit import replay
+        rid = (args[1] if len(args) > 1 else "").strip()
+        return replay.start(project, rid) if re.fullmatch(r"r\d+", rid) else "nsit: name a rule by its id. " + USAGE
+    if args[:1] == ["replay-run"] and len(args) > 1:  # the detached half of /nsit:replay
+        from nsit import replay
+        return replay.run(project, args[1]) or ""
     if args[:1] == ["review"]:
         return review(project)
     return USAGE

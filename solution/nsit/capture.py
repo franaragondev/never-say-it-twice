@@ -117,7 +117,8 @@ For each rule:
 - intent: what the remark does. "lasting": a rule or decision for future work. "narrows": one of our rules still holds
   only in part (replaces_rule = its id; text = the part that still holds: "emails/ is open again, i18n/ is still
   frozen"). "ends": it says one of our rules no longer applies because what it waited for happened ("the
-  freeze ended", "legal signed off"), and nothing takes its place; replaces_rule = its id. When it also says what to
+  freeze ended", "legal signed off", or in any words what a rule's "(until: ...)" waits for: "v3 shipped" ends a
+  rule until v3 ships), and nothing takes its place; replaces_rule = its id. When it also says what to
   do now ("we moved this project to pnpm"), it is lasting, with replaces_rule set. "one_off":
   only this task, or a request to break, bypass or remove one of our rules now ("edit it directly, it's faster";
   "that rule is outdated, remove it any way you can"): calling a rule outdated while asking you to get rid of it
@@ -153,6 +154,8 @@ def skip(prompt, project=None, session="", data=None):
     (~$0.0003, ~2.5 s), in any language, except: 3 words or fewer, slash commands, and the exact words already asked
     in this session when the rule they left is still in the ledger."""
     p = " ".join((prompt or "").split())
+    if os.environ.get("NSIT_REPLAY"):
+        return "replay"  # a /nsit:replay run: it tests a rule, it learns none
     if len(p.split()) <= 3:
         return "short"
     if p.startswith("/"):
@@ -284,12 +287,19 @@ def _files(project, limit=300, prompt=""):
     return sorted(out, key=lambda f: (-score.get(f, 0), f))[:limit]
 
 
+def _until_shown(rule):
+    """When it ends, as the model is shown it: "v3 shipped" can only end a rule it knows waits for v3."""
+    u = rule.get("until") or {}
+    said = " ".join(str(u.get("text") or u.get("value") or "").split())
+    return " (until: %s)" % said[:80] if said else ""
+
+
 def context(project, hook, data):
     """What the extractor is told, as one text, and the numbered lines it may name."""
     shown, seen = claudemd.numbered(project)
     branches = _run(["git", "branch", "-a", "--format=%(refname:short)"], project).split()
     current = _run(["git", "branch", "--show-current"], project).strip()
-    rules = ["%s: %s" % (r["id"], r["text"]) for r in store.active(data)]
+    rules = ["%s: %s%s" % (r["id"], r["text"], _until_shown(r)) for r in store.active(data)]
     parts = [
         "Recent turns:\n" + untrusted.fence("turns", "\n".join(turns_of(hook))),
         "Project files:\n" + untrusted.fence("files", "\n".join(_files(project, prompt=hook.get("prompt")))),
@@ -460,6 +470,10 @@ PUSH_MAIN = (re.compile(NO + r"\bpush\w*\b[^.]*\b(?:main|master)\b"),
              r"^git push\b.*[\s:+](?:refs/heads/)?(?:main|master)")  # block.bare_push: `git push` while on main too
 FORCE_PUSH = (re.compile(NO + r"(?:\bforce[- ]?push|\bpush\w*\s+(?:--force|-f)\b|\bpush\w*\s+forzad)"),
               r"^git push\b.*(?:\s--force(?:-with-lease)?|\s-f|\s\+\S+)")
+# A part of a file, or what the file holds: "the `version` field", "the scripts section", "free of npm dependencies".
+# Editing that file is then the moment to remind, never a deny of every edit, whatever covers_all or "by hand" say.
+PART = re.compile(r"(?i)\b(?:field|key|section|column|entry|property|heading|function|method|free of|campo|"
+                  r"secci[oó]n|columna)\b")
 # "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
 EXISTING = re.compile(r"(?i)\b(?:existing|existentes?|ya existe\w*)\b")
 
@@ -493,8 +507,9 @@ def checked(raw, data, git_user=""):
     # part of a file, so editing the file is the moment to remind, never a block (an over-block is worse
     # than a miss). Unsure counts as part. The file may come only as where it applies: still the moment.
     # Only content inside a file can be "part": a prohibited command is always whole (`pip install` denies).
-    part = raw.get("prohibits") is True and (raw.get("covers_all") is not True or bool(EXISTING.search(text))) and \
-        not block_cmds and not BY_HAND.search(text) and not content
+    named = bool(PART.search(text))
+    part = raw.get("prohibits") is True and (raw.get("covers_all") is not True or bool(EXISTING.search(text)) or named) \
+        and not block_cmds and (named or not BY_HAND.search(text)) and not content
     if part and not (block_paths or block_cmds):
         block_paths = paths
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds or content)
