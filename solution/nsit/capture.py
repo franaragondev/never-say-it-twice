@@ -474,6 +474,17 @@ FORCE_PUSH = (re.compile(NO + r"(?:\bforce[- ]?push|\bpush\w*\s+(?:--force|-f)\b
 # Editing that file is then the moment to remind, never a deny of every edit, whatever covers_all or "by hand" say.
 PART = re.compile(r"(?i)\b(?:field|key|section|column|entry|property|heading|function|method|free of|campo|"
                   r"secci[oó]n|columna)\b")
+# One field of a file, named: "the `version` field", "the key `scripts`". Then only an edit that changes a line
+# holding it is blocked (block.fields); any other edit of that file goes through.
+FIELD = re.compile(r"(?i)`([A-Za-z_][\w.-]*)`\s+(?:field|key|entry|property|campo)\b|"
+                   r"\b(?:field|key|entry|property|campo)\s+`([A-Za-z_][\w.-]*)`")
+
+
+def field_named(text):
+    m = FIELD.search(text or "")
+    return (m.group(1) or m.group(2)) if m else ""
+
+
 # "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
 EXISTING = re.compile(r"(?i)\b(?:existing|existentes?|ya existe\w*)\b")
 
@@ -514,6 +525,8 @@ def checked(raw, data, git_user=""):
         block_paths = paths
     prohibits = raw.get("prohibits") is True and bool(block_paths or block_cmds or content)
     part = part and prohibits
+    fields = [field_named(text)] if part and block_paths and field_named(text) else []
+    part = part and not fields  # one named field: blocked where it changes, nowhere else
     instead = [] if prohibits else _old_commands(block_cmds, text)
     old = store.find(data, str(raw.get("replaces_rule") or ""))
     old = old if old is not None and old.get("status") == "active" and _replaces(text, paths, old, raw) else None
@@ -527,7 +540,8 @@ def checked(raw, data, git_user=""):
         **({"relayed": True} if raw.get("relayed") is True and raw.get("decided_by") else {}),  # a sender they typed
         "where": {"paths": paths, "commands": _regexes(raw.get("commands"))},
         "until": {"kind": kind, "value": value if kind != "never" else "", "text": until_words(raw.get("until_text"))},
-        "block": (dict({"paths": block_paths, "commands": block_cmds}, **({"content": content} if content else {}))
+        "block": (dict({"paths": block_paths, "commands": block_cmds}, **({"content": content} if content else {}),
+                       **({"fields": fields} if fields else {}))
                   if prohibits
                   else {"paths": [], "commands": instead} if instead else {}),
         # A prohibition the person stated, that code can check, is enforced from the start. Running the

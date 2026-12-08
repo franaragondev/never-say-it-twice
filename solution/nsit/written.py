@@ -218,6 +218,9 @@ def reconcile(project, data, answer, seen, session="", date=None):
             named = bool(capture.PART.search(full))  # a field, a section, what it holds: part, whatever else it says
             part = not spec["block"]["commands"] and (named or forbids and item.get("covers_all") is not True and
                                                       not capture.BY_HAND.search(full))  # a command, or "by hand": whole
+            field = capture.field_named(full) if part and forbids and spec["block"]["paths"] else ""
+            if field:  # one named field: blocked where an edit changes it, nowhere else
+                spec, part = dict(spec, block=dict(spec["block"], fields=[field])), False
             want[seen[n].strip()] = (n, dict(spec, stated=item.get("why"), part=part, more=more,
                                              level="remind" if part and forbids else "deny" if forbids else "advise"))
     events = []

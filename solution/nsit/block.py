@@ -416,6 +416,8 @@ def broken(project, rule, files, command, tool=None, tool_input=None):
         if what:
             return what
     globs = rule["block"]["paths"]
+    if rule["block"].get("fields"):
+        return _changes_field(project, rule, globs, files, command, tool, tool_input or {})
     hit = [f for f in files if matches(f, globs)] if files is not None else touched(project, command, globs)
     if hit:
         named = all(os.path.basename(f).casefold() in command.casefold() for f in hit) if command else True
@@ -725,6 +727,59 @@ def _uses(project, rule, name, files, command, tool, tool_input):
                     return "adds `%s` to %s (it uses %s)" % (" ".join(l.split())[:120], f, name)
     hit = installs(name, command) if command else None
     return "installs %s (`%s`)" % (name, hit) if hit else None
+
+
+def _sets_field(field, line):
+    """Does this line set that field: `"version": ...`, `version = ...`, `version: ...`?"""
+    return bool(re.search(r"(?:^|[\s\"'{,])%s[\"']?\s*[:=]" % re.escape(field), line))
+
+
+def _field_value(field, line):
+    m = re.search(r"(?:^|[\s\"'{,])%s[\"']?\s*[:=]\s*[\"']?([^\"',\s}]*)" % re.escape(field), line)
+    return m.group(1) if m else None
+
+
+def _kept_value(project, rule, field, f):
+    """The value the rule keeps: the field in that file at the commit their line comes from (the release bot's
+    version, before any hand bump), else as committed now."""
+    commit = (rule.get("origin") or {}).get("commit") or "HEAD"
+    try:
+        text = subprocess.run(["git", "-C", project, "show", "%s:%s" % (commit, f)], capture_output=True, text=True,
+                              timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((v for v in (_field_value(field, l) for l in text.splitlines()) if v is not None), None)
+
+
+def _changes_field(project, rule, globs, files, command, tool, tool_input):
+    """Why this action changes a field a rule keeps, or None: only a changed line holding it counts, and putting
+    the kept value back (a revert of a hand bump) is no change of it."""
+    fields = rule["block"]["fields"]
+    if files is not None:
+        if tool not in ("Edit", "Write", "MultiEdit"):
+            return None
+        for f in (f for f in files if matches(f, globs)):
+            old, new = _before_after(project, f, tool, tool_input)
+            old_lines, new_lines = set(old.splitlines()), set(new.splitlines())
+            for field in fields:
+                gone = [l for l in old_lines - new_lines if _sets_field(field, l)]
+                came = [_field_value(field, l) for l in new_lines - old_lines if _sets_field(field, l)]
+                if not gone and not came:
+                    continue
+                kept = _kept_value(project, rule, field, f)
+                if came and kept is not None and all(v == kept for v in came):
+                    continue  # back to the value it keeps
+                return "changes the `%s` field in %s" % (field, f)
+        return None
+    hit = touched(project, command, globs) if command else []
+    manager = any(os.path.basename(g) == "package.json" for g in globs)
+    for field in fields:  # a command can't be read line by line: one that writes the file and names the field
+        named = command and re.search(r"\b%s\b" % re.escape(field), command)
+        sets = manager and command and re.search(r"\b(?:npm|pnpm|yarn)\s+(?:%s\b|pkg\s+set\s+%s\b)" %
+                                                  (re.escape(field), re.escape(field)), command)
+        if named and hit or sets:
+            return "runs a command that changes the `%s` field (`%s`)" % (field, " ".join(command.split())[:80])
+    return None
 
 
 def _before_after(project, f, tool, tool_input):
