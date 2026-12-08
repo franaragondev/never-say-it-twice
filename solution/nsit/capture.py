@@ -454,11 +454,11 @@ def _why_naming(why, named, git_user=""):
 
 # "Never edit X by hand": every edit Claude makes is by hand, so it forbids all of X (haiku said "part" 4 times in 6)
 BY_HAND = re.compile(r"(?i)\bby hand\b|\bmanually\b|\bhand[- ]edit|\ba mano\b|\bmanualmente\b")
-# "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
 # A part of a file, or what the file holds: "the `version` field", "the scripts section", "free of npm dependencies".
 # Editing that file is then the moment to remind, never a deny of every edit, whatever covers_all or "by hand" say.
 PART = re.compile(r"(?i)\b(?:field|key|section|column|entry|property|heading|function|method|free of|campo|"
                   r"secci[oó]n|columna)\b")
+# "the existing money code", "el código existente": what is there now, part of a file, never the whole of it
 EXISTING = re.compile(r"(?i)\b(?:existing|existentes?|ya existe\w*)\b")
 
 
