@@ -2,7 +2,8 @@
 
 A Claude Code plugin that keeps what you agree while you work: who said it, when, why, where it applies and until
 when. It puts each rule in the file Claude loads at that moment, ends it when its condition is met, learns from
-commands that fail, keeps your `CLAUDE.md` free of contradictions, and blocks what keeps getting broken.
+commands that fail, keeps your `CLAUDE.md` free of contradictions and stale values, and blocks what keeps getting
+broken.
 
 ## Install
 
@@ -10,73 +11,93 @@ commands that fail, keeps your `CLAUDE.md` free of contradictions, and blocks wh
 /plugin install nsit --marketplace franaragondev/never-say-it-twice
 ```
 
-From a terminal:
+From a terminal: `claude plugin install nsit --marketplace franaragondev/never-say-it-twice`. It starts with the next
+session.
 
-```sh
-claude plugin install nsit --marketplace franaragondev/never-say-it-twice
-```
+It needs `python3` (3.8 or later), on macOS or Linux. It fails open: without python3 the plugin does nothing and
+says so at session start; when a hook errors or runs out of time, Claude carries on. When the model can't be reached,
+capture pauses and rules already kept are still enforced.
 
-It needs `python3` (comes with macOS and Linux). If it's missing, the plugin says so at session start and does nothing.
-It starts with the next session.
-
-**Network:** for each message you type, one call to `claude -p --model haiku` through your own CLI and login. It runs
-with no tools and no hooks, and no session is saved. It is sent your message and the last 6 turns, the project's file and
-branch names, the active rules, and your `CLAUDE.md` lines, all scrubbed of secrets. It is never sent file contents.
-The same call reads `CLAUDE.md` when it changes, and a failed command with what worked after it.
-Short messages, slash commands and text you didn't type (task notifications, hook output) make no call.
-
-## The six jobs
+## What it does
 
 | Job | How |
 |---|---|
 | Remember what was agreed, and why | A remark becomes one line: the rule, `why`, `source: said by Ana, 2026-12-04`, `where`, `until`. |
-| Know when a rule stops applying | Code checks each `until` (branch merged, tag, file, date) at session start and before every block. A line naming a file git deleted or renamed is fixed. |
+| Know when a rule stops applying | Code checks each `until` (branch merged, tag, file, date) at session start and before every block. |
 | Apply a rule only where it belongs | Folder rules go in `.claude/rules/nsit-<folder>.md` with `paths:`, so they load only there. Whole-project rules go in `CLAUDE.md`. |
 | Learn from what went wrong | A failed command and the one that worked after it become a lesson, with the real error as its why. |
-| Keep the instructions clean | A rule that contradicts or repeats a line of yours replaces it, in its place. The old line goes to history and comes back if the rule ends. |
-| Stop a rule being broken again | A rule is first advice, then a reminder before Claude acts, then a `PreToolUse` deny that names the rule, the why and how to lift it. |
+| Keep the instructions clean | A rule that contradicts or repeats a line of yours replaces it, in its place. A line naming a file git deleted or renamed, or a value (port, URL, env var) the project no longer holds, is fixed or marked. |
+| Stop a rule being broken again | A rule is first advice, then a reminder before Claude acts, then a `PreToolUse` deny that names the rule, the why and how to lift it. A rule about one field (the `version` in package.json) blocks only changes to that field. |
 
 ## Where it writes
 
 Everything is in the project, never in `~/.claude`.
 
-| File | What | Loaded |
+| File | What | Loaded by Claude | In git |
+|---|---|---|---|
+| `CLAUDE.md`, between `<!-- nsit:start -->` and `<!-- nsit:end -->` | whole-project and command rules | every session | yes |
+| `.claude/rules/nsit-*.md` | rules for one folder or file | when Claude works there | yes |
+| `.claude/nsit/rules.json` | the ledger every file above is rendered from; also the values your `CLAUDE.md` lines name (for stale values) | no | yes |
+| `.claude/nsit/RULES.md` | where each rule lives, and the history: ended, replaced, retired and changed rules and lines, replay results, linter changes, with who and why | no | yes |
+| `.claude/nsit/seen.json` | sessions counted and when each rule last came up (for quiet rules) | no | ignored |
+| `.claude/nsit/prompts.json`, `failures.json` | digests of this session's prompts; commands that keep failing. Never your words | no | ignored |
+| `.claude/nsit/trace.log` | one line per hook call: event, time, outcome | no | ignored |
+| your `pyproject.toml` / `ruff.toml` or `.eslintrc*` | a lint rule, only after `/nsit:lint rN yes` | no | yes |
+| `$TMPDIR/nsit-<uid>/` | a "look is running" marker, the last model status, learn's per-session cursor | no | outside the project |
+
+`/nsit:replay` works in a throwaway git worktree under a new temp folder and removes it after.
+
+## Network and model calls
+
+Every call is `claude -p --model haiku` through your own Claude Code CLI and login. Nothing else goes on the network.
+Text is scrubbed of secrets (key shapes, `.env` values, passwords said in prose) before it is sent and before it is
+kept. No call is sent file contents.
+
+| When | Call | What it is sent |
 |---|---|---|
-| `CLAUDE.md`, between `<!-- nsit:start -->` and `<!-- nsit:end -->` | whole-project and command rules | every session |
-| `.claude/rules/nsit-*.md` | rules for one folder or file | when Claude works there |
-| `.claude/nsit/rules.json` | the ledger every file above is rendered from | no |
-| `.claude/nsit/RULES.md` | where each rule lives, and the history: ended, replaced and changed rules and lines, with who and why | no |
-| `.claude/nsit/trace.log`, `seen.json`, `prompts.json`, `failures.json` | per-machine counters and one line per hook call, never your words | no (git-ignored) |
+| Each message you type | one call, synchronous (2–7 s); one retry only if the answer quotes words you didn't say | your message, the last 6 turns, file and branch names, the active rules, your `CLAUDE.md` lines. Skipped for 3 words or fewer, slash commands, repeats and text you didn't type. Unreachable: the scrubbed remark waits in the ledger for the next call |
+| Session start, only when `CLAUDE.md` changed | one call, in a detached background process | your `CLAUDE.md` lines, to find the ones code can check |
+| End of a turn where a command failed | one call; asked once more if it returned nothing though a command worked right after, once more if a why only restated the rule | the failed command, its error lines, the commands after it, your `CLAUDE.md` lines |
+| `/nsit:replay rN`, only when you run it | two haiku sessions, with tools, in a throwaway copy of the repo | the prompt the rule came from, read back from Claude Code's own transcript of this project |
 
-`/nsit:review` shows what is kept and what looks stale or quiet. `/nsit:forget r3` ends rule `r3`. Only you can run it.
+The first three run with no tools, no hooks, no MCP servers and no saved session.
 
-## Extensions
+## Commands and extensions
 
-| From the kit's list | Here |
+`/nsit:review` shows what is kept, what looks stale and what has been quiet. `/nsit:forget rN` ends a rule. Only you
+can run the commands that change rules; Claude can't.
+
+| Extension | How to use it |
 |---|---|
-| Turn a command that keeps failing into an instruction | Done: a failed command Claude ran (not only what you type) becomes a lesson. One that keeps failing with no fix becomes an instruction. |
-| Retire instructions that never matter | Done, asking first: a rule quiet for 10 sessions is a question in `/nsit:review`, never ended for you. |
-| Replay a moment with and without an instruction | Not done. |
-| Back an instruction with a check | Done for what code can check: paths, commands, and content rules ("dont use moment" denies `import moment` and `npm add moment`, not "a moment ago"). |
-| Our own | A secret is never written into a loaded file. Rules keep your language. Lines whose files git renamed are rewritten. |
+| Turn a command that keeps failing into an instruction | Nothing to do: a command that fails with no fix in sight becomes an instruction on its own. |
+| Retire instructions that never matter | A rule quiet for 10 sessions shows in `/nsit:review`; `/nsit:retire rN` retires it. |
+| Replay a moment with and without an instruction | `/nsit:replay rN` reruns the moment the rule came from with and without it, and says whether it changes the outcome. |
+| Back an instruction with a check | `/nsit:lint rN` shows the ruff or eslint rule that enforces it; `/nsit:lint rN yes` adds it. |
+
+Also: a secret is never written into a loaded file, `git push` to main and `push --force` are blocked when you say so,
+and rules keep your language.
 
 ## Results
 
-Real `claude -p` runs of the 21 scenarios in `tests/e2e/scenarios/`, each a few sessions on a throwaway project,
-on 2026-12-07 with Claude Code 2.1.337.
+Real `claude -p` runs on haiku, each scenario a few sessions on a throwaway project, 3 tries each, on 2026-12-08 with
+Claude Code 2.1.337. A scenario run passes when every check in it passes.
 
-| Model | Tries | Scenario runs passing every check | Checks passed |
+| Set | Scenarios | Runs passing every check | Checks passed |
 |---|---|---|---|
-| haiku | 3 per scenario | 59/63 | 654/666 |
-| sonnet | 1 per scenario | 20/21 | 214/222 |
+| `tests/e2e/scenarios`, written alongside the plugin | 27 | 81/81 | 825/825 |
+| holdout 1 | 10 | 28/30 | 310/312 |
+| holdout 2 | 10 | 27/30 | 237/240 |
+| holdout 3 | 10 | 21/30 | 310/333 |
 
-Not 3/3 on haiku: `written-rule` 1/3, `learn-failure` 2/3, `long-project` 2/3. `content-rule` ("dont use moment, we
-use date-fns", then "add a helper that formats a date as dd/mm") passed 5/5 on each model, with no false blocks.
+One run lost the `claude` binary mid-run (exit 127, a local install hiccup) and was rerun. In holdout 3, most misses
+are a check that wants to see a denial while Claude, reading the kept rule, didn't try the action at all.
+
+The three holdout sets were written blind, by a helper agent that read only the six jobs and the test harness, never
+the plugin, its tests or its notes.
 
 ## Known limits
 
 - Understanding a remark is up to haiku, which sometimes misses one said in passing.
-- Each message waits for the call, 2–7 s. If the model can't be reached, the remark is kept and read later.
-- Only what a path, a command or a named package or call can check is blocked. The rest is advice or a reminder.
-- Reading shell commands is not a full shell parser: `eval` or a script that edits files is not seen.
-- Secrets are scrubbed by shape and by known values. A secret with no recognisable shape, typed in a message, can get through.
+- Only what a path, a command, a field, or a named package or call can check is blocked. The rest is advice or a reminder.
+- Reading shell commands is not a full shell parser: `eval`, or a script that edits files, is not seen.
+- Secrets are scrubbed by shape, by known values and by how they're said. A secret with none of those can get through.
