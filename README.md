@@ -55,7 +55,7 @@ kept. No call is sent file contents.
 
 | When | Call | What it is sent |
 |---|---|---|
-| Each message you type | one call, synchronous (2–7 s); one retry only if the answer quotes words you didn't say | your message, the last 6 turns, file and branch names, the active rules, your `CLAUDE.md` lines. Skipped for 3 words or fewer, slash commands, repeats and text you didn't type. Unreachable: the scrubbed remark waits in the ledger for the next call |
+| Each message you type | one call, synchronous (2–7 s); one retry only if the answer quotes words you didn't say | your message, the last 6 turns, file and branch names, the active rules, your `CLAUDE.md` lines. Skipped for 3 words or fewer, slash commands, repeats and text you didn't type. Unreachable: the scrubbed remark waits in the ledger and is read again when the turn ends; you are told only if that fails too |
 | Session start, only when `CLAUDE.md` changed | one call, in a detached background process | your `CLAUDE.md` lines, to find the ones code can check |
 | End of a turn where a command failed | one call; asked once more if it returned nothing though a command worked right after, once more if a why only restated the rule | the failed command, its error lines, the commands after it, your `CLAUDE.md` lines |
 | `/nsit:replay rN`, only when you run it | two haiku sessions, with tools, in a throwaway copy of the repo | the prompt the rule came from, read back from Claude Code's own transcript of this project |

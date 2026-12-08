@@ -292,10 +292,7 @@ def user_prompt_submit(hook):
     offers = [lint.offer(project, e[1]) for e in events if e[0] == "added" and (e[1].get("block") or {}).get("content")]
     if any(offers):  # its check can live in their linter too: proposed, never made
         out["systemMessage"] = "\n".join(x for x in [out.get("systemMessage")] + offers if x)
-    if failed:
-        msg = ("nsit: couldn't reach the model (%s); kept this message to look for rules in later (pending, not "
-               "applied yet)" % (capture.last_failure() or "bad answer"))
-        out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), msg) if x)
+    # failed: parked, and read again at Stop. The person hears of it only if that fails too (see stop)
     return out or None
 
 
@@ -376,8 +373,10 @@ def stop(hook):
     parked = []  # what was said while the model was out of reach: read now, after the turn, with the time left
     if capture.fresh_pending(store.load(project)):
         parked = [e for e in read_parked(project, session, start + capture.BUDGET) if e[0] != "read"]
+    unread = _still_parked(project, session)
     if not rules:
-        return notify.hook_output("Stop", parked, store.load(project)) if parked else None
+        out = notify.hook_output("Stop", parked, store.load(project)) if parked else None
+        return _say_unread(out, unread)
     events = parked
     from nsit import claudemd
     with store.update(project) as data:
@@ -396,7 +395,33 @@ def stop(hook):
                     events.append(("retired", rec))
         if events:
             render.sync(project, data, session)
-    return notify.hook_output("Stop", events, data)
+    return _say_unread(notify.hook_output("Stop", events, data), unread)
+
+
+def _still_parked(project, session):
+    """How many of this session's parked messages Stop couldn't read either, not said yet (each said once)."""
+    from nsit import capture, store
+    if not any(p.get("session") == session and not p.get("told") for p in capture.fresh_pending(store.load(project))):
+        return 0
+    n = 0
+    with store.update(project) as data:
+        for p in data.get("pending") or []:
+            if p.get("session") == session and not p.get("told") and p in capture.fresh_pending(data):
+                p["told"] = True
+                n += 1
+    return n
+
+
+def _say_unread(out, n):
+    """The out-of-reach notice, once the second try (at Stop) has failed too."""
+    if not n:
+        return out
+    from nsit import capture
+    msg = ("nsit: couldn't reach the model (%s); kept %d message%s to look for rules in later (pending, not applied "
+           "yet)" % (capture.last_failure() or "no answer in time", n, "" if n == 1 else "s"))
+    out = out or {}
+    out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), msg) if x)
+    return out
 
 
 def instructions_loaded(hook):
