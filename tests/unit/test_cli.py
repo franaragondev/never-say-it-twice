@@ -79,8 +79,8 @@ class CliTest(unittest.TestCase):
 
     def test_every_command_the_plugin_names_exists(self):
         names = {f[:-3] for f in os.listdir(os.path.join(ROOT, "solution", "commands"))}
-        self.assertEqual(names, {"forget", "replay", "retire", "review"})
-        for path in (os.path.join(ROOT, "solution", "nsit", f) for f in ("block.py", "notify.py", "cli.py", "quiet.py", "replay.py")):
+        self.assertEqual(names, {"forget", "lint", "replay", "retire", "review"})
+        for path in (os.path.join(ROOT, "solution", "nsit", f) for f in ("block.py", "notify.py", "cli.py", "quiet.py", "replay.py", "lint.py")):
             with open(path) as f:
                 for name in set(__import__("re").findall(r"/nsit:([a-z]+)", f.read())):
                     self.assertIn(name, names, path)

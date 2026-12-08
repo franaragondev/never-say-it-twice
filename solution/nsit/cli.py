@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nsit import expire, notify, quiet, render, stale, store  # noqa: E402
 
 USAGE = ("usage: /nsit:forget <rule id, like r3>  ·  /nsit:retire <rule id>  ·  /nsit:replay <rule id>  ·  "
+         "/nsit:lint <rule id> [yes]  ·  "
          "/nsit:review")
 
 
@@ -127,6 +128,12 @@ def main(args):
         return forget(project, args[1] if len(args) > 1 else "")
     if args[:1] == ["retire"]:
         return retire(project, args[1] if len(args) > 1 else "")
+    if args[:1] == ["lint"]:  # back a rule with the project's linter: shown, then made on the person's yes
+        from nsit import lint
+        rid = (args[1] if len(args) > 1 else "").strip()
+        if not re.fullmatch(r"r\d+", rid):
+            return "nsit: name a rule by its id. " + USAGE
+        return lint.accept(project, rid, _who(project)) if args[2:3] == ["yes"] else lint.show(project, rid)
     if args[:1] == ["replay"]:
         from nsit import replay
         rid = (args[1] if len(args) > 1 else "").strip()
