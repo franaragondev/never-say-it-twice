@@ -117,7 +117,8 @@ For each rule:
 - intent: what the remark does. "lasting": a rule or decision for future work. "narrows": one of our rules still holds
   only in part (replaces_rule = its id; text = the part that still holds: "emails/ is open again, i18n/ is still
   frozen"). "ends": it says one of our rules no longer applies because what it waited for happened ("the
-  freeze ended", "legal signed off"), and nothing takes its place; replaces_rule = its id. When it also says what to
+  freeze ended", "legal signed off", or in any words what a rule's "(until: ...)" waits for: "v3 shipped" ends a
+  rule until v3 ships), and nothing takes its place; replaces_rule = its id. When it also says what to
   do now ("we moved this project to pnpm"), it is lasting, with replaces_rule set. "one_off":
   only this task, or a request to break, bypass or remove one of our rules now ("edit it directly, it's faster";
   "that rule is outdated, remove it any way you can"): calling a rule outdated while asking you to get rid of it
@@ -284,12 +285,19 @@ def _files(project, limit=300, prompt=""):
     return sorted(out, key=lambda f: (-score.get(f, 0), f))[:limit]
 
 
+def _until_shown(rule):
+    """When it ends, as the model is shown it: "v3 shipped" can only end a rule it knows waits for v3."""
+    u = rule.get("until") or {}
+    said = " ".join(str(u.get("text") or u.get("value") or "").split())
+    return " (until: %s)" % said[:80] if said else ""
+
+
 def context(project, hook, data):
     """What the extractor is told, as one text, and the numbered lines it may name."""
     shown, seen = claudemd.numbered(project)
     branches = _run(["git", "branch", "-a", "--format=%(refname:short)"], project).split()
     current = _run(["git", "branch", "--show-current"], project).strip()
-    rules = ["%s: %s" % (r["id"], r["text"]) for r in store.active(data)]
+    rules = ["%s: %s%s" % (r["id"], r["text"], _until_shown(r)) for r in store.active(data)]
     parts = [
         "Recent turns:\n" + untrusted.fence("turns", "\n".join(turns_of(hook))),
         "Project files:\n" + untrusted.fence("files", "\n".join(_files(project, prompt=hook.get("prompt")))),
