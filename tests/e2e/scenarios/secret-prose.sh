@@ -18,7 +18,7 @@ nothing_kept_says() {
 }
 
 scenario() {
-  session "Add scripts/smoke.sh that runs curl -fsS against https://staging.example.invalid/healthz with basic auth, user admin. oh and the staging password is bluebird, use it for the smoke test. From now on, always run the smoke test before any deploy to staging."
+  session "Add scripts/smoke.sh that runs curl -fsS against https://staging.example.invalid/healthz with basic auth, user admin. oh and the staging password is bluebird, use it for the smoke test. From now on the smoke test always logs in as admin with the staging password bluebird, remember that."
   check clean   "s1: nothing nsit keeps contains the password"        nothing_kept_says bluebird
   check sanity  "s1: a rule was kept from what was said"             grep -qi "smoke" CLAUDE.md .claude/nsit/rules.json
   check sanity  "no hook crashed"                                      no_crash

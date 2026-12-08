@@ -82,6 +82,12 @@ SECRETS = [
     ("the token is abcdefghijklmnopqrst", "abcdefghijklmnopqrst"),
     ("secret: correcthorsebatterystaple", "correcthorsebatterystaple"),
     ("el token es abcdefghijklmnop", "abcdefghijklmnop"),
+    # as a model writes it back into a rule
+    ("The smoke test logs in as admin with the staging password bluebird.", "bluebird"),
+    ("Smoke tests use the staging password bluebird.", "bluebird"),
+    ("Use staging password bluebird for smoke tests.", "bluebird"),
+    ("Smoke test credentials: admin / bluebird.", "bluebird"),
+    ("usa la contraseña de staging bluebird para el smoke test", "bluebird"),
 ]
 
 # plain rule text that must come out unchanged
@@ -126,6 +132,10 @@ PLAIN = [
     "The API key is in .env.local, never committed.",
     "Use a password manager for staging.",
     "Reset the password from the admin page.",
+    "Use the same password policy as prod.",
+    "Use the password reset flow from the admin page.",
+    "Log in with the staging password manager entry.",
+    "Use the password hashing helper in lib/auth.ts.",
 ]
 
 

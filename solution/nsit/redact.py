@@ -65,8 +65,11 @@ PASS_NAME = r"(?:passwords?|pass|passwd|pwd|passphrase|contraseñas?|claves?|mot
 OF = r"(?:\s+(?:for|of|de|del|para|pour|do|da|du)\s+(?:the\s+|la\s+|el\s+|le\s+|o\s+|a\s+)?[\w.-]+)?"
 IS = r"\s*(?::|=|\s(?:is|es|est|é|era|was)\b)\s*"
 PASS_IS = re.compile(r"(?i)\b(%s%s%s)(['\"]?)([^\s'\"`,;]{2,})\2" % (PASS_NAME, OF, IS))
-PASS_USE = re.compile(r"(?i)\b((?:use|using|with|enter|type|try|usa|usar|con|utilise[rz]?|avec|use|com)\s+(?:the\s+|la\s+|le\s+|a\s+)?"
-                      r"%s\s+)(['\"]?)([^\s'\"`,;]{2,})\2" % PASS_NAME)
+PASS_USE = re.compile(r"(?i)\b((?:use|uses|using|with|enter|type|try|usa|usar|con|utilise[rz]?|avec|com)\s+"
+                      r"(?:the\s+|la\s+|le\s+|a\s+)?(?:[\w-]+\s+){0,2}?%s%s\s+)(['\"]?)([^\s'\"`,;]{2,})\2"
+                      % (PASS_NAME, OF))
+# a user and a password given as a pair: "credentials: admin / bluebird"
+PAIR = re.compile(r"(?i)\b((?:credentials?|creds|login)\s*[:=]\s*(?:\[redacted\]|[\w.@-]+)\s*/\s*)()([^\s'\"`,;]{2,})")
 # key / token / secret said in prose: one token of 12+ characters with no space is a value, word-made or not
 KEY_IS = re.compile(r"(?i)\b((?:api[ _-]?keys?|keys?|tokens?|secrets?|secretos?)%s%s)(['\"]?)([^\s'\"`,;]{12,})\2" % (OF, IS))
 STOP = {"in", "stored", "set", "required", "the", "a", "an", "my", "our", "on", "at", "from", "empty", "changed", "en",
@@ -75,13 +78,14 @@ STOP = {"in", "stored", "set", "required", "the", "a", "an", "my", "our", "on", 
         "read", "optional", "never", "not", "only", "always", "also", "now", "still", "kept", "managed", "hashed",
         "rotated", "passed", "handled", "short-lived", "este", "esta", "está", "dans", "est", "é", "no", "nunca", "type",
         "field", "manager", "reset", "le", "les", "o", "os", "do", "da", "de", "del", "is", "es", "was", "for", "to",
-        "via", "per", "por", "pour", "with", "con", "avec", "com", "same", "misma", "mismo", "one", "uno", "una"}
+        "via", "per", "por", "pour", "with", "con", "avec", "com", "same", "misma", "mismo", "one", "uno", "una",
+        "policy", "rules", "length", "hash", "flow", "prompt", "form", "input", "strength", "rotation", "entry", "helper"}
 
 
 def _said_value(value, key=False):
     """Is this the value after a password-type (or key-type) name in prose, rather than words about it?"""
     v = value.rstrip(".!?:)").lower()
-    if not v or NOT_A_VALUE.match(v) or v in STOP or v.endswith("ed") and len(v) > 4 and not key:
+    if not v or NOT_A_VALUE.match(v) or v in STOP or re.search(r"(?:ed|ing)$", v) and len(v) > 5 and not key:
         return False
     if re.search(r"[/.(=]", value.rstrip(".!?:)")) or value.startswith(("$", "<", "[", "`")):
         return False  # a path, a file, code (config.auth.password, getSecret(), process.env.X), a placeholder
@@ -99,7 +103,7 @@ def _said_sub(pattern, key=False):
     return lambda text: pattern.sub(one, text)
 
 
-PROSE = [_said_sub(PASS_IS), _said_sub(PASS_USE), _said_sub(KEY_IS, key=True)]
+PROSE = [_said_sub(PASS_IS), _said_sub(PASS_USE), _said_sub(PAIR), _said_sub(KEY_IS, key=True)]
 # a long base64-looking run (both cases, not words): a blob of key material
 BLOB = re.compile(r"(?<![\w/.+=-])[A-Za-z0-9+_=-]{32,}(?![\w/])(?!\.\w)")
 # a password typed in prose: mixed case and digits, switching back and forth (Tr0ub4dor3x), not UTF8Decoder
