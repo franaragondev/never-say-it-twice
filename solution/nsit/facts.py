@@ -35,7 +35,9 @@ def _git(project, *args):
 
 def found(project, value):
     """{file: [its lines with the value]} outside CLAUDE.md and our folder; {} when too common or nowhere."""
-    out = _git(project, "grep", "-I", "-n", "-F", "-w", "--untracked", "-e", value, "--", ".", *NOT_HERE)
+    from nsit import claudemd
+    out = _git(project, "grep", "-I", "-n", "-F", "-w", "--untracked", "-e", value, "--", ".", *NOT_HERE,
+               *claudemd.not_instructions(project))
     where = {}
     for l in (out or "").splitlines():
         m = re.match(r"^(.+?):\d+:(.*)$", l)
@@ -85,9 +87,11 @@ def _new(project, value, where):
 
 def state(project, data, text):
     """[(value, (why, new value or None))] for the values of this line gone from every file they were in."""
+    from nsit import claudemd
+    said = set(claudemd.instruction_files(project))  # kept before they were left out: AGENTS.md still says it
     out = []
     for value, where in ((data or {}).get("facts") or {}).get(text.strip(), {}).items():
-        there = {f: l for f, l in where.items() if os.path.exists(os.path.join(project, f))}
+        there = {f: l for f, l in where.items() if f not in said and os.path.exists(os.path.join(project, f))}
         if not there or _git(project, "grep", "-q", "-I", "-F", "-w", "--untracked", "-e", value, "--",
                              *there) is not None:
             continue  # a file that is gone is the path check's; still said somewhere: fine

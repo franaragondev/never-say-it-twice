@@ -127,6 +127,42 @@ def bullets(project, rel="CLAUDE.md"):
     return out
 
 
+IMPORT = re.compile(r"(?:^|(?<=\s))@((?:\.{1,2}/)?[\w.-][\w./-]*)")  # Claude Code's `@path`, relative to its file
+HOPS = 5  # how deep Claude Code follows @imports
+
+
+def instruction_files(project, rel="CLAUDE.md"):
+    """The project files behind CLAUDE.md, as project-relative paths: the file a symlink points at (CLAUDE.md ->
+    AGENTS.md is common) and the files it pulls in with @path, as deep as Claude Code follows them. These only say
+    names and values: never where one lives. CLAUDE.md itself is left out (callers exclude it by name)."""
+    root = os.path.realpath(project)
+    out, seen, todo = [], set(), [(rel, 0)]
+    while todo:
+        name, depth = todo.pop()
+        path = os.path.realpath(os.path.join(root, name))
+        if path in seen or not path.startswith(root + os.sep) or not os.path.isfile(path):
+            continue
+        seen.add(path)
+        real = os.path.relpath(path, root)
+        if real != rel:
+            out.append(real)
+        if depth >= HOPS:
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        text = re.sub(r"`[^`\n]*`", " ", re.sub(r"(?ms)^\s*```.*?^\s*```", " ", text))  # not inside code
+        todo += [(os.path.join(os.path.dirname(real), m.group(1)), depth + 1) for m in IMPORT.finditer(text)]
+    return sorted(set(out))
+
+
+def not_instructions(project):
+    """git pathspecs that leave out the files behind CLAUDE.md (see instruction_files)."""
+    return [":(exclude,literal)%s" % f for f in instruction_files(project)]
+
+
 def numbered(project, rel="CLAUDE.md"):
     """What the extractor is shown, "L4: - Run tests with `npm test`." one per line, and the
     snapshot {4: "- Run tests with `npm test`."} that retire_line checks its answer against."""
